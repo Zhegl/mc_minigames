@@ -71,8 +71,13 @@ final class RoundsFighterState {
     final Map<UUID, Long> recentDamagers = new HashMap<>();
 
     long kbTagUntilMs;
+    long kbTagStartedMs;
     UUID kbTagAttacker;
     double kbTagSpeed;
+    Location kbTagStartLoc;
+
+    int stormHitCounter;
+    long actionBarLockUntilMs;
 
     long dashBuffUntilMs;
     boolean sparkArmed;
@@ -150,8 +155,13 @@ final class RoundsFighterState {
         recentDamagers.clear();
 
         kbTagUntilMs = 0L;
+        kbTagStartedMs = 0L;
         kbTagAttacker = null;
         kbTagSpeed = 0.0;
+        kbTagStartLoc = null;
+
+        stormHitCounter = 0;
+        actionBarLockUntilMs = 0L;
 
         dashBuffUntilMs = 0L;
         sparkArmed = false;

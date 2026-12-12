@@ -3,6 +3,7 @@ package me.petr1furious.potatominigames.games.rounds;
 import me.petr1furious.potatominigames.i18n.I18n;
 
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
@@ -166,6 +167,14 @@ final class RoundsBloodMeta {
                 if (!ctx.hasCard(id, RoundsCard.META_PACIFIST_CURSE)) continue;
                 if (pacifistTriggered.add(id)) {
                     ctx.grantAbsorption(p, 2.0, 200);
+                    p.playSound(
+                            p.getLocation(),
+                            Sound.ENTITY_PLAYER_LEVELUP,
+                            SoundCategory.PLAYERS,
+                            0.7f,
+                            1.3f);
+                    ctx.sendProcToast(
+                            p, I18n.tr("rounds.proc.pacifist_awake").color(NamedTextColor.GOLD));
                 }
                 p.addPotionEffect(
                         new PotionEffect(PotionEffectType.SPEED, 45, 0, true, false, true));
@@ -203,6 +212,8 @@ final class RoundsBloodMeta {
             state.lastDamageTaken = 0.0;
             state.setCooldown(
                     RoundsCard.BLD_REVENGE, nowMs, 3_500L, ctx.playerCdr(attackerId), false);
+            ctx.sendProcToast(
+                    hit.attacker, I18n.tr("rounds.proc.revenge").color(NamedTextColor.RED));
             ctx.onConditionalProc(hit.attacker, RoundsCard.BLD_REVENGE);
         }
 
@@ -259,6 +270,10 @@ final class RoundsBloodMeta {
             applyRandomSparkStatus(hit.victim);
             state.setCooldown(
                     RoundsCard.META_SYNERGY_SPARK, nowMs, 3_500L, ctx.playerCdr(attackerId), false);
+            ctx.sendProcToast(
+                    hit.attacker,
+                    I18n.tr("rounds.proc.generic", RoundsCard.META_SYNERGY_SPARK.title())
+                            .color(NamedTextColor.LIGHT_PURPLE));
             ctx.onConditionalProc(hit.attacker, RoundsCard.META_SYNERGY_SPARK);
         }
 
@@ -347,6 +362,10 @@ final class RoundsBloodMeta {
                         attacker.setVelocity(attacker.getVelocity().add(push));
                     }
                 }
+                ctx.sendProcToast(
+                        victim,
+                        I18n.tr("rounds.proc.generic", RoundsCard.BLD_THORNS_RAGE.title())
+                                .color(NamedTextColor.RED));
                 ctx.onConditionalProc(victim, RoundsCard.BLD_THORNS_RAGE);
             } else if (attacker.getWorld().equals(victim.getWorld())
                     && attacker.getLocation().distanceSquared(victim.getLocation()) <= 144.0) {
@@ -356,6 +375,10 @@ final class RoundsBloodMeta {
                 if (ctx.isFighting(attacker)) {
                     spawnCounterSparkParticles(victim.getEyeLocation(), attacker.getEyeLocation());
                 }
+                ctx.sendProcToast(
+                        victim,
+                        I18n.tr("rounds.proc.generic", RoundsCard.BLD_THORNS_RAGE.title())
+                                .color(NamedTextColor.RED));
                 ctx.onConditionalProc(victim, RoundsCard.BLD_THORNS_RAGE);
             }
         }
@@ -368,6 +391,8 @@ final class RoundsBloodMeta {
                 victimState.setCooldown(
                         RoundsCard.BLD_NOVA_LOW, nowMs, 6_000L, ctx.playerCdr(victimId), false);
                 triggerNovaLow(victim);
+                ctx.sendProcToast(
+                        victim, I18n.tr("rounds.proc.nova_low").color(NamedTextColor.GOLD));
                 ctx.onConditionalProc(victim, RoundsCard.BLD_NOVA_LOW);
             }
         }
@@ -440,6 +465,7 @@ final class RoundsBloodMeta {
             ctx.unmaskEquipment(victim);
 
             addNonProtectedCooldowns(victimState, nowMs, 2_000L);
+            ctx.sendProcToast(attacker, I18n.tr("rounds.proc.dispel").color(NamedTextColor.AQUA));
             ctx.onConditionalProc(attacker, RoundsCard.META_DISPELLER);
         }
     }
@@ -494,7 +520,8 @@ final class RoundsBloodMeta {
                         0.15);
                 world.playSound(dest, Sound.ITEM_TOTEM_USE, SoundCategory.PLAYERS, 1.0f, 1.1f);
             }
-            ctx.sendActionBar(victim, I18n.tr("rounds.proc.last_breath"));
+            ctx.sendProcToast(
+                    victim, I18n.tr("rounds.proc.last_breath").color(NamedTextColor.GOLD));
             ctx.onConditionalProc(victim, RoundsCard.BLD_LAST_BREATH);
             return true;
         }
@@ -528,6 +555,8 @@ final class RoundsBloodMeta {
                 world.playSound(
                         dest, Sound.ENTITY_ENDERMAN_TELEPORT, SoundCategory.PLAYERS, 1.0f, 1.25f);
             }
+            ctx.sendProcToast(
+                    victim, I18n.tr("rounds.proc.time_anchor").color(NamedTextColor.AQUA));
             ctx.onConditionalProc(victim, RoundsCard.META_TIME_ANCHOR);
             return true;
         }
@@ -580,6 +609,10 @@ final class RoundsBloodMeta {
             p.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 50, 1, false, true, true));
             ctx.grantHeal(p, 2.5);
             pState.reduceNonProtectedCooldowns(3_000L);
+            ctx.sendProcToast(
+                    p,
+                    I18n.tr("rounds.proc.generic", RoundsCard.META_VULTURE.title())
+                            .color(NamedTextColor.GREEN));
             ctx.onConditionalProc(p, RoundsCard.META_VULTURE);
         }
     }
@@ -635,7 +668,9 @@ final class RoundsBloodMeta {
                     SoundCategory.PLAYERS,
                     1.0f,
                     1.25f);
-            ctx.sendActionBar(p, I18n.tr("rounds.proc.echo", card.title()));
+            ctx.sendProcToast(
+                    p,
+                    I18n.tr("rounds.proc.echo", card.title()).color(NamedTextColor.LIGHT_PURPLE));
             ctx.onConditionalProc(p, RoundsCard.META_ECHO);
         }
     }
@@ -710,14 +745,19 @@ final class RoundsBloodMeta {
             RoundsCard copied = eligible.get(ctx.random().nextInt(eligible.size()));
             state.plagiarizedCard = copied;
             ctx.refreshAttributes(p);
-            ctx.sendActionBar(p, I18n.tr("rounds.proc.plagiarism", copied.title()));
+            ctx.sendProcToast(
+                    p,
+                    I18n.tr("rounds.proc.plagiarism", copied.title())
+                            .color(NamedTextColor.LIGHT_PURPLE));
         } else {
             plagiarismFallback.add(selfId);
             ctx.refreshAttributes(p);
             double maxHp = maxHealth(p);
             p.setHealth(Math.min(maxHp, p.getHealth() + 2.0));
-            ctx.sendActionBar(
-                    p, I18n.tr("rounds.proc.plagiarism", Component.text("+10% DMG / +2 HP")));
+            ctx.sendProcToast(
+                    p,
+                    I18n.tr("rounds.proc.plagiarism", Component.text("+10% DMG / +2 HP"))
+                            .color(NamedTextColor.LIGHT_PURPLE));
         }
     }
 
@@ -741,7 +781,9 @@ final class RoundsBloodMeta {
         RoundsCard rolled = pool.get(ctx.random().nextInt(pool.size()));
         state.mirroredCard = rolled;
         ctx.refreshAttributes(p);
-        ctx.sendActionBar(p, I18n.tr("rounds.proc.mirror", rolled.title()));
+        ctx.sendProcToast(
+                p,
+                I18n.tr("rounds.proc.mirror", rolled.title()).color(NamedTextColor.LIGHT_PURPLE));
     }
 
     private void grantRouletteItem(Player p) {
@@ -757,7 +799,10 @@ final class RoundsBloodMeta {
             item.setItemMeta(meta);
         }
         p.getInventory().addItem(item);
-        ctx.sendActionBar(p, I18n.tr("rounds.proc.supply", Component.translatable(mat)));
+        ctx.sendProcToast(
+                p,
+                I18n.tr("rounds.proc.supply", Component.translatable(mat))
+                        .color(NamedTextColor.GOLD));
     }
 
     private int countRouletteItems(Player p) {
@@ -782,7 +827,7 @@ final class RoundsBloodMeta {
                     continue;
                 }
                 double enemyMaxHp = maxHealth(enemy);
-                if (enemyMaxHp > 0.0 && (enemy.getHealth() / enemyMaxHp) < 0.35) {
+                if (enemyMaxHp > 0.0 && (enemy.getHealth() / enemyMaxHp) < 0.40) {
                     viewer.spawnParticle(
                             Particle.DUST,
                             enemy.getLocation().add(0.0, enemy.getHeight() + 0.35, 0.0),

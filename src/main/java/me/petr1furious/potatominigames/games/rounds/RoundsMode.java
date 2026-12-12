@@ -8,10 +8,10 @@ import org.bukkit.Material;
 
 /** Playable modes for the ROUNDS roguelite PvP minigame. */
 enum RoundsMode {
-    GROUP("group", Material.AMETHYST_CLUSTER, 2, 16, 3, 1, 3, 3, false, false),
-    ENDURANCE("endurance", Material.NETHER_STAR, 2, 16, 5, 1, 2, 2, false, false),
-    DUEL("duel", Material.IRON_SWORD, 2, 2, 3, 1, 3, 3, true, false),
-    CHAOS("chaos", Material.DRAGON_BREATH, 2, 16, 5, 1, 2, 3, false, true);
+    GROUP("group", Material.AMETHYST_CLUSTER, 2, 16, 3, 1, 0, 1, false, false),
+    ENDURANCE("endurance", Material.NETHER_STAR, 2, 16, 5, 1, 0, 1, false, false),
+    DUEL("duel", Material.IRON_SWORD, 2, 2, 3, 1, 0, 1, true, false),
+    CHAOS("chaos", Material.DRAGON_BREATH, 2, 16, 5, 1, 0, 1, false, true);
 
     final String id;
     final Material icon;

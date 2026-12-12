@@ -68,6 +68,7 @@ import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.player.PlayerToggleFlightEvent;
+import org.bukkit.event.player.PlayerToggleSneakEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
@@ -86,6 +87,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
@@ -106,6 +108,14 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
 
     private static final Title.Times COUNTDOWN_TIMES =
             Title.Times.times(Duration.ZERO, Duration.ofMillis(900), Duration.ofMillis(200));
+    private static final Title.Times BANNER_TIMES =
+            Title.Times.times(
+                    Duration.ofMillis(200), Duration.ofMillis(2200), Duration.ofMillis(400));
+    private static final List<RoundsCard> ACTIVE_PERK_GADGETS =
+            List.of(
+                    RoundsCard.PHY_QUANTUM_SWAP,
+                    RoundsCard.META_TIME_ANCHOR,
+                    RoundsCard.PHY_BOUNCE_PAD);
     private static final Particle.DustOptions CROWN_GOLD =
             new Particle.DustOptions(Color.fromRGB(255, 215, 0), 1.0f);
     private static final Particle.DustOptions STORM_WARN =
@@ -166,8 +176,9 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
     private RoundsMutator activeMutator;
     private int roundNumber;
     private long phaseSecondsLeft;
-    private long draftTotalSeconds = 22L;
+    private long draftTotalSeconds = 30L;
     private long fightStartedAtMs;
+    private int combatTickCounter;
     private long nextStormStrikeAtMs;
     private long nextSupplyDropAtMs;
     private long nextMineWoolAtMs;
@@ -294,6 +305,8 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                 if (phaseSecondsLeft <= 0L) {
                     autoFinishDrafts();
                     startCountdown();
+                } else {
+                    sendDraftReminders();
                 }
             }
             case COUNTDOWN -> {
@@ -431,6 +444,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         draft.beginStarterDraft(onlineIds);
 
         prepareDraftViewers(onlineIds);
+        showDraftBanner(onlineIds, "rounds.draft.banner_weapon", NamedTextColor.GOLD);
         services.messages()
                 .broadcast(
                         I18n.tr("rounds.draft.start_chat", phaseSecondsLeft)
@@ -453,6 +467,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         draft.beginBetweenDraft(onlineIds, standings);
 
         prepareDraftViewers(onlineIds);
+        showDraftBanner(onlineIds, "rounds.draft.banner_card", NamedTextColor.LIGHT_PURPLE);
         services.messages()
                 .broadcast(
                         I18n.tr("rounds.draft.start_chat", phaseSecondsLeft)
@@ -511,6 +526,11 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                             .prefixed(
                                     I18n.tr("rounds.draft.auto_picked", list)
                                             .color(NamedTextColor.YELLOW)));
+            for (RoundsCard chosen : entry.getValue()) {
+                p.sendMessage(
+                        Component.text("  ", NamedTextColor.DARK_GRAY)
+                                .append(chosen.description().color(NamedTextColor.GRAY)));
+            }
         }
         for (Player p : services.participants().onlinePlayers()) {
             draftMenu.close(p);
@@ -600,11 +620,19 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
 
     private void broadcastCountdown(long seconds) {
         Component msg = I18n.tr("rounds.round.countdown", seconds).color(NamedTextColor.YELLOW);
+        Component subtitle =
+                arena != null
+                        ? arena.layout()
+                                .title()
+                                .color(NamedTextColor.AQUA)
+                                .append(Component.text(" • ", NamedTextColor.DARK_GRAY))
+                                .append(msg)
+                        : msg;
         Title title =
                 Title.title(
                         I18n.tr("rounds.round.title", roundNumber, mode.totalRounds)
                                 .color(NamedTextColor.GOLD),
-                        msg,
+                        subtitle,
                         COUNTDOWN_TIMES);
         for (Player p : services.session().audiencePlayers()) {
             p.showTitle(title);
@@ -616,6 +644,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         if (closed) return;
         phase = Phase.FIGHT;
         fightStartedAtMs = nowMs();
+        combatTickCounter = 0;
         phaseSecondsLeft = Math.max(10, config.roundSeconds.get());
         nextStormStrikeAtMs = fightStartedAtMs + 6_000L;
         nextSupplyDropAtMs = fightStartedAtMs + 10_000L;
@@ -688,17 +717,27 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         List<UUID> survivors = standings.alive();
         standings.finishRound(survivors);
 
+        Component titleHeadline;
         if (survivors.size() == 1) {
             UUID winId = survivors.getFirst();
+            Component winnerName = Component.text(nameOf(winId), NamedTextColor.GOLD);
+            titleHeadline = I18n.tr("rounds.round.winner", winnerName).color(NamedTextColor.GOLD);
             services.messages()
                     .broadcast(
-                            I18n.tr(
-                                            "rounds.round.winner",
-                                            Component.text(nameOf(winId), NamedTextColor.GOLD))
-                                    .color(NamedTextColor.GREEN));
+                            I18n.tr("rounds.round.winner", winnerName).color(NamedTextColor.GREEN));
         } else {
-            services.messages()
-                    .broadcast(I18n.tr("rounds.round.draw").color(NamedTextColor.YELLOW));
+            titleHeadline = I18n.tr("rounds.round.draw").color(NamedTextColor.YELLOW);
+            services.messages().broadcast(titleHeadline);
+        }
+
+        boolean finalRound =
+                roundNumber >= mode.totalRounds || standings.hasDuelWinner(roundNumber);
+        Component titleSub =
+                I18n.tr(finalRound ? "rounds.round.match_end_sub" : "rounds.round.next_draft_sub")
+                        .color(NamedTextColor.GRAY);
+        Title roundTitle = Title.title(titleHeadline, titleSub, BANNER_TIMES);
+        for (Player p : services.session().audiencePlayers()) {
+            p.showTitle(roundTitle);
         }
 
         for (Player p : services.participants().onlinePlayers()) {
@@ -861,6 +900,18 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
 
         arena.tickTempBlocks(now);
         arena.tickWoolDecay(now);
+
+        combatTickCounter++;
+        if (combatTickCounter % 5 == 0) {
+            for (Player p : aliveFighters()) {
+                if (now >= state(p.getUniqueId()).actionBarLockUntilMs) {
+                    Component bar = buildCombatActionBar(p, now);
+                    if (bar != null) {
+                        p.sendActionBar(bar);
+                    }
+                }
+            }
+        }
     }
 
     private void triggerOvertime(long shrinkSeconds) {
@@ -874,7 +925,13 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                         7.0,
                         Math.max(10L, shrinkSeconds));
         services.messages().broadcast(I18n.tr("rounds.round.overtime").color(NamedTextColor.RED));
+        Title overtimeTitle =
+                Title.title(
+                        I18n.tr("rounds.round.overtime_title").color(NamedTextColor.RED),
+                        I18n.tr("rounds.round.overtime_sub").color(NamedTextColor.YELLOW),
+                        BANNER_TIMES);
         for (Player p : services.session().audiencePlayers()) {
+            p.showTitle(overtimeTitle);
             p.playSound(p.getLocation(), Sound.EVENT_RAID_HORN, 0.8f, 0.9f);
         }
     }
@@ -1249,6 +1306,12 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             return;
         }
 
+        if (event.getDamager() instanceof Projectile p
+                && (RoundsWeaponPack.isCryoOrb(p) || RoundsWeaponPack.isWebCocoon(p))) {
+            event.setCancelled(true);
+            return;
+        }
+
         if (attacker == null || attacker.equals(victim) || !isFighting(attacker)) {
             event.setCancelled(true);
             return;
@@ -1354,7 +1417,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         }
 
         boolean isCryoOrb = RoundsWeaponPack.isCryoOrb(proj);
-        boolean isFlameBow = proj instanceof AbstractArrow && proj.getFireTicks() > 0;
+        boolean isFlameBow = RoundsWeaponPack.isFlameArrow(proj);
         double kbMult = RoundsBalance.clampKnockback(hit.knockbackMultiplier);
         if (kbMult > 0.0) {
             tagKnockback(victim, attacker, 0.45 * kbMult);
@@ -1511,6 +1574,16 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         }
     }
 
+    @EventHandler
+    void onPlayerToggleSneak(PlayerToggleSneakEvent event) {
+        if (closed || phase != Phase.FIGHT) return;
+        Player p = event.getPlayer();
+        if (isFighting(p)) {
+            airPhysics.onToggleSneak(p, event.isSneaking());
+            elementalStance.onToggleSneak(p, event.isSneaking());
+        }
+    }
+
     @Override
     public void onPlayerInteract(PlayerInteractEvent event) {
         if (closed) return;
@@ -1586,6 +1659,9 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                     p.sendMessage(
                             services.messages()
                                     .prefixed(I18n.tr("rounds.draft.picked", chosen.title())));
+                    p.sendMessage(
+                            Component.text("  ", NamedTextColor.DARK_GRAY)
+                                    .append(chosen.description().color(NamedTextColor.GRAY)));
                     p.playSound(p.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.8f, 1.3f);
                     RoundsDraftEngine.DraftState ds = draft.state(id);
                     boolean playerDone = ds == null || ds.done();
@@ -2447,10 +2523,13 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
     @Override
     public void tagKnockback(Player victim, Player attacker, double horizontalSpeed) {
         if (victim == null || attacker == null || victim.equals(attacker)) return;
+        long now = nowMs();
         RoundsFighterState st = state(victim.getUniqueId());
+        st.kbTagStartedMs = now;
+        st.kbTagStartLoc = victim.getLocation().clone();
         st.kbTagAttacker = attacker.getUniqueId();
         st.kbTagSpeed = horizontalSpeed;
-        st.kbTagUntilMs = nowMs() + 800L;
+        st.kbTagUntilMs = now + 900L;
     }
 
     @Override
@@ -2463,6 +2542,15 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         if (elementalStance != null) {
             elementalStance.onElementalReactionTrigger(attacker, victim, statusTag);
         }
+    }
+
+    @Override
+    public void onCryoOrbHit(Player shooter, Player victim) {
+        if (closed || phase != Phase.FIGHT || !isFighting(shooter) || !isFighting(victim)) return;
+        elementalStance.onPostHit(shooter, victim, false, true, false, true, false, 1.0f);
+        bloodMeta.onPostHit(shooter, victim);
+        bloodMeta.onDamagedByEnemy(victim, shooter, 1.5, "frost", false);
+        airPhysics.onDamaged(victim, shooter);
     }
 
     @Override
@@ -2532,9 +2620,16 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
 
     @Override
     public void sendActionBar(Player player, Component message) {
-        if (player != null && message != null) {
-            player.sendActionBar(message);
-        }
+        if (player == null || message == null) return;
+        state(player.getUniqueId()).actionBarLockUntilMs = nowMs() + 1_100L;
+        player.sendActionBar(message);
+    }
+
+    @Override
+    public void sendProcToast(Player player, Component message) {
+        if (player == null || message == null) return;
+        state(player.getUniqueId()).actionBarLockUntilMs = nowMs() + 1_400L;
+        player.sendActionBar(message);
     }
 
     @Override
@@ -2573,6 +2668,112 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                 viewer.sendEquipmentChange(player, real);
             }
         }
+    }
+
+    private void showDraftBanner(List<UUID> onlineIds, String titleKey, NamedTextColor titleColor) {
+        Title banner =
+                Title.title(
+                        I18n.tr(titleKey).color(titleColor),
+                        I18n.tr("rounds.draft.banner_sub", phaseSecondsLeft)
+                                .color(NamedTextColor.AQUA),
+                        BANNER_TIMES);
+        for (UUID id : onlineIds) {
+            Player p = player(id);
+            if (p != null) {
+                p.showTitle(banner);
+            }
+        }
+    }
+
+    private void sendDraftReminders() {
+        long secs = Math.max(0L, phaseSecondsLeft);
+        for (UUID id : onlineRosterIds()) {
+            Player p = player(id);
+            if (p == null) continue;
+            RoundsDraftEngine.DraftState ds = draft.state(id);
+            if (ds == null) continue;
+            if (!ds.done()) {
+                if (draftMenu == null || !draftMenu.owns(p.getOpenInventory().getTopInventory())) {
+                    p.sendActionBar(
+                            I18n.tr("rounds.draft.reopen_bar", secs).color(NamedTextColor.YELLOW));
+                }
+            } else {
+                p.sendActionBar(I18n.tr("rounds.draft.wait_bar", secs).color(NamedTextColor.GREEN));
+            }
+        }
+    }
+
+    private Component buildCombatActionBar(Player p, long now) {
+        UUID id = p.getUniqueId();
+        RoundsDraftEngine.PlayerDeck deck = draft.deck(id);
+        RoundsFighterState st = state(id);
+        List<Component> segments = new ArrayList<>(3);
+
+        int activeShown = 0;
+        if (deck != null) {
+            for (RoundsCard card : deck.weapons()) {
+                if (activeShown >= 2 || segments.size() >= 3) break;
+                if (!RoundsWeaponPack.isActiveCooldownCard(card) || !hasCard(id, card)) continue;
+                segments.add(formatCooldownSegment(card, st, now));
+                activeShown++;
+            }
+        }
+        for (RoundsCard gadget : ACTIVE_PERK_GADGETS) {
+            if (activeShown >= 2 || segments.size() >= 3) break;
+            if (!hasCard(id, gadget)) continue;
+            segments.add(formatCooldownSegment(gadget, st, now));
+            activeShown++;
+        }
+
+        if (segments.size() < 3 && hasCard(id, RoundsCard.W_AEGIS_SHIELD)) {
+            NamedTextColor shieldColor =
+                    st.isShieldBroken(now) ? NamedTextColor.RED : NamedTextColor.AQUA;
+            segments.add(
+                    I18n.tr(
+                                    "rounds.hud.shield",
+                                    (int) Math.ceil(st.shieldStamina),
+                                    (int) RoundsBalance.SHIELD_MAX_STAMINA)
+                            .color(shieldColor));
+        }
+
+        if (segments.size() < 3 && st.staticCharged) {
+            segments.add(I18n.tr("rounds.hud.static_ready").color(NamedTextColor.YELLOW));
+        }
+        if (segments.size() < 3 && now <= st.ambushBuffUntilMs) {
+            segments.add(I18n.tr("rounds.hud.ambush_ready").color(NamedTextColor.GREEN));
+        }
+        if (segments.size() < 3 && st.skyCharges > 0) {
+            segments.add(
+                    I18n.tr("rounds.hud.sky_charges", st.skyCharges).color(NamedTextColor.AQUA));
+        }
+        if (segments.size() < 3 && st.katanaHits > 0 && now <= st.katanaWindowUntilMs) {
+            segments.add(I18n.tr("rounds.hud.katana", st.katanaHits).color(NamedTextColor.GOLD));
+        }
+        if (segments.size() < 3 && st.resonanceStacks > 0) {
+            segments.add(
+                    I18n.tr("rounds.hud.resonance", st.resonanceStacks)
+                            .color(NamedTextColor.LIGHT_PURPLE));
+        }
+        if (segments.size() < 3 && st.whiffStacks > 0) {
+            segments.add(I18n.tr("rounds.hud.whiff", st.whiffStacks).color(NamedTextColor.YELLOW));
+        }
+
+        if (segments.isEmpty()) return null;
+        return Component.join(
+                JoinConfiguration.separator(Component.text(" │ ", NamedTextColor.DARK_GRAY)),
+                segments);
+    }
+
+    private static Component formatCooldownSegment(
+            RoundsCard card, RoundsFighterState st, long now) {
+        long rem = st.remainingMs(card, now);
+        Component status =
+                rem <= 0L
+                        ? I18n.tr("rounds.hud.ready").color(NamedTextColor.GREEN)
+                        : Component.text(
+                                String.format(Locale.ROOT, "%.1fs", rem / 1000.0),
+                                NamedTextColor.YELLOW);
+        return card.title().append(Component.space()).append(status);
     }
 
     private static ItemStack nonNullItem(ItemStack item) {

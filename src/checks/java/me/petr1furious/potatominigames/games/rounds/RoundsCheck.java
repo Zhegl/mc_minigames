@@ -24,9 +24,10 @@ public final class RoundsCheck {
         draftEngine();
         standingsAndAntiSnowball();
         fighterState();
+        textWrapping();
         System.out.println(
-                "Rounds: 96-card catalog, balance guardrails, draft engine, standings and"
-                        + " fighter state passed");
+                "Rounds: 96-card catalog, balance guardrails, draft engine, standings,"
+                        + " fighter state and text wrapping passed");
     }
 
     private static void catalog() {
@@ -178,14 +179,17 @@ public final class RoundsCheck {
         checkApprox(RoundsBalance.meteorDamage(3.49), 0.0, "Meteor slam < 3.5 blocks is 0");
         checkApprox(RoundsBalance.meteorDamage(3.5), 3.0, "Meteor slam at 3.5 blocks is 3.0");
         checkApprox(RoundsBalance.meteorDamage(15.0), 6.0, "Meteor slam caps at 6.0");
+        checkApprox(
+                RoundsBalance.AIRBORNE_MIN_HEIGHT, 0.60, "Airborne height threshold must be 0.60");
     }
 
     private static void draftEngine() {
-        verifyModeProgression(RoundsMode.GROUP, 4, 2, 10);
-        verifyModeProgression(RoundsMode.ENDURANCE, 3, 4, 11);
-        verifyModeProgression(RoundsMode.CHAOS, 3, 4, 15);
+        verifyModeProgression(RoundsMode.GROUP, 1, 2, 3);
+        verifyModeProgression(RoundsMode.ENDURANCE, 1, 4, 5);
+        verifyModeProgression(RoundsMode.DUEL, 1, 2, 3);
+        verifyModeProgression(RoundsMode.CHAOS, 1, 4, 5);
 
-        // Underdog vs leader choices and extra reroll
+        // Underdog vs leader choices (everyone gets 4) and extra reroll
         UUID leader = UUID.randomUUID();
         UUID underdog = UUID.randomUUID();
         List<UUID> duelPair = List.of(leader, underdog);
@@ -200,22 +204,36 @@ public final class RoundsCheck {
         RoundsDraftEngine.DraftState leaderState = betweenEngine.state(leader);
         check(underdogState.currentOffer.size() == 4, "Underdog must receive 4 choices");
         check(underdogState.rerollsRemaining == 2, "Underdog must receive extra reroll");
-        check(leaderState.currentOffer.size() == 3, "Leader must receive 3 choices");
+        check(leaderState.currentOffer.size() == 4, "Leader must also receive 4 choices");
         check(leaderState.rerollsRemaining == 1, "Leader gets base 1 reroll");
 
-        // Reroll decrements rerollsRemaining and deals fresh offer, returns false at 0
+        // Between-round 4-card offers cap weapons to at most 1 so builds stay perk-rich
+        RoundsDraftEngine.PlayerDeck oneWeaponDeck = new RoundsDraftEngine.PlayerDeck();
+        oneWeaponDeck.addCard(RoundsCard.W_KATANA);
+        for (int i = 0; i < 200; i++) {
+            List<RoundsCard> offer =
+                    betweenEngine.rollOffer(oneWeaponDeck, false, false, false, false, 4, Set.of());
+            check(offer.size() == 4, "Between-round offer must contain 4 choices");
+            long weaponCount = offer.stream().filter(RoundsCard::isWeapon).count();
+            check(
+                    weaponCount <= 1,
+                    "Between-round 4-card offer must include at most 1 weapon, got " + weaponCount);
+        }
+
+        // Reroll decrements rerollsRemaining and deals fresh 4-card offer, returns false at 0
         UUID p = UUID.randomUUID();
         RoundsDraftEngine rerollEngine = new RoundsDraftEngine(RoundsMode.GROUP, new Random(202L));
         rerollEngine.beginStarterDraft(List.of(p));
         RoundsDraftEngine.DraftState rerollState = rerollEngine.state(p);
         List<RoundsCard> initialOffer = rerollState.currentOffer;
+        check(initialOffer.size() == 4, "Starter draft must offer 4 weapons");
         check(rerollState.rerollsRemaining == 1, "Starter draft begins with 1 reroll");
         check(rerollEngine.reroll(p, false, false), "First reroll must succeed");
         check(rerollState.rerollsRemaining == 0, "Reroll must decrement rerollsRemaining");
         check(
-                rerollState.currentOffer.size() == 3
+                rerollState.currentOffer.size() == 4
                         && !rerollState.currentOffer.equals(initialOffer),
-                "Reroll must deal a fresh offer");
+                "Reroll must deal a fresh 4-card offer");
         List<RoundsCard> afterReroll = rerollState.currentOffer;
         check(!rerollEngine.reroll(p, false, false), "Reroll at 0 must return false");
         check(rerollState.rerollsRemaining == 0, "Rerolls must stay at 0");
@@ -483,6 +501,19 @@ public final class RoundsCheck {
         check(state.invulnerableNoAttack(10_000L), "Invulnerable at start of 800ms window");
         check(state.invulnerableNoAttack(10_799L), "Invulnerable just before 800ms ends");
         check(!state.invulnerableNoAttack(10_800L), "Invulnerability expires at 800ms");
+    }
+
+    private static void textWrapping() {
+        check(RoundsText.wrapPlain("", 36).isEmpty(), "Empty text must wrap to empty list");
+        List<String> wrapped =
+                RoundsText.wrapPlain(
+                        "[Right-Click] Aim at block for a 2.5s vortex that pulls enemies in, then"
+                                + " blasts 3.5 dmg (11s CD)",
+                        36);
+        check(wrapped.size() >= 2, "Long description must wrap across multiple lines");
+        for (String line : wrapped) {
+            check(line.length() <= 36, "Wrapped line exceeded 36 chars: " + line);
+        }
     }
 
     private static void checkApprox(double actual, double expected, String message) {

@@ -4,6 +4,7 @@ import me.petr1furious.potatominigames.i18n.I18n;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -27,6 +29,9 @@ final class RoundsDraftMenu {
     private static final int PROGRESS_SLOT = 40;
     private static final int BUILD_SLOT = 42;
     private static final int MAX_BUILD_LINES = 12;
+    private static final int[] BORDER_SLOTS = {
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 18, 26, 27, 35, 36, 37, 39, 41, 43, 44
+    };
 
     enum Action {
         NONE,
@@ -91,12 +96,22 @@ final class RoundsDraftMenu {
             boolean weaponOnly) {
         Holder holder = new Holder(this, player.getUniqueId(), rerolls > 0);
         Component title =
-                I18n.tr(
-                        weaponOnly ? "rounds.draft.title_weapon" : "rounds.draft.title",
-                        pickNumber,
-                        totalPicks);
+                totalPicks == 1
+                        ? I18n.tr(
+                                weaponOnly
+                                        ? "rounds.draft.title_weapon_single"
+                                        : "rounds.draft.title_single")
+                        : I18n.tr(
+                                weaponOnly ? "rounds.draft.title_weapon" : "rounds.draft.title",
+                                pickNumber,
+                                totalPicks);
         holder.inventory =
                 Bukkit.createInventory(holder, INVENTORY_SIZE, I18n.render(title, player));
+
+        ItemStack borderPane = buildBorderPane();
+        for (int borderSlot : BORDER_SLOTS) {
+            holder.inventory.setItem(borderSlot, borderPane);
+        }
 
         int[] slots = choiceSlotsFor(offer.size());
         int count = Math.min(offer.size(), slots.length);
@@ -105,7 +120,8 @@ final class RoundsDraftMenu {
             int slot = slots[i];
             int current = ownedStacks != null ? ownedStacks.getOrDefault(card, 0) : 0;
             holder.choiceSlots.put(slot, i);
-            holder.inventory.setItem(slot, I18n.item(buildCardItem(card, current), player));
+            holder.inventory.setItem(slot, buildCardItem(card, current, player));
+            holder.inventory.setItem(slot + 9, buildRarityPane(card.rarity, player));
         }
 
         holder.inventory.setItem(REROLL_SLOT, I18n.item(buildRerollItem(rerolls), player));
@@ -148,7 +164,32 @@ final class RoundsDraftMenu {
         };
     }
 
-    private static ItemStack buildCardItem(RoundsCard card, int currentStacks) {
+    private static ItemStack buildBorderPane() {
+        ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
+        pane.editMeta(
+                meta -> {
+                    meta.displayName(Component.empty());
+                    meta.setHideTooltip(true);
+                });
+        return pane;
+    }
+
+    private static ItemStack buildRarityPane(CardRarity rarity, Player viewer) {
+        Material material =
+                switch (rarity) {
+                    case COMMON -> Material.WHITE_STAINED_GLASS_PANE;
+                    case RARE -> Material.LIGHT_BLUE_STAINED_GLASS_PANE;
+                    case EPIC -> Material.MAGENTA_STAINED_GLASS_PANE;
+                    case LEGENDARY -> Material.YELLOW_STAINED_GLASS_PANE;
+                    case CURSED -> Material.RED_STAINED_GLASS_PANE;
+                };
+        ItemStack pane = new ItemStack(material);
+        pane.editMeta(
+                meta -> meta.displayName(rarity.label().decoration(TextDecoration.ITALIC, false)));
+        return viewer != null ? I18n.item(pane, viewer) : I18n.item(pane, Locale.ENGLISH);
+    }
+
+    private static ItemStack buildCardItem(RoundsCard card, int currentStacks, Player viewer) {
         ItemStack icon = new ItemStack(card.icon);
         boolean glint =
                 card.rarity == CardRarity.EPIC
@@ -156,8 +197,12 @@ final class RoundsDraftMenu {
                         || card.rarity == CardRarity.CURSED;
         icon.editMeta(
                 meta -> {
-                    meta.displayName(card.title());
-                    Component header = card.rarity.label();
+                    meta.displayName(card.title().decoration(TextDecoration.ITALIC, false));
+                    Component header =
+                            card.rarity
+                                    .label()
+                                    .append(Component.text(" • ", NamedTextColor.DARK_GRAY))
+                                    .append(card.category.label());
                     if (currentStacks > 0) {
                         header =
                                 header.append(Component.text(" • ", NamedTextColor.DARK_GRAY))
@@ -168,14 +213,24 @@ final class RoundsDraftMenu {
                                                                 card.maxStacks)
                                                         .color(NamedTextColor.YELLOW));
                     }
-                    meta.lore(
-                            List.of(
-                                    header,
-                                    card.description().color(NamedTextColor.GRAY),
-                                    I18n.tr("rounds.draft.click").color(NamedTextColor.GREEN)));
+                    List<Component> lore = new ArrayList<>();
+                    lore.add(header.decoration(TextDecoration.ITALIC, false));
+                    lore.add(Component.empty());
+                    lore.addAll(
+                            RoundsText.wrapLore(
+                                    card.description(),
+                                    viewer,
+                                    RoundsText.DEFAULT_LORE_WIDTH,
+                                    NamedTextColor.GRAY));
+                    lore.add(Component.empty());
+                    lore.add(
+                            I18n.tr("rounds.draft.click")
+                                    .color(NamedTextColor.GREEN)
+                                    .decoration(TextDecoration.ITALIC, false));
+                    meta.lore(lore);
                     meta.setEnchantmentGlintOverride(glint);
                 });
-        return icon;
+        return viewer != null ? I18n.item(icon, viewer) : I18n.item(icon, Locale.ENGLISH);
     }
 
     private static ItemStack buildRerollItem(int rerolls) {
@@ -205,9 +260,11 @@ final class RoundsDraftMenu {
         ItemStack item = new ItemStack(Material.CLOCK);
         item.editMeta(
                 meta -> {
-                    meta.displayName(
-                            I18n.tr("rounds.draft.progress", pickNumber, totalPicks)
-                                    .color(NamedTextColor.AQUA));
+                    Component title =
+                            totalPicks == 1
+                                    ? I18n.tr("rounds.draft.progress_single")
+                                    : I18n.tr("rounds.draft.progress", pickNumber, totalPicks);
+                    meta.displayName(title.color(NamedTextColor.AQUA));
                     if (underdog) {
                         meta.lore(
                                 List.of(

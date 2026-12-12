@@ -14,6 +14,7 @@ import java.util.UUID;
 
 /** Pure Java card draft engine managing decks, weighted offers, rerolls, and auto-picks. */
 final class RoundsDraftEngine {
+    static final int CHOICE_COUNT = 4;
 
     /** Player's drafted weapons (capped at {@link RoundsBalance#MAX_WEAPONS}) and stacked perks. */
     static final class PlayerDeck {
@@ -164,7 +165,14 @@ final class RoundsDraftEngine {
             state.rerollsRemaining = 1;
             state.weaponOnlyCurrentPick = mode.starterWeaponPicks > 0;
             state.currentOffer =
-                    rollOffer(deck, state.weaponOnlyCurrentPick, true, false, false, 3, Set.of());
+                    rollOffer(
+                            deck,
+                            state.weaponOnlyCurrentPick,
+                            true,
+                            false,
+                            false,
+                            CHOICE_COUNT,
+                            Set.of());
             states.put(id, state);
         }
     }
@@ -186,9 +194,8 @@ final class RoundsDraftEngine {
                             + deck.stacks(RoundsCard.META_CURSE_COLLECTOR);
             state.rerollsRemaining = Math.min(4, rerolls);
             state.weaponOnlyCurrentPick = false;
-            int choiceCount = underdog ? 4 : 3;
             state.currentOffer =
-                    rollOffer(deck, false, false, underdog, topHalf, choiceCount, Set.of());
+                    rollOffer(deck, false, false, underdog, topHalf, CHOICE_COUNT, Set.of());
             states.put(id, state);
         }
     }
@@ -211,7 +218,6 @@ final class RoundsDraftEngine {
 
         state.weaponOnlyCurrentPick =
                 starterPhase && state.currentPickNumber() <= mode.starterWeaponPicks;
-        int choiceCount = underdog ? 4 : 3;
         state.currentOffer =
                 rollOffer(
                         deck,
@@ -219,7 +225,7 @@ final class RoundsDraftEngine {
                         starterPhase,
                         underdog,
                         topHalf,
-                        choiceCount,
+                        CHOICE_COUNT,
                         Set.of());
         return chosen;
     }
@@ -229,7 +235,6 @@ final class RoundsDraftEngine {
         if (state == null || state.done() || state.rerollsRemaining <= 0) return false;
         state.rerollsRemaining--;
         Set<RoundsCard> avoid = Set.copyOf(state.currentOffer);
-        int choiceCount = underdog ? 4 : 3;
         state.currentOffer =
                 rollOffer(
                         deck(id),
@@ -237,7 +242,7 @@ final class RoundsDraftEngine {
                         starterPhase,
                         underdog,
                         topHalf,
-                        choiceCount,
+                        CHOICE_COUNT,
                         avoid);
         return true;
     }
@@ -320,8 +325,13 @@ final class RoundsDraftEngine {
         }
 
         List<RoundsCard> offer = new ArrayList<>(count);
-        drawFromPool(primary, count, offer);
-        drawFromPool(fallback, count, offer);
+        boolean capOneWeapon = !weaponOnly && !starter;
+        List<WeightedCard> overflowWeapons = capOneWeapon ? new ArrayList<>() : null;
+        drawFromPool(primary, count, offer, capOneWeapon, overflowWeapons);
+        drawFromPool(fallback, count, offer, capOneWeapon, overflowWeapons);
+        if (overflowWeapons != null && offer.size() < count) {
+            drawFromPool(overflowWeapons, count, offer, false, null);
+        }
         return List.copyOf(offer);
     }
 
@@ -338,7 +348,15 @@ final class RoundsDraftEngine {
         return random.nextInt(offer.size());
     }
 
-    private void drawFromPool(List<WeightedCard> pool, int targetCount, List<RoundsCard> out) {
+    private void drawFromPool(
+            List<WeightedCard> pool,
+            int targetCount,
+            List<RoundsCard> out,
+            boolean capOneWeapon,
+            List<WeightedCard> overflowWeapons) {
+        if (capOneWeapon && containsWeapon(out)) {
+            moveWeapons(pool, overflowWeapons);
+        }
         while (out.size() < targetCount && !pool.isEmpty()) {
             double total = 0.0;
             for (WeightedCard wc : pool) {
@@ -359,8 +377,28 @@ final class RoundsDraftEngine {
                     }
                 }
             }
-            out.add(pool.remove(chosenIdx).card());
+            RoundsCard chosen = pool.remove(chosenIdx).card();
+            out.add(chosen);
+            if (capOneWeapon && chosen.isWeapon()) {
+                moveWeapons(pool, overflowWeapons);
+            }
         }
+    }
+
+    private static boolean containsWeapon(List<RoundsCard> cards) {
+        for (RoundsCard card : cards) {
+            if (card.isWeapon()) return true;
+        }
+        return false;
+    }
+
+    private static void moveWeapons(List<WeightedCard> from, List<WeightedCard> to) {
+        from.removeIf(
+                wc -> {
+                    if (!wc.card().isWeapon()) return false;
+                    if (to != null) to.add(wc);
+                    return true;
+                });
     }
 
     private static boolean hasSharedTag(Set<CardTag> cardTags, Set<CardTag> ownedTags) {
