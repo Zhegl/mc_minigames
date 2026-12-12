@@ -94,7 +94,7 @@ public final class PartySurvivalCheck {
                 "Standing on a warning cannot extend its deadline");
         arena.tick(10);
         check(
-                world.at(0, 86, 0) == Material.AIR && world.at(0, 80, 0) == Material.TNT,
+                world.at(0, 86, 0) == Material.AIR && world.at(0, 80, 0) == Material.SEA_LANTERN,
                 "Collapse affects only the touched layer");
         arena.step(new Location(world.world, 2.5, 89, 2.5), 10, 10);
         check(

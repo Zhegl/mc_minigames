@@ -33,7 +33,7 @@ final class ColorFloorSession extends PartySurvivalSession {
     }
 
     Location viewpoint() {
-        return new Location(world, .5, 94, .5, 0, 80);
+        return new Location(world, .5, 103, .5, 0, 80);
     }
 
     double outHeight() {

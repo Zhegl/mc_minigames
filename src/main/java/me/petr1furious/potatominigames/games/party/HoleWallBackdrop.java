@@ -4,15 +4,18 @@ import static me.petr1furious.potatominigames.games.party.Landmarks.*;
 
 import static org.bukkit.Material.*;
 
+import org.bukkit.Material;
+
 /** Side scenery in floor-relative coordinates. Walls travel from -16 to 16 on either axis. */
 final class HoleWallBackdrop {
     static void draw(Scenery blocks, HoleWallLayout layout) {
-        horizon(blocks, layout);
+        if (layout != HoleWallLayout.BUTTERFLY) horizon(blocks, layout);
         var west = blocks.turn(1);
         var north = blocks.turn(2);
         var east = blocks.turn(3);
         switch (layout) {
             case PLUS -> {
+                coast(blocks.at(0, -6, 0), 24, 48, RED_SANDSTONE, CUT_SANDSTONE, SMOOTH_SANDSTONE);
                 aqueduct(blocks.at(-16, 0, 28), 0);
                 aqueduct(blocks.at(-29, 0, 28), 1);
                 turret(west.at(15, 0, 31), 13, SMOOTH_SANDSTONE, CUT_RED_SANDSTONE);
@@ -24,6 +27,7 @@ final class HoleWallBackdrop {
                 tree(east.at(-17, -5, 32), 10, ACACIA_LOG, MOSS_BLOCK);
             }
             case SNAKE -> {
+                coast(blocks.at(0, -5, 0), 24, 48, TUFF, MOSSY_COBBLESTONE, MOSS_BLOCK);
                 jungle(blocks.at(-15, 0, 28), 1);
                 jungle(blocks.at(18, -5, 33), -1);
                 for (int n = 0; n < 3; n++) {
@@ -34,21 +38,7 @@ final class HoleWallBackdrop {
                     for (int dx = -3; dx <= 3; dx += 3)
                         rock.box(dx, -9 + dx, -4, dx, 0, -4, GREEN_TERRACOTTA);
                 }
-                var falls = north.at(-19, 0, 34);
-                for (int x = -9; x <= 9; x++) {
-                    int top = 16 - Math.abs(x) / 2;
-                    falls.box(
-                            x,
-                            -9,
-                            0,
-                            x,
-                            top,
-                            0,
-                            Math.abs(x) < 4 ? CYAN_CONCRETE : MOSSY_STONE_BRICKS);
-                    if (Math.abs(x) < 4)
-                        falls.box(x, -8, -1, x, -4 + x % 3, -1, WHITE_STAINED_GLASS);
-                    falls.put(x, top + 1, 0, MOSS_BLOCK);
-                }
+                JungleWaterfall.draw(blocks);
                 tree(north.at(19, -4, 31), 16, JUNGLE_LOG, MOSS_BLOCK);
                 bridge(east.at(-15, 17, 31), 30, 8, JUNGLE_PLANKS);
                 for (int x : new int[] {-15, 15})
@@ -68,12 +58,33 @@ final class HoleWallBackdrop {
                 ring(east.at(-15, 9, 30), 5, 4, 3, AMETHYST_BLOCK);
             }
             case BUTTERFLY -> {
-                garden(blocks.at(-15, 0, 28), 1);
-                garden(blocks.at(22, 7, 32), -1);
+                var meadow = blocks.at(-18, -4, 36);
+                garden(meadow, 13, 9, 16, PINK_WOOL);
+                tree(meadow.at(-7, 1, 3), 14, CHERRY_LOG, WHITE_WOOL);
+                butterfly(meadow.at(2, 3, -4), PINK_WOOL, MAGENTA_WOOL);
+                cascade(meadow.at(-3, 0, 0), 9, 16);
+
+                var upper = blocks.at(19, 7, 36);
+                garden(upper, 10, 7, 15, PURPLE_WOOL);
+                butterfly(upper.at(1, 2, -2), LIGHT_BLUE_WOOL, CYAN_WOOL);
+                cascade(upper, 7, 23);
                 for (int i = 0; i < 3; i++) {
-                    var isle = west.at(i == 0 ? 17 : -15 - i * 5, i * 5, 32 + i % 2 * 6);
-                    crag(isle, 5, 10, TUFF, MOSS_BLOCK);
-                    tree(isle, 7, CHERRY_LOG, i == 1 ? WHITE_WOOL : PINK_WOOL);
+                    var isle =
+                            west.at(
+                                    i == 0 ? 19 : -12 - i * 7,
+                                    i == 0 ? -5 : i * 7 - 6,
+                                    34 + i % 2 * 8);
+                    garden(isle, 10 - i, 8 - i, 15 - i * 3, i == 1 ? WHITE_WOOL : PINK_WOOL);
+                    tree(isle.at(0, 1, 1), 11 - i, CHERRY_LOG, i == 1 ? WHITE_WOOL : PINK_WOOL);
+                }
+                for (int side : new int[] {-1, 1}) {
+                    var bank = north.at(side * 24, 8, 33);
+                    garden(bank, side < 0 ? 12 : 9, 7, 16, PINK_WOOL);
+                    tree(
+                            bank.at(side * 3, 1, 2),
+                            side < 0 ? 10 : 7,
+                            CHERRY_LOG,
+                            side < 0 ? PINK_WOOL : WHITE_WOOL);
                 }
                 var vines = north.at(0, 0, 31);
                 for (int x = -24; x <= 24; x++) {
@@ -83,10 +94,15 @@ final class HoleWallBackdrop {
                     if (Math.abs(x) > 10 && x % 3 == 0)
                         vines.box(x, y - 6, -1, x, y, -1, GREEN_CONCRETE);
                 }
+                garden(east.at(-21, -8, 36), 15, 9, 13, WHITE_WOOL);
+                garden(east.at(17, -8, 34), 9, 7, 15, ORANGE_WOOL);
+                butterfly(east.at(-9, 9, 32), YELLOW_WOOL, ORANGE_WOOL);
                 for (int x : new int[] {-27, -15, 16}) {
                     int h = x == 16 ? 13 : 8;
                     var flower = east.at(x, -3, 32);
-                    flower.line(0, -7, 0, 1, h, 0, GREEN_TERRACOTTA);
+                    flower.line(0, -5, 0, 1, h, 0, GREEN_TERRACOTTA);
+                    flower.at(-2, 0, 0).shell(3, 1, 2, MOSS_BLOCK);
+                    flower.at(3, 2, 0).shell(3, 1, 2, LIME_TERRACOTTA);
                     for (int i = 0; i < 6; i++) {
                         double a = i * Math.PI / 3;
                         flower.at(
@@ -99,6 +115,18 @@ final class HoleWallBackdrop {
                 }
             }
             case GRID -> {
+                coast(
+                        blocks.at(0, -6, 0),
+                        24,
+                        48,
+                        BLACK_CONCRETE,
+                        CYAN_CONCRETE,
+                        POLISHED_BLACKSTONE);
+                for (int x : new int[] {-21, -11, 13, 24}) {
+                    int z = 28 + x * x / 95;
+                    west.box(x - 1, -7, z + 1, x + 1, 11 + x / 6, z + 2, POLISHED_BLACKSTONE);
+                    west.box(x, -6, z, x, 11 + x / 6, z, SEA_LANTERN);
+                }
                 skyline(blocks.at(-16, 0, 28), 0, 1);
                 skyline(blocks.at(21, 0, 34), 1, -1);
                 // Monorail sweeping up across the skyline.
@@ -196,16 +224,6 @@ final class HoleWallBackdrop {
                                     0,
                                     degree % 5 == 0 ? OCHRE_FROGLIGHT : LIGHT_BLUE_CONCRETE);
                 }
-                case BUTTERFLY -> {
-                    // Interrupted hanging gardens, trailing vines and blossom clusters.
-                    if (Math.sin(5 * a) < -.45) continue;
-                    ledge.box(0, h - 3, 0, 0, h, 0, MOSS_BLOCK);
-                    ledge.box(0, h - 6 - degree % 5, 0, 0, h - 4, 0, GREEN_TERRACOTTA);
-                    if (degree % 7 == 0) ledge.put(0, h - 7 - degree % 5, 0, OCHRE_FROGLIGHT);
-                    if (degree % 11 == 0 && edge >= 13)
-                        ledge.at(0, h + 1, 0)
-                                .shell(3, 2, 2, degree % 2 == 0 ? PINK_WOOL : WHITE_WOOL);
-                }
                 case SNAKE -> {
                     ledge.box(0, -13, 0, 0, h, 0, MOSSY_COBBLESTONE);
                     ledge.box(0, h - 1, 0, 0, h, 0, MOSS_BLOCK);
@@ -268,9 +286,52 @@ final class HoleWallBackdrop {
         }
     }
 
-    private static void garden(Scenery b, int sign) {
-        b.box(-5, -4, 0, 5, -4, 0, MOSS_BLOCK);
-        for (int x = -4; x <= 4; x++) b.box(x, -9 + Math.abs(x), 0, x, -5, 0, ROOTED_DIRT);
+    // The ledge is irregular in plan as well as elevation. Roots and blossoms
+    // follow the actual lip rather than a flat strip across the skyline.
+    private static void garden(Scenery b, int rx, int rz, int depth, Material petals) {
+        for (int x = -rx; x <= rx; x++) {
+            int front = rz + 1;
+            for (int z = -rz; z <= rz; z++) {
+                double radius = Math.hypot(x / (double) rx, z / (double) rz);
+                double edge = 1 + .07 * Math.sin(.77 * x + .55 * z) + .04 * Math.cos(z * .93 - x);
+                if (radius > edge) continue;
+                front = Math.min(front, z);
+                int h =
+                        2
+                                + (int) (depth * Math.pow(edge - radius, 1.4))
+                                + Math.floorMod(11 * x + 5 * z, 3);
+                if (h >= 3) b.box(x, -h, z, x, -3, z, h > depth * .7 ? DEEPSLATE : TUFF);
+                b.box(x, -2, z, x, -1, z, ROOTED_DIRT);
+                b.put(x, 0, z, MOSS_BLOCK);
+                if (radius > .52 && Math.floorMod(x * 7 + z * 3, 11) == 0) {
+                    b.put(x, 1, z, GREEN_TERRACOTTA);
+                    b.put(x, 2, z, x % 3 == 0 ? WHITE_WOOL : petals);
+                }
+            }
+            if (front > rz || Math.floorMod(x, 3) == 1) continue;
+            int end = -3 - Math.floorMod(17 * x + rx, 8);
+            b.box(x, end, front - 1, x, 0, front - 1, x % 2 == 0 ? MOSS_BLOCK : GREEN_TERRACOTTA);
+            if (x % 4 == 0) b.put(x, end - 1, front - 1, OCHRE_FROGLIGHT);
+        }
+    }
+
+    private static void cascade(Scenery b, int radius, int fall) {
+        for (int x = -1; x <= 1; x++) {
+            b.box(x, 0, -radius, x, 0, 1, PRISMARINE);
+            b.box(
+                    x,
+                    -fall + x * x * 4,
+                    -radius - 1,
+                    x,
+                    0,
+                    -radius - 1,
+                    x == 0 ? LIGHT_BLUE_STAINED_GLASS : CYAN_STAINED_GLASS);
+            b.put(x, -fall + x * x * 4, -radius - 2, WHITE_STAINED_GLASS);
+        }
+        b.at(0, -fall, -radius - 1).shell(4, 1, 2, WHITE_WOOL);
+    }
+
+    private static void butterfly(Scenery b, Material center, Material tip) {
         for (int x = -5; x <= 5; x++)
             for (int y = -5; y <= 5; y++) {
                 int d = Math.abs(x);
@@ -282,14 +343,12 @@ final class HoleWallBackdrop {
                             0,
                             wing >= 4
                                     ? DARK_PRISMARINE
-                                    : wing == 0 ? WHITE_WOOL : sign > 0 ? PINK_WOOL : MAGENTA_WOOL);
+                                    : wing == 0 ? WHITE_WOOL : d > 3 ? tip : center);
             }
         b.box(0, 3, -1, 0, 9, -1, OCHRE_FROGLIGHT);
         for (int x : new int[] {-1, 1}) {
             b.put(x, 10, -1, POLISHED_BLACKSTONE);
             b.put(2 * x, 11, -1, POLISHED_BLACKSTONE);
-            b.box(3 * x, -3, 0, 3 * x, 0, 0, GREEN_CONCRETE);
-            b.put(3 * x, 1, 0, YELLOW_WOOL);
         }
     }
 

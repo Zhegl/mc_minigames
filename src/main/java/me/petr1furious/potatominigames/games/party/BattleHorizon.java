@@ -41,7 +41,25 @@ final class BattleHorizon {
         }
     }
 
+    // Smaller, separate headlands keep the PvP horizon within its block budget.
+    // The terrain faces inwards, so only the lip and top need filling.
+    private static void headland(Scenery b, int rx, int rz, Material stone, Material turf) {
+        for (int x = -rx; x <= rx; x++) {
+            double taper = Math.sqrt(1 - x * x / (double) (rx * rx));
+            int width = (int) Math.round(rz * taper);
+            int edge = Math.min(0, -width + (int) Math.round(.6 * Math.sin(.9 * x)));
+            int bottom = -1 - (int) Math.round(taper * (3 + Math.cos(.63 * x)));
+            b.box(x, 0, edge, x, 0, width, turf);
+            b.box(x, bottom, edge, x, -1, edge, stone);
+        }
+    }
+
     private static void keep(Scenery b) {
+        headland(b.at(1, -5, 34), 18, 5, TUFF, MOSS_BLOCK);
+        headland(b.turn(1).at(1, -4, 35), 24, 5, TUFF, MOSS_BLOCK);
+        headland(b.turn(2).at(7, -5, 33), 7, 5, ANDESITE, MOSS_BLOCK);
+        for (int x : new int[] {-16, 13})
+            headland(b.turn(3).at(x, -4, 32), 4, 4, STONE, MOSS_BLOCK);
         ridge(b, -70, 255, 41, TUFF, MOSS_BLOCK);
         var fort = b.at(-8, 0, 34);
         turret(fort, 17, STONE_BRICKS, WAXED_OXIDIZED_CUT_COPPER);
@@ -83,11 +101,15 @@ final class BattleHorizon {
         }
         mill.put(0, 10, -6, GOLD_BLOCK);
         bridge(b.turn(3).at(-16, 11, 31), 29, 6, SPRUCE_PLANKS);
+        for (int x : new int[] {-16, 13}) b.turn(3).box(x - 1, -4, 31, x + 1, 11, 33, SPRUCE_LOG);
         tree(b.turn(3).at(13, 1, 32), 10, OAK_LOG, MOSS_BLOCK);
         airship(b.turn(3).at(-8, 24, 42), RED_WOOL, WHITE_WOOL);
     }
 
     private static void oasis(Scenery b) {
+        headland(b.at(-7, -4, 38), 24, 9, RED_SANDSTONE, SMOOTH_SANDSTONE);
+        headland(b.turn(1).at(0, -4, 35), 24, 6, RED_SANDSTONE, SANDSTONE);
+        headland(b.turn(3).at(-2, -4, 32), 22, 5, ORANGE_TERRACOTTA, CUT_SANDSTONE);
         ridge(b, 85, 339, 43, ORANGE_TERRACOTTA, SMOOTH_SANDSTONE);
         // Oblique stepped pyramid with a recessed processional stair.
         var p = b.at(-7, -3, 41);
@@ -144,6 +166,9 @@ final class BattleHorizon {
     }
 
     private static void harbour(Scenery b) {
+        headland(b.at(-4, -5, 36), 28, 8, DARK_PRISMARINE, PRISMARINE);
+        headland(b.turn(2).at(1, -6, 33), 27, 5, STONE, ANDESITE);
+        headland(b.turn(3).at(0, -6, 32), 28, 5, STONE, ANDESITE);
         // A low, uneven waterline joins the ship to its quay and breakwater.
         for (int x = -29; x <= 30; x++) {
             int z = 31 + (int) Math.round(2 * Math.cos(x * .29));
@@ -199,6 +224,15 @@ final class BattleHorizon {
     }
 
     static void pagoda(Scenery b, int floors) {
+        for (int i = 0; i < 4; i++)
+            b.box(
+                    -10 + i,
+                    -4 + i,
+                    -5 + i,
+                    10 - i,
+                    -4 + i,
+                    4 - i,
+                    i % 2 == 0 ? STONE_BRICKS : ANDESITE);
         for (int n = 0; n < floors; n++) {
             int r = 8 - n, y = 6 * n;
             for (int x = -r; x <= r; x++) {
@@ -214,6 +248,9 @@ final class BattleHorizon {
     }
 
     private static void shrine(Scenery b) {
+        headland(b.at(-8, -5, 33), 14, 6, TUFF, MOSS_BLOCK);
+        headland(b.turn(1).at(0, -4, 32), 12, 5, TUFF, MOSS_BLOCK);
+        headland(b.turn(2).at(-1, -4, 35), 23, 5, TUFF, MOSS_BLOCK);
         ridge(b, 28, 246, 43, STONE, MOSS_BLOCK);
         pagoda(b.at(-8, 0, 33), 4);
         var gate = b.turn(1);
@@ -226,7 +263,7 @@ final class BattleHorizon {
         gate.at(0, 10, 41).shell(7, 7, 2, OCHRE_FROGLIGHT);
         for (int i = 0; i < 4; i++)
             tree(
-                    b.turn(2).at(-19 + i * 12, -2, 33 + i % 2 * 4),
+                    b.turn(2).at(-19 + i * 12, -3, 33 + i % 2 * 4),
                     8 + i * 2,
                     CHERRY_LOG,
                     i % 2 == 0 ? PINK_WOOL : WHITE_WOOL);

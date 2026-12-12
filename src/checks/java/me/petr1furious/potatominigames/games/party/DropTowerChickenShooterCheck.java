@@ -150,12 +150,15 @@ public final class DropTowerChickenShooterCheck {
             check(
                     position[0].getYaw() == -66 && position[0].getPitch() == 31,
                     "Checkpoint retries keep the player's view");
+            checkWindow(map, round.course, 0, 1);
+            checkWindow(map, round.course, 1, 0);
             Location retry = position[0].clone();
-            position[0] = spawn.clone();
+            var skip = round.course.pads().get(3);
+            position[0] = new Location(world, skip.x() + .5, skip.floor() + 1, skip.z() + .5);
             round.playTick(5);
             check(
                     samePosition(position[0], retry),
-                    "Landing back on an earlier pad restores the current checkpoint");
+                    "Skipping to the dark preview restores the current checkpoint");
             for (int stage = 1; stage < round.course.jumps().size(); stage++) {
                 var bars = round.course.jumps().get(stage).baffles();
                 if (!bars.isEmpty()) {
@@ -182,11 +185,17 @@ public final class DropTowerChickenShooterCheck {
                     check(
                             position[0].getYaw() == 72 && position[0].getPitch() == 34,
                             "Baffle retries preserve the view");
+                }
+                if (stage + 1 == DropTowerCourse.JUMPS) {
+                    DropTowerTrack.show(Scenery.in(world), round.course, stage + 1);
+                    checkWindow(map, round.course, 0, stage + 1);
                     break;
                 }
                 var next = round.course.pads().get(stage + 1);
                 position[0] = new Location(world, next.x() + .5, next.floor() + 1, next.z() + .5);
-                round.playTick(5 + stage);
+                round.playTick(6 + stage);
+                checkWindow(map, round.course, 0, stage + 1);
+                checkWindow(map, round.course, 1, 0);
             }
         } finally {
             server.set(null, original);
@@ -225,7 +234,7 @@ public final class DropTowerChickenShooterCheck {
                 "Both racers must see the same blocks and cues after translating their lane"
                         + " origin");
         Set<String> solids = new HashSet<>();
-        for (var pad : course.pads())
+        for (var pad : course.pads().subList(0, 3))
             for (int dx = -pad.radius(); dx <= pad.radius(); dx++)
                 for (int dz = -pad.radius(); dz <= pad.radius(); dz++)
                     if (pad.tile(dx, dz))
@@ -233,14 +242,37 @@ public final class DropTowerChickenShooterCheck {
         check(
                 solids.stream().noneMatch(cell -> firstBlocks.get(cell) == Material.GOLD_BLOCK),
                 "Drop Tower platforms must not contain gold direction markers");
-        for (var jump : course.jumps())
-            for (var baffle : jump.baffles())
-                for (int x = baffle.minX(); x <= baffle.maxX(); x++)
-                    for (int z = baffle.minZ(); z <= baffle.maxZ(); z++)
-                        solids.add(x + ":" + baffle.floor() + ":" + z);
+        for (var baffle : course.jumps().getFirst().baffles())
+            for (int x = baffle.minX(); x <= baffle.maxX(); x++)
+                for (int z = baffle.minZ(); z <= baffle.maxZ(); z++)
+                    solids.add(x + ":" + baffle.floor() + ":" + z);
         check(
                 firstBlocks.keySet().equals(solids),
                 "The built lane must match the geometry used for route checks");
+    }
+
+    private static void checkWindow(
+            PartyArenaCheck.WorldMap map, DropTowerCourse course, int index, int stage) {
+        var lane = DropTowerCourse.Lane.at(index);
+        for (int i = 0; i < course.pads().size(); i++) {
+            var pad = course.pads().get(i);
+            var tile = map.block(lane.x() + pad.x(), pad.floor(), lane.z() + pad.z()).getType();
+            if (i == stage) check(tile != Material.AIR, "Checkpoint remains solid");
+            else if (i == stage + 1)
+                check(
+                        tile == Material.SEA_LANTERN || tile == Material.VERDANT_FROGLIGHT,
+                        "Next landing is lit");
+            else if (i == stage + 2)
+                check(tile == Material.GRAY_CONCRETE, "Second landing is muted");
+            else check(tile == Material.AIR, "No invisible collision on other landings");
+        }
+        for (int i = 0; i < course.jumps().size(); i++)
+            for (var bar : course.jumps().get(i).baffles())
+                check(
+                        map.block(lane.x() + bar.minX(), bar.floor(), lane.z() + bar.minZ())
+                                        .getType()
+                                == (i == stage ? Material.MAGENTA_CONCRETE : Material.AIR),
+                        "Only active obstacles remain");
     }
 
     private static void isolatedLanes() {
@@ -351,19 +383,21 @@ public final class DropTowerChickenShooterCheck {
                         && center.at(0).z() <= 8,
                 "Close centered opener");
         var late = waves.getLast();
-        check(late.scale() < 1 && opener.scale() >= 1.8, "Target hitboxes shrink after the opener");
         check(
-                late.ticks() <= 65 && late.ticks() < opener.ticks(),
-                "Later waves demand faster shots");
+                late.scale() >= 1.45 && opener.scale() > late.scale(),
+                "Even the final targets are enlarged");
+        check(late.ticks() == 140 && late.ticks() > opener.ticks(), "Extra time for complex paths");
         check(
-                late.birds().getFirst().at(0).z() >= 11
+                late.birds().getFirst().depth() <= 10
+                        && late.birds().getFirst().period() >= 110
                         && late.birds().getFirst().at(0).z() != late.birds().getFirst().at(20).z(),
-                "Later chickens change depth and start farther away");
+                "Later chickens change depth at a manageable speed and range");
         var moves = new HashSet<ChickenGallery.Motion>();
         int elapsed = 0;
         for (int i = 0; i < waves.size(); i++) {
 
             var wave = waves.get(i);
+            check(i == 0 || wave.ticks() >= waves.get(i - 1).ticks(), "Wave windows never shorten");
             check(
                     ChickenGallery.wave(elapsed) == i
                             && ChickenGallery.wave(elapsed + wave.ticks() - 1) == i,
@@ -402,7 +436,7 @@ public final class DropTowerChickenShooterCheck {
         }
         check(moves.size() == 10, "Distinct choreography for every wave");
         check(
-                elapsed == ChickenGallery.DURATION_TICKS && elapsed % 20 == 0,
+                elapsed == ChickenGallery.DURATION_TICKS && elapsed == 1200,
                 "The round clock includes the complete final wave");
     }
 

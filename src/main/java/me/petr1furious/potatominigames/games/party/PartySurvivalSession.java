@@ -128,10 +128,7 @@ abstract class PartySurvivalSession implements PartyRoundSession, Listener {
     void playerOut(Player player) {}
 
     long arenaTime() {
-        return switch (id) {
-            case "tool_race", "anvils", "color_floor", "build_memory", "mob_count" -> 6000L;
-            default -> 18000L;
-        };
+        return 6000L;
     }
 
     @Override

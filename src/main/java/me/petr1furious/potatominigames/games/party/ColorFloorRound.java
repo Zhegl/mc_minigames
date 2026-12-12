@@ -48,7 +48,7 @@ final class ColorFloorRound {
         "white", "black", "cyan", "pink", "gray", "brown",
         "green", "light_blue", "light_gray", "magenta"
     };
-    static final int RADIUS = 10;
+    static final int RADIUS = 16;
     static final int WIDTH = 2 * RADIUS + 1;
 
     private final Material[][] cells = new Material[WIDTH][WIDTH];
@@ -56,14 +56,20 @@ final class ColorFloorRound {
     private final List<Patch> safePatches;
     private final List<Patch> previousPatches;
 
-    private record Patch(int x, int z) {
-        boolean near(Patch other, int distance) {
-            return Math.abs(x - other.x) < distance && Math.abs(z - other.z) < distance;
+    private record Patch(int x, int z, int size) {
+        int distanceSquared(int px, int pz) {
+            int dx = px - Math.clamp(px, x, x + size - 1),
+                    dz = pz - Math.clamp(pz, z, z + size - 1);
+            return dx * dx + dz * dz;
         }
 
-        int distanceSquared(int px, int pz) {
-            int dx = px - Math.clamp(px, x, x + 1), dz = pz - Math.clamp(pz, z, z + 1);
-            return dx * dx + dz * dz;
+        boolean clearOf(List<Patch> others, int distance) {
+            for (var other : others) {
+                int px = Math.clamp(other.x, x, x + size - 1);
+                int pz = Math.clamp(other.z, z, z + size - 1);
+                if (other.distanceSquared(px, pz) < distance * distance) return false;
+            }
+            return true;
         }
     }
 
@@ -72,39 +78,46 @@ final class ColorFloorRound {
         return dx * dx + dz * dz <= RADIUS * RADIUS;
     }
 
-    private ColorFloorRound(int target, ColorFloorRound previous, Random random) {
+    private ColorFloorRound(int stage, int target, ColorFloorRound previous, Random random) {
         this.target = target;
         previousPatches = previous == null ? List.of() : previous.safePatches;
         var older = previous == null ? List.<Patch>of() : previous.previousPatches;
+        int size = stage <= 6 ? 2 : 1;
+        int stride = Math.clamp(stage / 3 + 2, 2, 5);
         var choices = new ArrayList<Patch>();
-        // A full block of separation from the last round prevents standing on
-        // a seam to survive both drops. Also exclude the round before that.
-        for (int x = 0; x < WIDTH - 1; x++)
-            for (int z = 0; z < WIDTH - 1; z++) {
+        for (int x = 0; x <= WIDTH - size; x++)
+            for (int z = 0; z <= WIDTH - size; z++) {
+                int right = x + size - 1, bottom = z + size - 1;
                 if (!inside(x, z)
-                        || !inside(x + 1, z)
-                        || !inside(x, z + 1)
-                        || !inside(x + 1, z + 1)) continue;
-                var p = new Patch(x, z);
-                if (previousPatches.stream().noneMatch(old -> p.near(old, 3))
-                        && older.stream().noneMatch(old -> p.near(old, 2))) choices.add(p);
+                        || !inside(right, z)
+                        || !inside(x, bottom)
+                        || !inside(right, bottom)) continue;
+                var patch = new Patch(x, z, size);
+                // Keep a gap even on diagonals, and never reuse a tile after a single break.
+                if (patch.clearOf(previousPatches, 2) && patch.clearOf(older, 1))
+                    choices.add(patch);
             }
         Collections.shuffle(choices, random);
         var selected = new ArrayList<Patch>();
-        // Randomly spaced islands, independent of the target material's rarity.
-        for (var p : choices) {
-            if (selected.stream().noneMatch(other -> p.near(other, 6))) selected.add(p);
-        }
-        // Fill uncovered arcs from the same shuffled candidates, never anchor
-        // a repair to the first or farthest perimeter tile.
+        for (var patch : choices)
+            if (patch.clearOf(previousPatches, stride)
+                    && patch.clearOf(selected, 9 + Math.min(3, stage / 4))) selected.add(patch);
+
+        // The perimeter also needs a reachable target. Prefer full travel distance
+        // from the previous drop, relaxing only that extra margin on crowded arcs.
         for (int x = 0; x < WIDTH; x++)
             for (int z = 0; z < WIDTH; z++) {
                 if (!inside(x, z) || covered(selected, x, z)) continue;
-                for (var p : choices)
-                    if (p.distanceSquared(x, z) <= 64) {
-                        selected.add(p);
+                Patch best = null;
+                for (var patch : choices) {
+                    if (patch.distanceSquared(x, z) > 64) continue;
+                    if (best == null) best = patch;
+                    if (patch.clearOf(previousPatches, stride) && patch.clearOf(selected, 5)) {
+                        best = patch;
                         break;
                     }
+                }
+                selected.add(Objects.requireNonNull(best, "Unreachable floor tile"));
             }
         safePatches = List.copyOf(selected);
     }
@@ -120,7 +133,7 @@ final class ColorFloorRound {
 
     static ColorFloorRound generate(int stage, Random random, ColorFloorRound previous) {
         int count = colorCount(stage);
-        var r = new ColorFloorRound(random.nextInt(count), previous, random);
+        var r = new ColorFloorRound(stage, random.nextInt(count), previous, random);
         var palette = new ArrayList<>(List.of(COLORS).subList(0, count));
         palette.remove(r.target());
         Collections.shuffle(palette, random);
@@ -139,7 +152,7 @@ final class ColorFloorRound {
             }
             z += height;
         }
-        for (var p : r.safePatches) r.paint(p.x, p.z, 2, 2, r.target());
+        for (var p : r.safePatches) r.paint(p.x, p.z, p.size, p.size, r.target());
 
         // Allocate a distinct seed for every remaining material, then grow small
         // islands without overwriting a target or the last tile of another color.
@@ -150,7 +163,7 @@ final class ColorFloorRound {
                 var m = r.cells[x][z];
                 if (m == null || m == r.target()) continue;
                 counts.merge(m, 1, Integer::sum);
-                spots.add(new Patch(x, z));
+                spots.add(new Patch(x, z, 1));
             }
         Collections.shuffle(spots, random);
         var it = spots.iterator();
@@ -180,7 +193,7 @@ final class ColorFloorRound {
     }
 
     static int choiceTicks(int stage) {
-        return (int) Math.max(40, 120 - 16L * (Math.max(1, stage) - 1));
+        return (int) Math.max(34, 88 - 6L * (Math.max(1, stage) - 1));
     }
 
     static int colorCount(int stage) {

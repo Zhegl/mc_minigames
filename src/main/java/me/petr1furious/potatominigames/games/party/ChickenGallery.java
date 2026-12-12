@@ -13,7 +13,7 @@ import java.util.stream.IntStream;
 
 /** Repeatable target paths and a score table shared by all the lanes. */
 final class ChickenGallery {
-    private static final int[] WAVE_TICKS = {100, 100, 90, 90, 80, 80, 80, 70, 70, 60};
+    private static final int[] WAVE_TICKS = {100, 100, 110, 110, 120, 120, 130, 130, 140, 140};
     static final int DURATION_TICKS = Arrays.stream(WAVE_TICKS).sum();
 
     static List<Wave> waves(ChickenRange range) {
@@ -48,11 +48,11 @@ final class ChickenGallery {
                             new Bird(Motion.STILL, 3, 9, 100, 0)));
 
         // Stagger depth so even birds crossing the full width cannot collide.
-        int period = 108 - 5 * wave;
-        double depth = 8 + wave * .5;
+        int period = 140 - 3 * wave;
+        double depth = 7 + wave * .3;
         return new Wave(
                 WAVE_TICKS[wave],
-                Math.max(.9, 1.63 - wave * .085),
+                1.9 - wave * .045,
                 List.of(
                         new Bird(range.motion(wave, 0), 0, depth, period, 0),
                         new Bird(range.motion(wave, 1), -4.15, depth + 3.3, period + 7, .33),
