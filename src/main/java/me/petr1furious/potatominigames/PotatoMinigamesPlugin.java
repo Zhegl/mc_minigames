@@ -35,6 +35,7 @@ import me.petr1furious.potatominigames.gadgets.SessionGadgetContext;
 import me.petr1furious.potatominigames.gadgets.TrackerCompassGadget;
 import me.petr1furious.potatominigames.games.bingo.BingoGame;
 import me.petr1furious.potatominigames.games.chase.ChaseGame;
+import me.petr1furious.potatominigames.games.clash.ClashGame;
 import me.petr1furious.potatominigames.games.cs.CsGame;
 import me.petr1furious.potatominigames.games.dummy.DummyGame;
 import me.petr1furious.potatominigames.games.finals.FinalsGame;
@@ -120,6 +121,7 @@ public final class PotatoMinigamesPlugin extends JavaPlugin {
         sessions.registerGame(new CsGame(configs));
         sessions.registerGame(new TanksGame(configs));
         sessions.registerGame(new PubgGame(configs));
+        sessions.registerGame(new ClashGame(configs));
 
         QueueService queues = new QueueService(this, sessions, lobby);
         queues.createQueues(configs);

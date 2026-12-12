@@ -91,3 +91,6 @@ queues:
     default: {enabled: true, minPlayers: 2, maxPlayers: 12}
   pubg:
     default: {enabled: true, minPlayers: 2, maxPlayers: 16}
+  clash:
+    1v1: {enabled: true, minPlayers: 2, maxPlayers: 2}
+    2v2: {enabled: true, minPlayers: 4, maxPlayers: 4}

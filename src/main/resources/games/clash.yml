@@ -1,0 +1,6 @@
+# Clash Royale settings. Managed by `/clash config`.
+regularSeconds: 120
+doubleElixirSeconds: 60
+overtimeSeconds: 60
+deckPickSeconds: 15
+startingElixir: 5
