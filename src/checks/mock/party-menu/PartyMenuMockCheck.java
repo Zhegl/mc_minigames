@@ -41,6 +41,14 @@ public final class PartyMenuMockCheck {
             check(
                     player.getOpenInventory().getTopInventory().getSize() == 54,
                     "All categories and navigation fit in one screen");
+            var allModes = player.getOpenInventory().getTopInventory();
+            for (var mode : game.classicModes()) {
+                long icons =
+                        java.util.Arrays.stream(allModes.getContents())
+                                .filter(item -> item != null && item.getType() == game.icon(mode))
+                                .count();
+                check(icons == 1, "One distinct Party icon for " + mode);
+            }
             click(menu, player, 11); // Duel row, first game.
             check(
                     queues.queueOf(player).orElseThrow().mode().equals("pvp"),
@@ -95,23 +103,40 @@ public final class PartyMenuMockCheck {
             click(menu, player, 53);
             check(queues.queueOf(player).isEmpty(), "Stale leave actions tolerate lost membership");
 
-            click(menu, player, 6);
-            check(
-                    player.getOpenInventory().getTopInventory().getSize() == 27,
-                    "Quick Games opens its own board");
-            for (int slot = 11; slot <= 16; slot++) {
+            var board = player.getOpenInventory().getTopInventory();
+            check(board.getItem(6) == null, "No shortcut to a second Party board");
+            var direct =
+                    Map.of(
+                            15, "drop_tower",
+                            17, "wait_for_it",
+                            33, "hot_potato",
+                            34, "jump_rope",
+                            41, "less_is_better",
+                            43, "chicken_shooter",
+                            44, "furry_quest");
+            for (var entry : direct.entrySet()) {
+                int slot = entry.getKey();
+                String mode = entry.getValue();
                 check(
-                        player.getOpenInventory().getTopInventory().getItem(slot) != null,
-                        "All six quick games have a queue icon");
+                        board.getItem(slot) != null
+                                && board.getItem(slot).getType() == game.icon(mode),
+                        "Missing direct Party icon for " + mode);
+                click(menu, player, slot);
+                check(
+                        queues.queueOf(player).orElseThrow().mode().equals(mode),
+                        "Direct click joins " + mode);
+                check(
+                        player.getOpenInventory().getTopInventory() == board,
+                        "Joining " + mode + " keeps the same Party board open");
             }
-            click(menu, player, 11);
+            click(menu, player, 53);
+            configs.set("queues.party.chicken_shooter", "enabled", "false");
+            server.getScheduler().performTicks(20);
+            check(board.getItem(43) == null, "Disabled shooting game disappears");
+            click(menu, player, 44);
             check(
-                    queues.queueOf(player).orElseThrow().mode().equals("hot_potato"),
-                    "The quick game icon joins its standalone queue");
-            click(menu, player, 18);
-            check(
-                    player.getOpenInventory().getTopInventory().getSize() == 54,
-                    "Quick Games Back returns to Party");
+                    queues.queueOf(player).orElseThrow().mode().equals("furry_quest"),
+                    "The final slot stays bound to Furry Quest");
             queues.leave(player);
 
             var ctor = ActiveSession.class.getDeclaredConstructors()[0];
@@ -167,7 +192,7 @@ public final class PartyMenuMockCheck {
                     participantView == null || participantView.getSize() != 54,
                     "The browsing inventory closes when its viewer becomes an active participant");
             System.out.println(
-                    "Party menu: join, Quick Games, Back, leave, stale membership, disabled slots"
+                    "Party menu: direct joins, Back, leave, stale membership, disabled slots"
                             + " and live session transitions passed");
         } finally {
             MockBukkit.unmock();

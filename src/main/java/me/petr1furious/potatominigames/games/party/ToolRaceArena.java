@@ -27,11 +27,16 @@ final class ToolRaceArena {
     }
 
     void build(ToolRaceTrack track) {
+        build(track, ShaftScenery.GEODE);
+    }
+
+    void build(ToolRaceTrack track, ShaftScenery scene) {
+        scene.build(Scenery.in(world), lastX, lastZ);
         int east = lastX + 2;
         int south = lastZ + 3;
         for (int x = -2; x <= east; x++)
             for (int z = -3; z <= south; z++) {
-                world.getBlockAt(x, 25, z).setType(Material.SMOOTH_QUARTZ, false);
+                world.getBlockAt(x, 25, z).setType(scene.landing(x, z), false);
                 if (x == -2 || x == east || z == -3 || z == south)
                     for (int y = 26; y <= 29; y++)
                         world.getBlockAt(x, y, z).setType(Material.GLASS, false);
@@ -42,7 +47,11 @@ final class ToolRaceArena {
                     for (int y = 31; y <= 83; y++) {
                         Material material =
                                 (x != 0 || z != 0)
-                                        ? Material.GLASS
+                                        ? (x != 0 && z != 0 && (y - 31) % 10 == 0
+                                                ? scene == ShaftScenery.GEODE
+                                                        ? Material.PEARLESCENT_FROGLIGHT
+                                                        : Material.OCHRE_FROGLIGHT
+                                                : Material.GLASS)
                                         : y <= 80 ? track.block(80 - y) : Material.AIR;
                         world.getBlockAt(column.x() + x, y, column.z() + z)
                                 .setType(material, false);

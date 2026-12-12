@@ -100,6 +100,7 @@ final class RhinoSession extends PartySurvivalSession {
     void buildArena() {
         arena = new RhinoArena(world);
         arena.resize(radius, 0);
+        Badlands.draw(Scenery.in(world));
         world.setSpawnLocation(0, RhinoArena.FLOOR + 1, 0);
     }
 

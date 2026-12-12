@@ -1,5 +1,7 @@
 package me.petr1furious.potatominigames.games.party;
 
+import static me.petr1furious.potatominigames.games.party.ColorFloorRound.*;
+
 import org.bukkit.*;
 
 final class ColorFloorArena {
@@ -10,14 +12,15 @@ final class ColorFloorArena {
     }
 
     void show(ColorFloorRound round, boolean drop) {
-        for (int x = 0; x < 21; x++)
-            for (int z = 0; z < 21; z++)
-                world.getBlockAt(x - 10, 80, z - 10)
-                        .setType(
-                                drop && round.material(x, z) != round.target()
-                                        ? Material.AIR
-                                        : round.material(x, z),
-                                false);
+        for (int x = 0; x < WIDTH; x++)
+            for (int z = 0; z < WIDTH; z++)
+                if (inside(x, z))
+                    world.getBlockAt(x - RADIUS, 80, z - RADIUS)
+                            .setType(
+                                    drop && round.material(x, z) != round.target()
+                                            ? Material.AIR
+                                            : round.material(x, z),
+                                    false);
     }
 
     Location spawn(int i, int count) {
@@ -26,6 +29,7 @@ final class ColorFloorArena {
     }
 
     boolean safe(Location at, ColorFloorRound round) {
-        return at.getWorld().equals(world) && round.safe(at.getX() + 10, at.getY(), at.getZ() + 10);
+        return at.getWorld().equals(world)
+                && round.safe(at.getX() + RADIUS, at.getY(), at.getZ() + RADIUS);
     }
 }

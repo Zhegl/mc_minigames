@@ -1,5 +1,7 @@
 package me.petr1furious.potatominigames.games.party;
 
+import static org.bukkit.Material.*;
+
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -9,7 +11,7 @@ import org.bukkit.block.data.type.Stairs;
 import java.util.EnumMap;
 import java.util.List;
 
-/** The Clockworks. Heights in the builder are relative to the lower courtyard floor. */
+/** Chase courts. Heights in the builder are relative to the lower courtyard floor. */
 final class HotPotatoArena {
     static final int FLOOR = 80;
     static final int GALLERY = 4;
@@ -37,7 +39,13 @@ final class HotPotatoArena {
         this.blocks = blocks;
     }
 
-    static void build(World world) {
+    enum Layout {
+        CLOCKWORKS,
+        LANTERN_MARKET,
+        CORAL_REEF
+    }
+
+    static void build(World world, Layout layout) {
         var stairs = new EnumMap<BlockFace, Stairs>(BlockFace.class);
         for (BlockFace side : SIDES) {
             var step = (Stairs) Material.WAXED_CUT_COPPER_STAIRS.createBlockData();
@@ -50,10 +58,159 @@ final class HotPotatoArena {
                             if (facing == null) block.setType(material, false);
                             else block.setBlockData(stairs.get(facing), false);
                         })
-                .build();
+                .build(layout);
     }
 
-    void build() {
+    void build(Layout layout) {
+        if (layout == Layout.CLOCKWORKS) clockworks();
+        else {
+            Scenery sink = this::put;
+            chaseCourt(sink, layout == Layout.LANTERN_MARKET);
+            for (BlockFace side : SIDES) staircase(side);
+        }
+    }
+
+    // A common outer stair landing and spawn band, two different networks through the hub.
+    private void chaseCourt(Scenery b, boolean market) {
+        Material trim = market ? DARK_OAK_PLANKS : DARK_PRISMARINE;
+        Material glow = market ? SHROOMLIGHT : SEA_LANTERN;
+        for (int x = -EDGE; x <= EDGE; x++)
+            for (int z = -EDGE; z <= EDGE; z++) {
+                int a = Math.abs(x), d = Math.abs(z), r = Math.max(a, d);
+                int sum = a + d;
+                if (sum > 25) continue;
+                boolean edge = r == EDGE || sum == 25;
+                Material tile =
+                        market
+                                ? (Math.min(a, d) <= 2 ? SMOOTH_SANDSTONE : BRICKS)
+                                : (sum % 6 == 0 ? PRISMARINE_BRICKS : PRISMARINE);
+                b.put(x, 0, z, r == 0 || r == 12 && sum % 4 == 0 ? glow : tile);
+                if (edge) {
+                    boolean post = sum % 4 == 0;
+                    b.box(x, -2, z, x, 1, z, trim);
+                    b.box(
+                            x,
+                            2,
+                            z,
+                            x,
+                            5,
+                            z,
+                            post ? trim : market ? YELLOW_STAINED_GLASS : LIGHT_BLUE_STAINED_GLASS);
+                    if (post) b.put(x, 4, z, glow);
+                    b.put(x, 6, z, trim);
+                    continue;
+                }
+                if (r > 8) continue;
+                boolean deck =
+                        market
+                                ? r >= 6 || sum >= 9 || a <= 1
+                                : (r >= 5 && sum <= 11) || (r <= 6 && Math.abs(a - d) <= 1);
+                if (deck) {
+                    Material surface = market ? BAMBOO_PLANKS : SMOOTH_QUARTZ;
+                    if (r == 8 || sum == 11) surface = trim;
+                    if (r == 7 && Math.min(a, d) == 0) surface = glow;
+                    b.put(x, GALLERY, z, surface);
+                }
+            }
+        for (int i = 0; i < 4; i++) {
+            var side = b.turn(i);
+            if (market) {
+                Material awning =
+                        switch (i) {
+                            case 0 -> RED_WOOL;
+                            case 1 -> ORANGE_WOOL;
+                            case 2 -> CYAN_WOOL;
+                            default -> MAGENTA_WOOL;
+                        };
+                // Open stalls sit against the perimeter, each with a striped canopy.
+                for (int x = 4; x <= 8; x++) {
+                    side.box(x, 4, 11, x, 4, 14, x % 2 == 0 ? awning : WHITE_WOOL);
+                    if (x != 6) side.box(x, 4, 9, x, 4, 10, BAMBOO_PLANKS);
+                    side.put(x, 3, 11, x % 2 == 0 ? awning : WHITE_WOOL);
+                    side.box(x, 1, 13, x, 2, 14, x % 2 == 0 ? MELON : CARVED_PUMPKIN);
+                }
+                for (int x : new int[] {4, 8}) side.box(x, 1, 12, x, 3, 12, trim);
+                side.box(5, 1, 5, 6, 3, 6, trim);
+                side.put(5, 2, 5, glow);
+            } else {
+                side.box(3, 1, 3, 4, 3, 4, trim);
+                side.put(3, 2, 3, glow);
+                side.box(-1, 1, 6, 1, 3, 6, trim);
+                side.put(0, 2, 6, glow);
+            }
+        }
+        if (market) marketSky(b);
+        else reefSky(b);
+    }
+
+    private void marketSky(Scenery b) {
+        BattleHorizon.pagoda(b.at(-4, 1, 23), 3);
+        var fair = b.turn(1);
+        for (int x = -18; x <= 18; x++) {
+            int y = 10 + x * x / 50;
+            fair.put(x, y, 21, DARK_OAK_WOOD);
+            if (x % 4 == 0) {
+                fair.box(x, y - 3, 21, x, y - 1, 21, x % 8 == 0 ? RED_WOOL : ORANGE_WOOL);
+                fair.put(x, y - 2, 20, SHROOMLIGHT);
+            }
+        }
+        for (int x : new int[] {-18, 18}) fair.box(x, -4, 21, x, 16, 21, STRIPPED_DARK_OAK_WOOD);
+        for (int i = 0; i < 3; i++)
+            Landmarks.tree(
+                    b.turn(2).at(-14 + i * 13, -3, 24 + i % 2 * 4),
+                    12 + i * 3,
+                    CHERRY_LOG,
+                    i == 1 ? WHITE_WOOL : PINK_WOOL);
+        var lane = b.turn(3);
+        for (int i = 0; i < 4; i++) {
+            int h = 7 + i * 5 % 9;
+            var shop = lane.at(-15 + 9 * i, 0, 21 + i % 2 * 4);
+            shop.box(-4, -3, 0, 4, h, 0, STRIPPED_BIRCH_WOOD);
+            for (int x = -4; x <= 4; x++) {
+                int y = h + 4 - Math.abs(x);
+                shop.box(x, h, 0, x, y, 0, SPRUCE_PLANKS);
+                shop.box(x, y, -2, x, y, 2, i % 2 == 0 ? DARK_PRISMARINE : BRICKS);
+                if (x % 2 == 0) shop.box(x, h - 3, -1, x, h - 2, -1, OCHRE_FROGLIGHT);
+            }
+        }
+    }
+
+    private void reefSky(Scenery b) {
+        for (int i = 0; i < 7; i++) {
+            var fish = b.at(-17 + 6 * i, 5 + i * 5 % 12, 22 + i % 2 * 4);
+            Material m = i % 3 == 0 ? YELLOW_CONCRETE : ORANGE_CONCRETE;
+            fish.shell(3, 2, 1, m);
+            fish.box(-4, -1, 0, -3, 1, 0, m);
+            fish.box(0, -1, -1, 0, 1, -1, WHITE_CONCRETE);
+            fish.put(2, 0, -1, BLACK_CONCRETE);
+        }
+        Landmarks.sailingShip(b.turn(1).at(2, -6, 25));
+        var reef = b.turn(2);
+        for (int x = -18; x <= 18; x += 3) {
+            int top = 8 + Math.floorMod(x * 7, 11);
+            Material m = x % 2 == 0 ? GREEN_TERRACOTTA : MAGENTA_CONCRETE;
+            for (int y = -3; y <= top; y++) {
+                int dx = (int) Math.round(1.5 * Math.sin(x + y * .33));
+                reef.put(x + dx, y, 21, m);
+                if (y % 4 == 0) reef.line(x + dx, y, 21, x + dx + 2, y + 2, 21, m);
+            }
+        }
+        var bloom = b.turn(3);
+        for (int i = 0; i < 3; i++) {
+            var jelly = bloom.at(-14 + i * 13, 9 + i * 5 % 8, 24 + i % 2 * 4);
+            jelly.shell(5, 3, 4, i == 1 ? PINK_STAINED_GLASS : CYAN_STAINED_GLASS);
+            jelly.at(0, -1, 0).shell(3, 1, 2, SEA_LANTERN);
+            for (int x = -3; x <= 3; x += 2)
+                for (int y = -3; y >= -10 + x; y--)
+                    jelly.put(
+                            x + (int) Math.round(Math.sin(x + y * .5)),
+                            y,
+                            x % 2,
+                            i == 1 ? MAGENTA_STAINED_GLASS : LIGHT_BLUE_STAINED_GLASS);
+        }
+    }
+
+    private void clockworks() {
         foundation();
         for (int x = -EDGE; x <= EDGE; x++) {
             for (int z = -EDGE; z <= EDGE; z++) {

@@ -48,23 +48,87 @@ final class ColorFloorRound {
         "white", "black", "cyan", "pink", "gray", "brown",
         "green", "light_blue", "light_gray", "magenta"
     };
-    private final Material[][] cells = new Material[21][21];
-    private final int target;
+    static final int RADIUS = 10;
+    static final int WIDTH = 2 * RADIUS + 1;
 
-    private ColorFloorRound(int target) {
+    private final Material[][] cells = new Material[WIDTH][WIDTH];
+    private final int target;
+    private final List<Patch> safePatches;
+    private final List<Patch> previousPatches;
+
+    private record Patch(int x, int z) {
+        boolean near(Patch other, int distance) {
+            return Math.abs(x - other.x) < distance && Math.abs(z - other.z) < distance;
+        }
+
+        int distanceSquared(int px, int pz) {
+            int dx = px - Math.clamp(px, x, x + 1), dz = pz - Math.clamp(pz, z, z + 1);
+            return dx * dx + dz * dz;
+        }
+    }
+
+    static boolean inside(int x, int z) {
+        int dx = x - RADIUS, dz = z - RADIUS;
+        return dx * dx + dz * dz <= RADIUS * RADIUS;
+    }
+
+    private ColorFloorRound(int target, ColorFloorRound previous, Random random) {
         this.target = target;
+        previousPatches = previous == null ? List.of() : previous.safePatches;
+        var older = previous == null ? List.<Patch>of() : previous.previousPatches;
+        var choices = new ArrayList<Patch>();
+        // A full block of separation from the last round prevents standing on
+        // a seam to survive both drops. Also exclude the round before that.
+        for (int x = 0; x < WIDTH - 1; x++)
+            for (int z = 0; z < WIDTH - 1; z++) {
+                if (!inside(x, z)
+                        || !inside(x + 1, z)
+                        || !inside(x, z + 1)
+                        || !inside(x + 1, z + 1)) continue;
+                var p = new Patch(x, z);
+                if (previousPatches.stream().noneMatch(old -> p.near(old, 3))
+                        && older.stream().noneMatch(old -> p.near(old, 2))) choices.add(p);
+            }
+        Collections.shuffle(choices, random);
+        var selected = new ArrayList<Patch>();
+        // Randomly spaced islands, independent of the target material's rarity.
+        for (var p : choices) {
+            if (selected.stream().noneMatch(other -> p.near(other, 6))) selected.add(p);
+        }
+        // Fill uncovered arcs from the same shuffled candidates, never anchor
+        // a repair to the first or farthest perimeter tile.
+        for (int x = 0; x < WIDTH; x++)
+            for (int z = 0; z < WIDTH; z++) {
+                if (!inside(x, z) || covered(selected, x, z)) continue;
+                for (var p : choices)
+                    if (p.distanceSquared(x, z) <= 64) {
+                        selected.add(p);
+                        break;
+                    }
+            }
+        safePatches = List.copyOf(selected);
+    }
+
+    private static boolean covered(List<Patch> patches, int x, int z) {
+        for (var p : patches) if (p.distanceSquared(x, z) <= 64) return true;
+        return false;
     }
 
     static ColorFloorRound generate(int stage, Random random) {
-        int colorCount = colorCount(stage);
-        var r = new ColorFloorRound(random.nextInt(colorCount));
-        var palette = new ArrayList<>(List.of(COLORS).subList(0, colorCount));
+        return generate(stage, random, null);
+    }
+
+    static ColorFloorRound generate(int stage, Random random, ColorFloorRound previous) {
+        int count = colorCount(stage);
+        var r = new ColorFloorRound(random.nextInt(count), previous, random);
+        var palette = new ArrayList<>(List.of(COLORS).subList(0, count));
+        palette.remove(r.target());
         Collections.shuffle(palette, random);
-        // Unequal rectangles form large patches; later stages add more rare color islands.
-        for (int z = 0; z < 21; ) {
-            int height = 2 + random.nextInt(4);
-            for (int x = 0; x < 21; ) {
-                int width = 2 + random.nextInt(5), draw = random.nextInt(11);
+        for (int z = 0; z < WIDTH; ) {
+            int height = random.nextInt(3, 7);
+            for (int x = 0; x < WIDTH; ) {
+                int width = random.nextInt(3, 8);
+                int draw = random.nextInt(11);
                 r.paint(
                         x,
                         z,
@@ -75,76 +139,44 @@ final class ColorFloorRound {
             }
             z += height;
         }
-        for (int i = 0; i < 4; i++)
-            r.paint(i % 2 == 0 ? 1 : 17, i < 2 ? 1 : 17, 3, 3, palette.get(i));
-        r.paint(7, 7, 6, 6, palette.getFirst());
-        // Disjoint 2x2 slots accommodate all 28 rare materials without erasing earlier islands.
-        var islands = new ArrayList<int[]>();
-        for (int x = 1; x < 21; x += 3)
-            for (int z = 1; z < 21; z += 3) islands.add(new int[] {x, z});
-        Collections.shuffle(islands, random);
-        for (int i = 4; i < palette.size(); i++) {
-            var island = islands.get(i - 4);
-            r.paint(
-                    island[0],
-                    island[1],
-                    1 + random.nextInt(2),
-                    1 + random.nextInt(2),
-                    palette.get(i));
-        }
-        // Repair only unreachable gaps instead of placing a target in every 3x3 square.
-        // Eight blocks leaves reaction time even at the two-second lower limit.
+        for (var p : r.safePatches) r.paint(p.x, p.z, 2, 2, r.target());
+
+        // Allocate a distinct seed for every remaining material, then grow small
+        // islands without overwriting a target or the last tile of another color.
         var counts = new EnumMap<Material, Integer>(Material.class);
-        for (var column : r.cells)
-            for (var material : column) counts.merge(material, 1, Integer::sum);
-        for (int attempts = 0; attempts < 441; attempts++) {
-            int farX = -1, farZ = -1;
-            double farthest = 64;
-            for (int x = 0; x < 21; x++)
-                for (int z = 0; z < 21; z++) {
-                    double nearest = Double.POSITIVE_INFINITY;
-                    for (int tx = 0; tx < 21; tx++)
-                        for (int tz = 0; tz < 21; tz++)
-                            if (r.cells[tx][tz] == r.target())
-                                nearest =
-                                        Math.min(
-                                                nearest, (tx - x) * (tx - x) + (tz - z) * (tz - z));
-                    if (nearest > farthest) {
-                        farthest = nearest;
-                        farX = x;
-                        farZ = z;
-                    }
+        var spots = new ArrayList<Patch>();
+        for (int x = 0; x < WIDTH; x++)
+            for (int z = 0; z < WIDTH; z++) {
+                var m = r.cells[x][z];
+                if (m == null || m == r.target()) continue;
+                counts.merge(m, 1, Integer::sum);
+                spots.add(new Patch(x, z));
+            }
+        Collections.shuffle(spots, random);
+        var it = spots.iterator();
+        for (Material m : palette) {
+            if (counts.containsKey(m)) continue;
+            Patch seed;
+            do {
+                seed = it.next();
+            } while (counts.get(r.cells[seed.x][seed.z]) <= 1);
+            int width = random.nextInt(1, 3), height = random.nextInt(1, 3);
+            for (int x = seed.x; x < Math.min(WIDTH, seed.x + width); x++)
+                for (int z = seed.z; z < Math.min(WIDTH, seed.z + height); z++) {
+                    Material old = r.cells[x][z];
+                    if (old == null || old == r.target() || counts.get(old) <= 1) continue;
+                    counts.merge(old, -1, Integer::sum);
+                    counts.merge(m, 1, Integer::sum);
+                    r.cells[x][z] = m;
                 }
-            if (farX < 0) break;
-            int px = -1, pz = -1;
-            double distance = Double.POSITIVE_INFINITY;
-            for (int x = 0; x < 21; x++)
-                for (int z = 0; z < 21; z++)
-                    if (!palette.subList(4, palette.size()).contains(r.cells[x][z])
-                            && counts.get(r.cells[x][z]) > 1) {
-                        double d = (x - farX) * (x - farX) + (z - farZ) * (z - farZ);
-                        if (d < distance) {
-                            distance = d;
-                            px = x;
-                            pz = z;
-                        }
-                    }
-            for (int x = px; x <= Math.min(20, px + 1); x++)
-                for (int z = pz; z <= Math.min(20, pz + 1); z++)
-                    if (!palette.subList(4, palette.size()).contains(r.cells[x][z])
-                            && counts.get(r.cells[x][z]) > 1) {
-                        // Keep every palette entry represented, including the last common tile.
-                        counts.merge(r.cells[x][z], -1, Integer::sum);
-                        counts.merge(r.target(), 1, Integer::sum);
-                        r.cells[x][z] = r.target();
-                    }
         }
         return r;
     }
 
     private void paint(int x, int z, int width, int height, Material material) {
-        for (int dx = x; dx < Math.min(21, x + width); dx++)
-            for (int dz = z; dz < Math.min(21, z + height); dz++) cells[dx][dz] = material;
+        for (int dx = x; dx < Math.min(WIDTH, x + width); dx++)
+            for (int dz = z; dz < Math.min(WIDTH, z + height); dz++)
+                if (inside(dx, dz)) cells[dx][dz] = material;
     }
 
     static int choiceTicks(int stage) {
@@ -166,14 +198,14 @@ final class ColorFloorRound {
     }
 
     Material material(int x, int z) {
-        return cells[x][z];
+        return inside(x, z) ? cells[x][z] : Material.AIR;
     }
 
     boolean safe(double x, double y, double z) {
         return x >= 0
-                && x < 21
+                && x < WIDTH
                 && z >= 0
-                && z < 21
+                && z < WIDTH
                 && y >= 81
                 && y <= 83
                 && cells[(int) x][(int) z] == target();

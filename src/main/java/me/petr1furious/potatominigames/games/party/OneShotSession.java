@@ -26,7 +26,10 @@ import org.bukkit.scheduler.BukkitTask;
 import java.time.Duration;
 import java.util.*;
 
-/** Respawning kill race on Desert Ruins, with authoritative finite ammunition and one-hit wards. */
+/**
+ * Respawning kill race on a shared battle map, with authoritative finite ammunition and one-hit
+ * wards.
+ */
 final class OneShotSession implements PartyRoundSession {
     private enum Phase {
         COUNTDOWN,
@@ -151,7 +154,7 @@ final class OneShotSession implements PartyRoundSession {
         world.setGameRule(GameRules.ADVANCE_WEATHER, false);
         world.setGameRule(GameRules.NATURAL_HEALTH_REGENERATION, false);
         world.setGameRule(GameRules.FIRE_SPREAD_RADIUS_AROUND_PLAYER, 0);
-        arena = new ArmsRaceArena(world, PvpArena.Layout.DESERT_RUINS);
+        arena = new ArmsRaceArena(world, random);
         arena.build();
         services.arena()
                 .applyBorder(world, arena.center(), PvpArena.BORDER_SIZE, PvpArena.BORDER_SIZE, 0);

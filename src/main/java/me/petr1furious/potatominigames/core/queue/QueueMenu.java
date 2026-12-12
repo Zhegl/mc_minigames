@@ -50,16 +50,34 @@ public final class QueueMenu implements Listener {
     private final QueueService queues;
 
     private record PartyGroup(
-            String key, Material marker, NamedTextColor color, List<String> modes) {}
+            int markerSlot,
+            int firstModeSlot,
+            String key,
+            Material marker,
+            NamedTextColor color,
+            List<String> modes) {}
 
+    // Rows 1–4 of a six-row chest. Fixed slots keep neighbouring actions in place when a queue
+    // closes.
     private static final List<PartyGroup> PARTY_GROUPS =
             List.of(
                     new PartyGroup(
+                            9,
+                            11,
                             "duels",
                             Material.ORANGE_STAINED_GLASS_PANE,
                             NamedTextColor.GOLD,
                             List.of("pvp", "sumo")),
                     new PartyGroup(
+                            13,
+                            14,
+                            "races",
+                            Material.LIGHT_BLUE_STAINED_GLASS_PANE,
+                            NamedTextColor.AQUA,
+                            List.of("parkour_race", "drop_tower", "tool_race", "wait_for_it")),
+                    new PartyGroup(
+                            18,
+                            19,
                             "combat",
                             Material.RED_STAINED_GLASS_PANE,
                             NamedTextColor.RED,
@@ -73,7 +91,9 @@ public final class QueueMenu implements Listener {
                                     "magic_battle",
                                     "pvp_select")),
                     new PartyGroup(
-                            "challenges",
+                            27,
+                            29,
+                            "survival",
                             Material.LIME_STAINED_GLASS_PANE,
                             NamedTextColor.GREEN,
                             List.of(
@@ -81,28 +101,23 @@ public final class QueueMenu implements Listener {
                                     "rhino",
                                     "color_floor",
                                     "anvils",
-                                    "tool_race",
-                                    "parkour_race",
+                                    "hot_potato",
+                                    "jump_rope",
                                     "hole_in_the_wall")),
                     new PartyGroup(
+                            36,
+                            38,
                             "creative",
                             Material.PURPLE_STAINED_GLASS_PANE,
                             NamedTextColor.LIGHT_PURPLE,
-                            List.of("mob_count", "build_memory", "gartic_phone")));
-
-    private static final PartyGroup QUICK_GAMES =
-            new PartyGroup(
-                    "quick",
-                    Material.LIGHT_BLUE_STAINED_GLASS_PANE,
-                    NamedTextColor.AQUA,
-                    List.of(
-                            "hot_potato",
-                            "jump_rope",
-                            "drop_tower",
-                            "chicken_shooter",
-                            "less_is_better",
-                            "wait_for_it",
-                            "furry_quest"));
+                            List.of("mob_count", "build_memory", "gartic_phone", "less_is_better")),
+                    new PartyGroup(
+                            42,
+                            43,
+                            "aim",
+                            Material.YELLOW_STAINED_GLASS_PANE,
+                            NamedTextColor.YELLOW,
+                            List.of("chicken_shooter", "furry_quest")));
 
     private interface Action {
         void click(Player player) throws CommandFailure;
@@ -119,7 +134,6 @@ public final class QueueMenu implements Listener {
         /** Party browsing remains open across queue and session changes. */
         private Minigame partyGame;
 
-        private boolean quickGames;
         private Inventory inventory;
 
         @Override
@@ -155,7 +169,7 @@ public final class QueueMenu implements Listener {
     /** The mode menu of one game. */
     public void open(Player player, Minigame game) {
         if (game.id().equals("party")) {
-            openParty(player, game, false);
+            openParty(player, game);
             return;
         }
         List<Entry> entries = new ArrayList<>();
@@ -395,13 +409,11 @@ public final class QueueMenu implements Listener {
                 back);
     }
 
-    private void openParty(Player player, Minigame game, boolean quickGames) {
+    private void openParty(Player player, Minigame game) {
         Holder holder = new Holder();
         holder.partyGame = game;
-        holder.quickGames = quickGames;
-        Component title = quickGames ? I18n.tr("core.menu.party.group.quick") : game.displayName();
         holder.inventory =
-                Bukkit.createInventory(holder, quickGames ? 27 : 54, I18n.render(title, player));
+                Bukkit.createInventory(holder, 54, I18n.render(game.displayName(), player));
         render(holder, player);
         player.openInventory(holder.inventory);
     }
@@ -737,35 +749,24 @@ public final class QueueMenu implements Listener {
                                 queues.spectate(clicker, game);
                             }));
         } else if (available.containsKey("party_games")) {
-            holder.entries.put(4, partyEntry(available.get("party_games"), "tournament"));
+            holder.entries.put(
+                    4,
+                    partyEntry(
+                            available.get("party_games"),
+                            "tournament",
+                            NamedTextColor.LIGHT_PURPLE));
         }
 
-        if (!holder.quickGames && game instanceof PresetGame presets) {
+        if (game instanceof PresetGame presets) {
             holder.entries.put(0, presetEditorEntry(presets));
             holder.entries.put(1, presetBrowserEntry(presets, true));
             holder.entries.put(2, presetBrowserEntry(presets, false));
         }
-        if (!holder.quickGames && QUICK_GAMES.modes().stream().anyMatch(available::containsKey)) {
-            holder.entries.put(
-                    6,
-                    new Entry(
-                            viewer ->
-                                    infoIcon(
-                                            Material.CLOCK,
-                                            I18n.tr("core.menu.party.group.quick")
-                                                    .color(NamedTextColor.AQUA),
-                                            List.of(
-                                                    I18n.tr("core.menu.party.quick_hint")
-                                                            .color(NamedTextColor.GRAY))),
-                            clicker -> openParty(clicker, game, true)));
-        }
 
-        List<PartyGroup> groups = holder.quickGames ? List.of(QUICK_GAMES) : PARTY_GROUPS;
-        for (int groupIndex = 0; groupIndex < groups.size(); groupIndex++) {
-            PartyGroup group = groups.get(groupIndex);
-            int row = (groupIndex + 1) * 9;
+        for (PartyGroup group : PARTY_GROUPS) {
+            if (group.modes().stream().noneMatch(available::containsKey)) continue;
             holder.entries.put(
-                    row,
+                    group.markerSlot(),
                     new Entry(
                             viewer ->
                                     infoIcon(
@@ -776,22 +777,16 @@ public final class QueueMenu implements Listener {
                                                     I18n.tr("core.menu.party.group_hint")
                                                             .color(NamedTextColor.GRAY))),
                             clicker -> {}));
-            int start = group.modes().size() > 7 ? row + 1 : row + 2;
             for (int index = 0; index < group.modes().size(); index++) {
                 QueueService.Queue queue = available.get(group.modes().get(index));
                 if (queue != null)
-                    holder.entries.put(start + index, partyEntry(queue, group.key()));
+                    holder.entries.put(
+                            group.firstModeSlot() + index,
+                            partyEntry(queue, group.key(), group.color()));
             }
         }
         int footer = holder.inventory.getSize() - 9;
-        holder.entries.put(
-                footer,
-                new Entry(
-                        viewer -> backIcon(),
-                        clicker -> {
-                            if (holder.quickGames) open(clicker, game);
-                            else open(clicker);
-                        }));
+        holder.entries.put(footer, new Entry(viewer -> backIcon(), this::open));
         holder.entries.put(
                 footer + 4,
                 new Entry(
@@ -830,9 +825,9 @@ public final class QueueMenu implements Listener {
         }
     }
 
-    private Entry partyEntry(QueueService.Queue queue, String group) {
+    private Entry partyEntry(QueueService.Queue queue, String group, NamedTextColor color) {
         return new Entry(
-                viewer -> partyQueueIcon(queue, group, viewer),
+                viewer -> partyQueueIcon(queue, group, color, viewer),
                 clicker -> {
                     if (!queue.enabled() || sessions.sessionOf(queue.game()).isPresent()) return;
                     if (!queue.contains(clicker.getUniqueId())) queues.join(clicker, queue);
@@ -840,7 +835,8 @@ public final class QueueMenu implements Listener {
                 });
     }
 
-    private ItemStack partyQueueIcon(QueueService.Queue queue, String group, Player viewer) {
+    private ItemStack partyQueueIcon(
+            QueueService.Queue queue, String group, NamedTextColor color, Player viewer) {
         List<Component> lore = new ArrayList<>();
         addDescription(lore, queue.game().description(queue.mode()));
         lore.add(plain(I18n.tr("core.menu.party.format." + group).color(NamedTextColor.DARK_GRAY)));
@@ -867,9 +863,9 @@ public final class QueueMenu implements Listener {
         }
         Component title =
                 queue.mode().equals("party_games")
-                        ? I18n.tr("core.menu.party.tournament").color(NamedTextColor.LIGHT_PURPLE)
+                        ? I18n.tr("core.menu.party.tournament")
                         : queue.game().modeTitle(queue.mode());
-        ItemStack item = infoIcon(queue.game().icon(queue.mode()), title, lore);
+        ItemStack item = infoIcon(queue.game().icon(queue.mode()), title.color(color), lore);
         item.editMeta(
                 meta -> meta.setEnchantmentGlintOverride(queue.contains(viewer.getUniqueId())));
         return item;

@@ -27,7 +27,7 @@ final class ToolRaceSession extends PartySurvivalSession {
     void buildArena() {
         track = new ToolRaceTrack(names.keySet(), ToolRaceTrack.generate(random));
         arena = new ToolRaceArena(world, names.keySet());
-        arena.build(track);
+        arena.build(track, random.nextBoolean() ? ShaftScenery.GEODE : ShaftScenery.REACTOR);
     }
 
     Location spawn(int i, int n) {

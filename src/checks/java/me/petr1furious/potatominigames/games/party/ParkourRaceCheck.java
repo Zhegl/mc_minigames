@@ -701,6 +701,14 @@ public final class ParkourRaceCheck {
             ready = arena.buildSlice(211);
             check(world.writes - before <= 211, "Construction respects per-tick budget");
         }
+        for (int lane = 0; lane < 2; lane++)
+            check(
+                    world.type(
+                                    (int) start.centerX() + lane * ParkourCourse.PITCH,
+                                    start.y() + 2,
+                                    start.z() - 12)
+                            == Material.CYAN_WOOL,
+                    "The middle row of seating faces each spawn");
         for (var entry : course.blocks().entrySet()) {
             var pos = entry.getKey();
             check(

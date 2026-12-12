@@ -46,7 +46,8 @@ final class HotPotatoSession extends PartySurvivalSession {
 
     @Override
     void buildArena() {
-        HotPotatoArena.build(world);
+        var maps = HotPotatoArena.Layout.values();
+        HotPotatoArena.build(world, maps[random.nextInt(maps.length)]);
         if (names.size() == 1) {
             dummy =
                     world.spawn(

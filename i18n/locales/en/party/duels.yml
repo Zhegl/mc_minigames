@@ -354,3 +354,6 @@ class.gambler.description: "Sharpness III gold sword, random on-hit dice procs a
 class.gambler.ability: "Roll the Dice"
 class.gambler.ability_description: "Roll 1–6 for Jackpot buffs, Shield, Chaos Nova, Pearls, Curse Wave or a half-cooldown Bust"
 class.gambler.passive_description: "Every 3 s, melee hits roll a bonus: Lucky Crit, Heal, Jinx debuff or Knockback"
+arena.tide_docks: "Tide Docks"
+arena.sun_court: "Sun Court"
+arena.orbit: "Orbit"

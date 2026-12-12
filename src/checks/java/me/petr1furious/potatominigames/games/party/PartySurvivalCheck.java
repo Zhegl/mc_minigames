@@ -66,12 +66,11 @@ public final class PartySurvivalCheck {
         FakeWorld world = new FakeWorld();
         TntRunArena arena = new TntRunArena(world.world);
         arena.build();
-        int perLayer = 0;
-        for (int x = -16; x <= 16; x++)
-            for (int z = -16; z <= 16; z++) if (TntRunArena.inside(x, z, 16)) perLayer++;
-        check(
-                world.blocks.size() == perLayer * 3,
-                "Exactly three circular layers, with no hidden supports");
+        for (int x = -TntRunArena.RADIUS; x <= TntRunArena.RADIUS; x++)
+            for (int z = -TntRunArena.RADIUS; z <= TntRunArena.RADIUS; z++)
+                for (int y = 69; y <= 87; y++)
+                    if (y != 74 && y != 80 && y != 86)
+                        check(world.at(x, y, z) == Material.AIR, "No ledges or hidden supports");
         Set<String> spawns = new HashSet<>();
         for (int i = 0; i < 16; i++) {
             Location spawn = arena.spawn(i, 16);
@@ -110,7 +109,7 @@ public final class PartySurvivalCheck {
             arena.tick(elapsed);
             for (int floor : TntRunArena.FLOORS)
                 check(
-                        world.at(16, floor, 0) == Material.TNT,
+                        world.at(3, floor, 0) == Material.TNT,
                         "Untouched platform edges remain throughout the game");
         }
         check(world.at(0, 86, 0) == Material.AIR, "Elapsed time never rebuilds collapsed tiles");

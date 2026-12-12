@@ -26,6 +26,20 @@ public final class ColorFloorCheck {
         var arena = new ColorFloorArena(world.world);
         var finalRound = ColorFloorRound.generate(12, new Random(91));
         arena.show(finalRound, false);
+        for (int x = -10; x <= 10; x++)
+            for (int z = -10; z <= 10; z++)
+                check(
+                        (world.block(x, 80, z).getType() != org.bukkit.Material.AIR)
+                                == (x * x + z * z <= 100),
+                        "A filled disk before the first collapse");
+        for (int count = 2; count <= 16; count++)
+            for (int i = 0; i < count; i++) {
+                var spawn = arena.spawn(i, count);
+                check(
+                        world.block(spawn.getBlockX(), 80, spawn.getBlockZ()).getType()
+                                != org.bukkit.Material.AIR,
+                        "Every player starts over a solid tile");
+            }
         arena.show(finalRound, true);
         for (int x = 0; x < 21; x++)
             for (int z = 0; z < 21; z++)
@@ -64,6 +78,13 @@ public final class ColorFloorCheck {
                 List<Integer> areas = new ArrayList<>();
                 for (int x = 0; x < 21; x++)
                     for (int z = 0; z < 21; z++) {
+                        if (!ColorFloorRound.inside(x, z)) {
+                            check(
+                                    r.material(x, z) == org.bukkit.Material.AIR
+                                            && !r.safe(x + .5, 81, z + .5),
+                                    "Void outside the circle");
+                            continue;
+                        }
                         counts.merge(r.material(x, z), 1, Integer::sum);
                         double nearest = Double.POSITIVE_INFINITY;
                         for (int tx = 0; tx < 21; tx++)
@@ -111,6 +132,40 @@ public final class ColorFloorCheck {
                         "Large and small coherent patches");
                 check(!r.safe(-1, 81, 0) && !r.safe(0, 90, 0), "Outside arena/height unsafe");
             }
+        for (int seed = 0; seed < 100; seed++) {
+            var random = new Random(seed);
+            ColorFloorRound last = null, older = null;
+            for (int stage = 1; stage <= 12; stage++) {
+                var r = ColorFloorRound.generate(stage, random, last);
+                var safe = new ArrayList<int[]>();
+                for (int x = 0; x < 21; x++)
+                    for (int z = 0; z < 21; z++)
+                        if (r.material(x, z) == r.target()) {
+                            safe.add(new int[] {x, z});
+                            for (int dx = -1; dx <= 1; dx++)
+                                for (int dz = -1; dz <= 1; dz++)
+                                    check(
+                                            last == null
+                                                    || !last.safe(x + dx + .5, 81, z + dz + .5),
+                                            "A step is required after each drop");
+                            check(
+                                    older == null || !older.safe(x + .5, 81, z + .5),
+                                    "No repeats after one intervening stage");
+                        }
+                for (int x = 0; x < 21; x++)
+                    for (int z = 0; z < 21; z++)
+                        if (ColorFloorRound.inside(x, z)) {
+                            int nearest = Integer.MAX_VALUE;
+                            for (var p : safe) {
+                                int dx = x - p[0], dz = z - p[1];
+                                nearest = Math.min(nearest, dx * dx + dz * dz);
+                            }
+                            check(nearest <= 64, "Every disc tile can reach a safe patch");
+                        }
+                older = last;
+                last = r;
+            }
+        }
         System.out.println("Color floor passed");
     }
 }

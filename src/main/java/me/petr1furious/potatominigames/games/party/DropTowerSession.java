@@ -42,6 +42,7 @@ final class DropTowerSession extends PartySurvivalSession {
     @Override
     void buildArena() {
         race = new ParkourRace(names.keySet(), DropTowerCourse.JUMPS);
+        DropTowerSky.draw(Scenery.in(world), course, names.size());
         int index = 0;
         for (UUID id : names.keySet()) {
             Lane lane = Lane.at(index++);

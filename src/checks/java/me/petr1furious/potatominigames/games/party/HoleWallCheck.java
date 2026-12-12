@@ -495,9 +495,11 @@ public final class HoleWallCheck {
         var fixture = new PartyArenaCheck.WorldMap();
         var arena = new HoleWallArena(fixture.world);
         arena.build();
-        check(
-                fixture.blocks.values().stream().filter(m -> m != Material.AIR).count() == 161,
-                "17 by 17 plus with five-wide arms and four 2 by 2 corner islands");
+        int playable = 0;
+        for (int x = -17; x <= 17; x++)
+            for (int z = -17; z <= 17; z++)
+                if (fixture.block(x, 80, z).getType() != Material.AIR) playable++;
+        check(playable == 161, "17 by 17 plus with five-wide arms and four 2 by 2 corner islands");
         for (int x = -8; x <= 8; x++)
             for (int z = -8; z <= 8; z++)
                 check(

@@ -23,6 +23,7 @@ final class ColorFloorSession extends PartySurvivalSession {
 
     void buildArena() {
         arena = new ColorFloorArena(world);
+        PartyLandscapes.festival(Scenery.in(world).at(0, 80, 0));
         round = ColorFloorRound.generate(stage, random);
         arena.show(round, false);
     }
@@ -57,8 +58,10 @@ final class ColorFloorSession extends PartySurvivalSession {
 
     private void startStage() {
         revealing = false;
-        round = ColorFloorRound.generate(stage, random);
-        arena.show(round, false);
+        if (stage > 1) {
+            round = ColorFloorRound.generate(stage, random, round);
+            arena.show(round, false);
+        }
         deadline = elapsed() + ColorFloorRound.choiceTicks(stage);
         for (var player : alivePlayers()) {
             player.getInventory().clear();

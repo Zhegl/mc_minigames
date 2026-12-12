@@ -33,6 +33,7 @@ final class AnvilArena {
     }
 
     void build() {
+        PartyLandscapes.foundry(Scenery.in(world).at(0, 80, 0));
         for (int x = MIN; x <= MAX; x++)
             for (int z = MIN; z <= MAX; z++)
                 world.getBlockAt(x, 80, z).setType(Material.SMOOTH_STONE, false);

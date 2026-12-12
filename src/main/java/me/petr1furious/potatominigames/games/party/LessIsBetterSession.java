@@ -46,11 +46,12 @@ final class LessIsBetterSession extends PartySurvivalSession {
 
     @Override
     void buildArena() {
+        var stage = random.nextBoolean() ? VoteStage.THEATRE : VoteStage.ARCADE;
+        stage.build(Scenery.in(world).at(0, FLOOR, 0));
         for (int x = -14; x <= 14; x++) {
             for (int z = -10; z <= 10; z++) {
                 boolean edge = Math.abs(x) == 14 || Math.abs(z) == 10;
-                Material floor =
-                        edge || x == 0 ? Material.SMOOTH_QUARTZ : Material.POLISHED_DEEPSLATE;
+                Material floor = edge ? Material.SMOOTH_QUARTZ : stage.tile(x, z);
                 world.getBlockAt(x, FLOOR, z).setType(floor, false);
                 if (edge) {
                     Side side = sideAtX(x + .5);
@@ -196,6 +197,7 @@ final class LessIsBetterSession extends PartySurvivalSession {
         int offset = (int) (elapsed % BALLOT_TICKS);
         if (offset == 0) {
             reveal = null;
+            VoteStage.scores(Scenery.in(world).at(0, FLOOR, 0), 0, 0);
             List<Player> players = alivePlayers();
             if (ballot == 0) {
                 int neutralVotes = Math.max(0, 3 - players.size());
@@ -238,6 +240,7 @@ final class LessIsBetterSession extends PartySurvivalSession {
         }
         reveal = votes.reveal(choices, neutralRed, neutralVotes - neutralRed);
         showVoters();
+        VoteStage.scores(Scenery.in(world).at(0, FLOOR, 0), reveal.red(), reveal.blue());
         Component result =
                 reveal.winner() == null
                         ? I18n.tr(TEXT + (reveal.red() == reveal.blue() ? "tie" : "empty"))

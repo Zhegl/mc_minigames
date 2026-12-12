@@ -21,10 +21,14 @@ final class HotPotatoArenaCheck {
             List.of(BlockFace.NORTH, BlockFace.EAST, BlockFace.SOUTH, BlockFace.WEST);
 
     static void checkRoutes() {
+        for (var layout : HotPotatoArena.Layout.values()) checkRoutes(layout);
+    }
+
+    private static void checkRoutes(HotPotatoArena.Layout layout) {
         // The cell is the supporting block. A null facing denotes a full block.
         Map<Cell, BlockFace> blocks = new HashMap<>();
         new HotPotatoArena((x, y, z, material, facing) -> blocks.put(new Cell(x, y, z), facing))
-                .build();
+                .build(layout);
         Cell hub = new Cell(0, 0, 0);
         Cell bridge = new Cell(0, 4, 0);
         check(
@@ -72,7 +76,7 @@ final class HotPotatoArenaCheck {
                     || Math.abs(cell.x) + Math.abs(cell.z) >= 25
                     || cell.y < 0) continue;
             if (walkable(blocks, cell))
-                check(reached.contains(cell), "Isolated platform at " + cell);
+                check(reached.contains(cell), "Isolated platform on " + layout + " at " + cell);
         }
         for (BlockFace d : DIRECTIONS) {
             for (int lane = -1; lane <= 1; lane++) {
@@ -90,27 +94,29 @@ final class HotPotatoArenaCheck {
         }
         // Both sides of the upper circuit must still link the north and south landings
         // when a pursuer controls the bridge. Also walk each dock to its second exit.
-        for (int sign : new int[] {-1, 1}) {
-            Cell north = new Cell(0, 4, -7);
-            Cell south = new Cell(0, 4, 7);
-            Set<Cell> side = new HashSet<>(Set.of(north));
-            queue.add(north);
-            while (!queue.isEmpty()) {
-                Cell cell = queue.remove();
-                for (BlockFace d : DIRECTIONS) {
-                    Cell next = cell.offset(d.getModX(), 0, d.getModZ());
-                    if (sign * next.x < 0 || (Math.abs(next.z) <= 1 && sign * next.x < 6)) continue;
-                    if (walkable(blocks, next) && side.add(next)) queue.add(next);
+        if (layout == HotPotatoArena.Layout.CLOCKWORKS)
+            for (int sign : new int[] {-1, 1}) {
+                Cell north = new Cell(0, 4, -7);
+                Cell south = new Cell(0, 4, 7);
+                Set<Cell> side = new HashSet<>(Set.of(north));
+                queue.add(north);
+                while (!queue.isEmpty()) {
+                    Cell cell = queue.remove();
+                    for (BlockFace d : DIRECTIONS) {
+                        Cell next = cell.offset(d.getModX(), 0, d.getModZ());
+                        if (sign * next.x < 0 || (Math.abs(next.z) <= 1 && sign * next.x < 6))
+                            continue;
+                        if (walkable(blocks, next) && side.add(next)) queue.add(next);
+                    }
+                }
+                check(side.contains(south), "Broken upper circuit on side " + sign);
+                for (int z = 1; z <= 9; z++) {
+                    int y = z <= 7 ? 2 : 9 - z;
+                    check(
+                            reached.contains(new Cell(sign * 11, y, sign * z)),
+                            "Loading dock exit blocked");
                 }
             }
-            check(side.contains(south), "Broken upper circuit on side " + sign);
-            for (int z = 1; z <= 9; z++) {
-                int y = z <= 7 ? 2 : 9 - z;
-                check(
-                        reached.contains(new Cell(sign * 11, y, sign * z)),
-                        "Loading dock exit blocked");
-            }
-        }
         for (int count = 1; count <= 12; count++) {
             var starts = new HashSet<Cell>();
             for (int i = 0; i < count; i++) {

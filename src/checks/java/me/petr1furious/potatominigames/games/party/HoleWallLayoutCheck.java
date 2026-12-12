@@ -83,7 +83,7 @@ final class HoleWallLayoutCheck {
         Set<HoleWallLayout> selected = EnumSet.noneOf(HoleWallLayout.class);
         var random = new Random(42);
         for (int i = 0; i < 60; i++) selected.add(HoleWallLayout.choose(random));
-        check(selected.size() == 3, "All three layouts can be selected");
+        check(selected.size() == HoleWallLayout.values().length, "All layouts can be selected");
     }
 
     private static void islandWavesAndMaterials() {
