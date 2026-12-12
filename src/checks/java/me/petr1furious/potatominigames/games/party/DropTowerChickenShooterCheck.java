@@ -24,6 +24,7 @@ public final class DropTowerChickenShooterCheck {
         DropTowerRoutesCheck.generatedCourses();
         playerKeepsView();
         isolatedLanes();
+        towerSky();
         finishTimesAndProgress();
         chickenWaves();
         chickenScoring();
@@ -214,7 +215,10 @@ public final class DropTowerChickenShooterCheck {
                 secondBlocks.put(
                         (x - second.x()) + ":" + coords[1] + ":" + (z - second.z()),
                         block.getValue());
-            else throw new AssertionError("Block outside both lanes at " + block.getKey());
+            else
+                check(
+                        x <= -16 || x >= second.x() + 16 || Math.abs(z) >= 16,
+                        "Only distant scenery outside both lanes");
         }
         check(
                 !firstBlocks.isEmpty() && firstBlocks.equals(secondBlocks),
@@ -275,26 +279,91 @@ public final class DropTowerChickenShooterCheck {
         check(!race.reach(start, 1, 200), "Closed race rejects progress");
     }
 
+    private static void towerSky() {
+        for (int racers : new int[] {1, 2, 4, 8, 12, 16}) {
+            var course = DropTowerCourse.generate(new java.util.Random(racers));
+            var lanes =
+                    java.util.stream.IntStream.range(0, racers)
+                            .mapToObj(DropTowerCourse.Lane::at)
+                            .toList();
+            Set<Integer> heights = new HashSet<>();
+            DropTowerSky.draw(
+                    (x, y, z, m) -> {
+                        check(y >= -64 && y < 320, "Tower scenery within world build limits");
+                        heights.add(y);
+                        for (var lane : lanes)
+                            check(
+                                    Math.max(Math.abs(x - lane.x()), Math.abs(z - lane.z())) >= 16,
+                                    "Leave clearance around every lane, including incomplete rows");
+                    },
+                    course,
+                    racers);
+            for (var pad : course.pads())
+                check(
+                        heights.stream().anyMatch(h -> Math.abs(h - pad.floor()) <= 12),
+                        "Scenery along the full descent");
+        }
+    }
+
     private static void chickenWaves() {
         check(
                 ChickenGallery.wave(0) == 0 && ChickenGallery.wave(99) == 0,
                 "Opening birds stay five seconds");
         check(ChickenGallery.wave(100) == 1, "Every lane restocks on the same tick");
-        var opener = ChickenGallery.WAVES.getFirst();
+        Set<ChickenGallery.Motion> signatures = new HashSet<>();
+        Set<Map<String, Material>> maps = new HashSet<>();
+        for (var range : ChickenRange.values()) {
+            var blocks = new HashMap<String, Material>();
+            range.build(
+                    (x, y, z, m) -> {
+                        check(
+                                Math.abs(x) <= 9 && z >= -5 && z <= 28,
+                                "Decoration inside the lane allocation");
+                        check(
+                                y == 0 || Math.abs(x) >= 8 || z >= 22 || z <= -4,
+                                "No blocks between deck and targets");
+                        blocks.put(x + ":" + y + ":" + z, m);
+                    });
+            check(maps.add(blocks), "Every range has its own build");
+            for (int x = -8; x <= 8; x++)
+                for (int z = -4; z <= 22; z++) {
+                    int high = Math.abs(x) == 8 || z == 22 ? 7 : z == -4 ? 2 : 0;
+                    for (int y = 0; y <= high; y++)
+                        check(
+                                blocks.containsKey(x + ":" + y + ":" + z),
+                                "Continuous floor and backstop");
+                }
+            var waves = ChickenGallery.waves(range);
+            check(
+                    signatures.add(waves.get(6).birds().getFirst().motion()),
+                    "Every map has a signature flight");
+            check(waves.equals(ChickenGallery.waves(range)), "Identical paths for all players");
+            chickenPaths(waves);
+        }
+    }
+
+    private static void chickenPaths(List<ChickenGallery.Wave> waves) {
+        var opener = waves.getFirst();
         var center = opener.birds().getFirst();
-        check(center.x(0) == 0 && center.x(50) == 0 && center.z(0) <= 8, "Close centered opener");
-        var late = ChickenGallery.WAVES.getLast();
+        check(
+                center.at(0).x() == 0
+                        && center.at(50).equals(center.at(0))
+                        && center.at(0).z() <= 8,
+                "Close centered opener");
+        var late = waves.getLast();
         check(late.scale() < 1 && opener.scale() >= 1.8, "Target hitboxes shrink after the opener");
         check(
                 late.ticks() <= 65 && late.ticks() < opener.ticks(),
                 "Later waves demand faster shots");
         check(
-                late.birds().getFirst().z(0) >= 11
-                        && late.birds().getFirst().z(0) != late.birds().getFirst().z(20),
+                late.birds().getFirst().at(0).z() >= 11
+                        && late.birds().getFirst().at(0).z() != late.birds().getFirst().at(20).z(),
                 "Later chickens change depth and start farther away");
+        var moves = new HashSet<ChickenGallery.Motion>();
         int elapsed = 0;
-        for (int i = 0; i < ChickenGallery.WAVES.size(); i++) {
-            var wave = ChickenGallery.WAVES.get(i);
+        for (int i = 0; i < waves.size(); i++) {
+
+            var wave = waves.get(i);
             check(
                     ChickenGallery.wave(elapsed) == i
                             && ChickenGallery.wave(elapsed + wave.ticks() - 1) == i,
@@ -302,13 +371,36 @@ public final class DropTowerChickenShooterCheck {
             check(
                     wave.birds().size() == opener.birds().size(),
                     "Equal target count in each lane and wave");
-            for (var bird : wave.birds())
-                for (int tick = 0; tick < wave.ticks(); tick++)
+            moves.add(wave.birds().getFirst().motion());
+            for (int tick = 0; tick < wave.ticks(); tick++) {
+                var positions = new java.util.ArrayList<ChickenGallery.Position>();
+                for (var bird : wave.birds()) {
+                    var at = bird.at(tick);
+                    var next = bird.at(tick + 1);
                     check(
-                            Math.abs(bird.x(tick)) < 7 && bird.z(tick) > 4 && bird.z(tick) < 21,
-                            "Birds stay inside their own range and beyond the shooting deck");
+                            Math.abs(at.x()) < 7
+                                    && at.z() > 4
+                                    && at.z() < 21
+                                    && at.y() >= -.84
+                                    && at.y() < 4,
+                            "In bounds for every tick, including vertical motion");
+                    check(
+                            Math.hypot(
+                                            Math.hypot(next.x() - at.x(), next.z() - at.z()),
+                                            next.y() - at.y())
+                                    < .68,
+                            "No jumps between successive target positions");
+                    for (var other : positions)
+                        check(
+                                Math.max(Math.abs(other.x() - at.x()), Math.abs(other.z() - at.z()))
+                                        > .4 * wave.scale(),
+                                "Hitboxes remain separate");
+                    positions.add(at);
+                }
+            }
             elapsed += wave.ticks();
         }
+        check(moves.size() == 10, "Distinct choreography for every wave");
         check(
                 elapsed == ChickenGallery.DURATION_TICKS && elapsed % 20 == 0,
                 "The round clock includes the complete final wave");

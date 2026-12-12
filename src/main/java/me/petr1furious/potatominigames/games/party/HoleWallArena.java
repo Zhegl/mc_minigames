@@ -27,6 +27,7 @@ final class HoleWallArena {
 
     void build() {
         paint();
+        HoleWallBackdrop.draw(Scenery.in(world).at(0, 80, 0), layout);
     }
 
     void warn(int nextRadius, int nextArmRadius) {

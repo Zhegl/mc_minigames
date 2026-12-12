@@ -53,9 +53,14 @@ public final class SumoCheck {
         SumoArena arena = new SumoArena(world[0]);
         arena.build();
         Map<PvpArena.Position, Material> initial = new HashMap<>(blocks);
-        check(initial.size() == 253, "Original radius-nine platform has exactly 253 floor blocks");
+        var platform =
+                initial.keySet().stream()
+                        .filter(pos -> Math.max(Math.abs(pos.x()), Math.abs(pos.z())) < 22)
+                        .toList();
+        check(platform.size() == 253, "Original radius-nine platform has exactly 253 floor blocks");
         for (var entry : initial.entrySet()) {
             var p = entry.getKey();
+            if (Math.max(Math.abs(p.x()), Math.abs(p.z())) >= 22) continue;
             check(p.y() == SumoArena.FLOOR, "Only one floor layer, with no hidden floor or walls");
             check(SumoArena.onPlatform(p.x(), p.z(), SumoArena.RADIUS), "Platform stays circular");
             check(
@@ -96,7 +101,7 @@ public final class SumoCheck {
             int radius = SumoArena.radiusAt(elapsed, 45);
             check(radius <= previous && radius >= -1, "Overtime only shrinks");
             arena.tick(elapsed, 45);
-            for (var p : initial.keySet()) {
+            for (var p : platform) {
                 check(
                         (blocks.get(p) != Material.AIR)
                                 == SumoArena.onPlatform(p.x(), p.z(), radius),
@@ -109,7 +114,7 @@ public final class SumoCheck {
                 "Original platform vanishes with three seconds left for players to fall before"
                         + " timeout");
         check(
-                blocks.values().stream().allMatch(m -> m == Material.AIR),
+                platform.stream().allMatch(p -> blocks.get(p) == Material.AIR),
                 "Overtime ultimately removes all camping space");
         arena.reset();
         check(

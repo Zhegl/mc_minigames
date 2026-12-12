@@ -280,10 +280,10 @@ public final class PartyGame implements PresetGame {
             case "hole_in_the_wall" -> Material.SLIME_BLOCK;
             case "party_games" -> Material.FIREWORK_ROCKET;
             case "build_memory" -> Material.BRICKS;
-            case "gartic_phone" -> Material.WRITABLE_BOOK;
+            case "gartic_phone" -> Material.BRUSH;
             case "hot_potato" -> Material.BAKED_POTATO;
             case "jump_rope" -> Material.LEAD;
-            case "drop_tower" -> Material.SLIME_BLOCK;
+            case "drop_tower" -> Material.FEATHER;
             case "chicken_shooter" -> Material.CHICKEN_SPAWN_EGG;
             case "less_is_better" -> Material.RED_DYE;
             case "wait_for_it" -> Material.CRAFTING_TABLE;

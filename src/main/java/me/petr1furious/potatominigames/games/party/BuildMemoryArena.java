@@ -8,9 +8,15 @@ import java.util.*;
 final class BuildMemoryArena {
     private final World world;
     private int size = 5;
+    private final MemoryStudio studio;
     private final Map<UUID, Location> centers = new LinkedHashMap<>();
 
     BuildMemoryArena(World world, Collection<UUID> roster) {
+        this(world, roster, MemoryStudio.ARCHIVE);
+    }
+
+    BuildMemoryArena(World world, Collection<UUID> roster, MemoryStudio studio) {
+        this.studio = studio;
         this.world = world;
         int i = 0, n = roster.size();
         double radius = Math.max(16, n * 3.2);
@@ -42,11 +48,15 @@ final class BuildMemoryArena {
                         .setType(
                                 x >= offset && x < offset + size && z >= offset && z < offset + size
                                         ? Material.LIGHT_BLUE_CONCRETE
-                                        : Material.SMOOTH_QUARTZ,
+                                        : studio.floor(x - 2, z - 2),
                                 false);
     }
 
     void build() {
+        var blocks = Scenery.in(world);
+        studio.dais(blocks.at(2, 83, 2));
+        studio.horizon(
+                blocks.at(2, 80, 2), (int) Math.ceil(Math.max(16, centers.size() * 3.2)) + 16);
         for (int x = 1; x <= 3; x++)
             for (int z = 1; z <= 3; z++)
                 world.getBlockAt(x, 83, z)
@@ -57,6 +67,7 @@ final class BuildMemoryArena {
                                 false);
         for (Location c : centers.values()) {
             floor(c);
+            studio.booth(blocks.at(c.getBlockX() + 2, 80, c.getBlockZ() + 2));
             for (int x = -4; x <= 8; x++)
                 for (int z = -4; z <= 8; z++)
                     if (x == -4 || x == 8 || z == -4 || z == 8)
@@ -227,7 +238,9 @@ final class BuildMemoryArena {
                         for (int y = 81; y <= 88; y++)
                             world.getBlockAt(c.getBlockX() + x, y, c.getBlockZ() + z)
                                     .setType(
-                                            show ? Material.BLACK_CONCRETE : Material.BARRIER,
+                                            show
+                                                    ? studio.screen(x - 2, y - 80, z - 2)
+                                                    : Material.BARRIER,
                                             false);
     }
 }

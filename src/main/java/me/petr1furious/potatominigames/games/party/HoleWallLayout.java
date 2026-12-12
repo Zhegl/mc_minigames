@@ -10,7 +10,9 @@ import java.util.*;
 enum HoleWallLayout {
     PLUS,
     SNAKE,
-    DONUT;
+    DONUT,
+    BUTTERFLY,
+    GRID;
 
     static HoleWallLayout choose(Random random) {
         return values()[random.nextInt(values().length)];
@@ -44,6 +46,11 @@ enum HoleWallLayout {
         if (ax > radius || az > radius) return false;
         return switch (this) {
             case PLUS -> ax <= armRadius || az <= armRadius;
+            case BUTTERFLY -> Math.abs(ax - az) <= armRadius || ax <= 1 && az <= 1;
+            case GRID -> {
+                int inner = radius == 8 ? 2 : 3;
+                yield ax >= inner && ax <= 4 || az >= inner && az <= 4;
+            }
             case DONUT -> {
                 // Circular 13/11/9-block rims around a fixed three-block opening.
                 double outerRadius = radius / 2.0 + 2.25;
@@ -81,9 +88,11 @@ enum HoleWallLayout {
     }
 
     HoleWallPattern pattern(int stage, int armRadius, Random random) {
-        return this == PLUS
-                ? HoleWallPattern.generate(stage, armRadius, random)
-                : HoleWallMapPatterns.generate(this, stage, random);
+        return switch (this) {
+            case PLUS -> HoleWallPattern.generate(stage, armRadius, random);
+            case BUTTERFLY, SNAKE -> HoleWallMapPatterns.generate(SNAKE, stage, random);
+            case GRID, DONUT -> HoleWallMapPatterns.generate(DONUT, stage, random);
+        };
     }
 
     boolean crossing(

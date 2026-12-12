@@ -37,6 +37,10 @@ final class ParkourArena {
         this.world = world;
         this.course = course;
         lanes = List.copyOf(roster);
+        // Build the grandstand while racers wait for the course to finish building.
+        long seed = 0;
+        for (int i = 0; i <= course.stages(); i++) seed = 31 * seed + course.island(i).hashCode();
+        ParkourSky.draw(this::add, course, lanes.size(), seed);
         for (int i = 0; i < lanes.size(); i++) {
             UUID id = lanes.get(i);
             indices.put(id, i);

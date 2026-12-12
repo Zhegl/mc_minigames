@@ -354,3 +354,6 @@ class.gambler.description: "Золотой меч Острота III, случа
 class.gambler.ability: "Бросить кости"
 class.gambler.ability_description: "Бросок 1–6: Джекпот, Щит, Взрыв хаоса, Жемчуг, Проклятие или Осечка с половинным откатом"
 class.gambler.passive_description: "Раз в 3 с удар вблизи бросает кости: крит, лечение, проклятие или отбрасывание"
+arena.tide_docks: "Приливные доки"
+arena.sun_court: "Храм Солнца"
+arena.orbit: "Орбита"

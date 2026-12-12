@@ -50,17 +50,27 @@ final class PartyPvpSmoke {
                 .getClass()
                 .getMethod("open", Player.class, minigame)
                 .invoke(queueMenu, client.player, party);
-        int slot = slot(client.top, "PvP");
-        require(slot >= 0, "the native Party menu has one PvP entry");
-        click(queueMenu, client, slot);
-        Set<String> labels = new HashSet<>();
-        for (ItemStack item : client.top.getContents())
-            if (item != null && item.getType() != Material.ARROW) labels.add(name(item));
-        require(
-                labels.equals(Set.of("Классик", "Групповое", "Выбор китов")),
-                "native grouped menu exposes all three enabled, localized PvP queues");
-        click(queueMenu, client, slot(client.top, "Назад"));
-        require(slot(client.top, "PvP") >= 0, "the variant menu returns to Party games");
+        Inventory board = client.top;
+        require(board.getSize() == 54, "One Party board has six rows");
+        for (String mode :
+                List.of(
+                        "PvP",
+                        "Массовое PvP",
+                        "Массовое PvP+",
+                        "PvP: выбор китов",
+                        "Горячая картошка",
+                        "Скакалка",
+                        "Башня падения",
+                        "Куриный тир",
+                        "Меньше значит лучше",
+                        "На старт…",
+                        "Фурри-квест"))
+            require(slot(board, mode) >= 0, "Localized queue directly on the Party board: " + mode);
+        require(slot(board, "Быстрые игры") < 0, "No separate quick-game navigation");
+        click(queueMenu, client, slot(board, "На скорость"));
+        require(client.top == board, "A category marker leaves all games visible");
+        click(queueMenu, client, slot(board, "Назад"));
+        require(client.top != board, "Back leaves the Party board for the games menu");
 
         Class<?> duel = Class.forName(PKG + "DuelSession", true, loader);
         Class<?> services =
@@ -74,22 +84,24 @@ final class PartyPvpSmoke {
         Class<?> kits = Class.forName(PKG + "PvpClass", true, loader);
         method(menu.getClass(), "open", Player.class, kits).invoke(menu, client.player, null);
         Inventory inventory = client.top;
-        int count = 0, first = -1;
+        int first = -1;
+        Set<Object> offered = new HashSet<>();
         for (int i = 0; i < inventory.getSize(); i++) {
             Object choice =
                     method(menu.getClass(), "choice", Inventory.class, Player.class, int.class)
                             .invoke(menu, inventory, client.player, i);
             if (choice == null) continue;
-            count++;
+            require(offered.add(choice), "Each class has one slot");
             if (first < 0) first = i;
             require(
                     inventory.getItem(i) != null
                             && !name(inventory.getItem(i)).contains("potatominigames."),
                     "each class has a native localized role/weapon icon");
         }
+        List<?> standard = (List<?>) method(kits, "standard").invoke(null);
         require(
-                count == kits.getEnumConstants().length && count == 15,
-                "all fifteen kits are selectable");
+                offered.size() == 15 && offered.equals(Set.copyOf(standard)),
+                "The kit menu offers all fifteen standard classes without PvP+ extras");
         require(
                 method(menu.getClass(), "choice", Inventory.class, Player.class, int.class)
                                 .invoke(menu, inventory, rival.player, first)

@@ -135,9 +135,9 @@ public final class PvpCheck {
     }
 
     private static void arenaChecks() {
-        Set<PvpArena.Position> courtyard = arenaChecks(PvpArena.Layout.COURTYARD);
-        Set<PvpArena.Position> ruins = arenaChecks(PvpArena.Layout.DESERT_RUINS);
-        check(!courtyard.equals(ruins), "The new map changes cover geometry as well as materials");
+        Set<Set<PvpArena.Position>> layouts = new HashSet<>();
+        for (var layout : PvpArena.Layout.values())
+            check(layouts.add(arenaChecks(layout)), "Distinct protected cover for " + layout);
     }
 
     private static Set<PvpArena.Position> arenaChecks(PvpArena.Layout layout) {
@@ -174,8 +174,8 @@ public final class PvpCheck {
                     @Override
                     public int nextInt(int bound) {
                         check(
-                                bound == 2,
-                                "Each map has one of two equally weighted selection slots");
+                                bound == PvpArena.Layout.values().length,
+                                "Each map has one of the equally weighted selection slots");
                         draws[0]++;
                         return layout.ordinal();
                     }
@@ -183,21 +183,29 @@ public final class PvpCheck {
         PvpArena arena = new PvpArena(world[0], selector);
         check(
                 arena.layout() == layout && draws[0] == 1,
-                "Both maps can be selected at session creation");
+                "All maps can be selected at session creation");
         for (var language :
                 List.of(java.util.Locale.ENGLISH, java.util.Locale.forLanguageTag("ru"))) {
             String title =
                     me.petr1furious.potatominigames.i18n.I18n.plain(layout.title(), language);
             check(
                     !title.contains("potatominigames."),
-                    "Both map titles exist in both language catalogs");
+                    "All map titles exist in both language catalogs");
         }
         arena.build();
         check(
                 PvpArena.BORDER_SIZE == 49,
                 "Full-height world border matches the inner arena, containing wind-charge jumps");
-        check(blocks.size() < 5000, "Courtyard construction stays below 5000 block writes");
+        long core =
+                blocks.keySet().stream()
+                        .filter(pos -> Math.max(Math.abs(pos.x()), Math.abs(pos.z())) <= 25)
+                        .count();
+        check(core < 5000, "Arena core stays below 5000 blocks");
+        check(
+                blocks.size() > core && blocks.size() - core < 8500,
+                "Separate bounded panorama on " + layout);
         for (var p : blocks.keySet()) {
+            if (Math.max(Math.abs(p.x()), Math.abs(p.z())) > 25) continue;
             check(p.y() >= PvpArena.FLOOR, "No redundant underground layer");
             check(p.y() < PvpArena.FLOOR + 10, "No full-map barrier ceiling");
         }
@@ -207,20 +215,19 @@ public final class PvpCheck {
                 for (int y = 1; y <= PvpArena.WALL_HEIGHT; y++) {
                     check(
                             blocks.get(new PvpArena.Position(x, PvpArena.FLOOR + y, z))
-                                    == (y > 1
-                                            ? Material.BARRIER
-                                            : layout == PvpArena.Layout.COURTYARD
-                                                    ? Material.POLISHED_ANDESITE
-                                                    : Material.CUT_RED_SANDSTONE),
+                                    == (y > 1 ? Material.BARRIER : layout.rim()),
                             "Low rim plus continuous barrier perimeter");
                 }
             }
         System.out.println(
-                "PvP/Arms Race courtyard: "
+                "PvP/Arms Race "
+                        + layout
+                        + ": "
                         + blocks.size()
                         + " blocks, open roof and barrier perimeter verified");
         for (var entry : blocks.entrySet()) {
             var p = entry.getKey();
+            if (Math.max(Math.abs(p.x()), Math.abs(p.z())) > 25) continue;
             check(
                     entry.getValue() == blocks.get(new PvpArena.Position(-p.x(), p.y(), -p.z())),
                     "Arena must be rotationally symmetric");
@@ -230,7 +237,7 @@ public final class PvpCheck {
                 Material floor = blocks.get(new PvpArena.Position(x, PvpArena.FLOOR, z));
                 check(
                         floor != null && floor != Material.AIR,
-                        "49x49 solid floor without holes on both maps");
+                        "49x49 solid floor without holes on every map");
             }
         for (boolean east : new boolean[] {false, true}) {
             var spawn = arena.spawn(east);

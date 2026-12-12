@@ -26,7 +26,10 @@ final class PvpArena extends DuelArena {
 
     enum Layout {
         COURTYARD("courtyard"),
-        DESERT_RUINS("desert_ruins");
+        DESERT_RUINS("desert_ruins"),
+        TIDE_DOCKS("tide_docks"),
+        SUN_COURT("sun_court"),
+        ORBIT("orbit");
 
         private final String id;
 
@@ -37,6 +40,16 @@ final class PvpArena extends DuelArena {
         static Layout pick(Random random) {
             Layout[] pool = values();
             return pool[random.nextInt(pool.length)];
+        }
+
+        Material rim() {
+            return switch (this) {
+                case COURTYARD -> Material.POLISHED_ANDESITE;
+                case DESERT_RUINS -> Material.CUT_RED_SANDSTONE;
+                case TIDE_DOCKS -> Material.WAXED_OXIDIZED_CUT_COPPER;
+                case SUN_COURT -> Material.RED_NETHER_BRICKS;
+                case ORBIT -> Material.POLISHED_BLACKSTONE;
+            };
         }
 
         Component title() {
@@ -77,21 +90,17 @@ final class PvpArena extends DuelArena {
                 set(x, FLOOR, z, floor(x, z));
                 if (Math.abs(x) == 25 || Math.abs(z) == 25) {
                     for (int y = FLOOR + 1; y <= FLOOR + WALL_HEIGHT; y++) {
-                        set(
-                                x,
-                                y,
-                                z,
-                                y == FLOOR + 1
-                                        ? (layout == Layout.COURTYARD
-                                                ? Material.POLISHED_ANDESITE
-                                                : Material.CUT_RED_SANDSTONE)
-                                        : Material.BARRIER);
+                        set(x, y, z, y == FLOOR + 1 ? layout.rim() : Material.BARRIER);
                     }
                 }
             }
         }
-        if (layout == Layout.COURTYARD) courtyard();
-        else desertRuins();
+        switch (layout) {
+            case COURTYARD -> courtyard();
+            case DESERT_RUINS -> desertRuins();
+            default -> new BattleMaps(this::set).build(layout);
+        }
+        BattleHorizon.draw(Scenery.in(world).at(0, FLOOR, 0), layout);
         world.setSpawnLocation(0, FLOOR + 1, 0);
     }
 
@@ -99,6 +108,7 @@ final class PvpArena extends DuelArena {
         int ax = Math.abs(x), az = Math.abs(z);
         if (layout == Layout.COURTYARD)
             return ax <= 2 || az <= 2 ? Material.POLISHED_ANDESITE : Material.STONE_BRICKS;
+        if (layout != Layout.DESERT_RUINS) return BattleMaps.tile(layout, ax, az);
         int ring = Math.max(ax, az);
         if (ring == 6 || ring == 16 || ring == 25) return Material.CUT_RED_SANDSTONE;
         if (ax <= 1 || az <= 1) return Material.CUT_SANDSTONE;

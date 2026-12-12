@@ -42,7 +42,9 @@ final class ChickenShooterSession extends PartySurvivalSession {
     private static final String KEY = "party.drop_and_shoot.chicken.";
     private static final int FLOOR = 80;
     private static final int WIDTH = 8;
-    private static final int BACKSTOP = 22;
+    private final ChickenRange range =
+            ChickenRange.values()[random.nextInt(ChickenRange.values().length)];
+    private final List<ChickenGallery.Wave> waves = ChickenGallery.waves(range);
     private final Map<UUID, Lane> lanes = new LinkedHashMap<>();
     private final Map<UUID, Target> targets = new HashMap<>();
     private final Map<UUID, Shot> shots = new HashMap<>();
@@ -61,31 +63,16 @@ final class ChickenShooterSession extends PartySurvivalSession {
         for (UUID id : names.keySet()) {
             Lane lane = lane(index++);
             lanes.put(id, lane);
-            buildLane(lane);
+            range.build(Scenery.in(world).at(lane.x(), FLOOR, lane.z()));
         }
     }
 
-    private void buildLane(Lane lane) {
-        for (int x = -WIDTH; x <= WIDTH; x++) {
-            for (int z = -4; z <= BACKSTOP; z++) {
-                Material floor = z <= 2 ? Material.SPRUCE_PLANKS : Material.GREEN_TERRACOTTA;
-                if (z == 2) floor = Material.STRIPPED_BIRCH_WOOD;
-                if (z > 2 && Math.abs(x) == 4 && z % 3 == 0) floor = Material.MOSS_BLOCK;
-                if (x == 0 && z == 0) floor = Material.SEA_LANTERN;
-                world.getBlockAt(lane.x() + x, FLOOR, lane.z() + z).setType(floor, false);
-                if (Math.abs(x) == WIDTH || z == BACKSTOP || z == -4) {
-                    int height = z == -4 ? 2 : 7;
-                    for (int y = 1; y <= height; y++) {
-                        Material wall =
-                                y == 1 || y == height || z % 5 == 0
-                                        ? Material.DARK_OAK_PLANKS
-                                        : Material.GREEN_TERRACOTTA;
-                        world.getBlockAt(lane.x() + x, FLOOR + y, lane.z() + z)
-                                .setType(wall, false);
-                    }
-                }
-            }
-        }
+    @Override
+    void beginPlay() {
+        say(
+                I18n.tr(
+                        "party.duels.arena.selected",
+                        I18n.tr(KEY + "map." + range.name().toLowerCase(java.util.Locale.ROOT))));
     }
 
     private record Lane(int x, int z) {
@@ -196,7 +183,7 @@ final class ChickenShooterSession extends PartySurvivalSession {
         clearTargets();
         wave = nextWave;
         waveStartedAt = elapsed;
-        var pattern = ChickenGallery.WAVES.get(wave);
+        var pattern = waves.get(wave);
         for (Player player : alivePlayers()) {
             if (!shooting(player)) continue;
             UUID owner = player.getUniqueId();
@@ -229,16 +216,20 @@ final class ChickenShooterSession extends PartySurvivalSession {
     }
 
     private Location birdAt(Lane lane, ChickenGallery.Bird bird, long age) {
-        double x = bird.x(age);
-        double z = bird.z(age);
+        var pos = bird.at(age);
+        var next = bird.at(age + 1);
         float yaw =
                 wave == 0
                         ? 180
                         : (float)
-                                Math.toDegrees(
-                                        Math.atan2(x - bird.x(age + 1), bird.z(age + 1) - z));
+                                Math.toDegrees(Math.atan2(pos.x() - next.x(), next.z() - pos.z()));
         return new Location(
-                world, lane.x() + .5 + x, FLOOR + 1.85 + bird.y(age), lane.z() + .5 + z, yaw, 0);
+                world,
+                lane.x() + .5 + pos.x(),
+                FLOOR + 1.85 + pos.y(),
+                lane.z() + .5 + pos.z(),
+                yaw,
+                0);
     }
 
     @Override
@@ -322,7 +313,7 @@ final class ChickenShooterSession extends PartySurvivalSession {
 
     @Override
     Component status() {
-        return I18n.tr(KEY + "status", wave + 1, ChickenGallery.WAVES.size(), timeLeft());
+        return I18n.tr(KEY + "status", wave + 1, waves.size(), timeLeft());
     }
 
     private String timeLeft() {
@@ -336,7 +327,7 @@ final class ChickenShooterSession extends PartySurvivalSession {
         Component score = I18n.tr(KEY + "score", gallery.score(id));
         Component time = I18n.tr(KEY + "time", timeLeft());
         if (wave < 0) return List.of(score, time);
-        long ticksLeft = ChickenGallery.WAVES.get(wave).ticks() - (elapsed() - waveStartedAt);
+        long ticksLeft = waves.get(wave).ticks() - (elapsed() - waveStartedAt);
         return List.of(score, time, I18n.tr(KEY + "wave_left", Math.max(0, (ticksLeft + 19) / 20)));
     }
 

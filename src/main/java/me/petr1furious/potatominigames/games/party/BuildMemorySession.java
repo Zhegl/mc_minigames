@@ -46,7 +46,11 @@ final class BuildMemorySession extends PartySurvivalSession {
     }
 
     void buildArena() {
-        arena = new BuildMemoryArena(world, names.keySet());
+        arena =
+                new BuildMemoryArena(
+                        world,
+                        names.keySet(),
+                        random.nextBoolean() ? MemoryStudio.ARCHIVE : MemoryStudio.OBSERVATORY);
         arena.build();
         jury = new BuildMemoryJury(world);
     }

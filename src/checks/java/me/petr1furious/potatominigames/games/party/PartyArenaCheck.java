@@ -217,6 +217,7 @@ public final class PartyArenaCheck {
                                 == Material.AIR,
                         "FFA spawn cannot be inside cover");
             }
+        PartyMapsCheck.run();
         System.out.println("Party arena geometry passed");
     }
 

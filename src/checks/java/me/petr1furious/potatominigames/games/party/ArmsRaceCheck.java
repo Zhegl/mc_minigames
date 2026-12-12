@@ -144,15 +144,13 @@ public final class ArmsRaceCheck {
                             @Override
                             public int nextInt(int bound) {
                                 check(
-                                        bound == 2,
+                                        bound == PvpArena.Layout.values().length,
                                         "Arms Race uses the same equally weighted map pool");
                                 draws[0]++;
                                 return layout.ordinal();
                             }
                         });
-        check(
-                arena.layout() == layout && draws[0] == 1,
-                "Arms Race selects either map at match start");
+        check(arena.layout() == layout && draws[0] == 1, "Arms Race selects a map at match start");
         arena.build();
         List<Location> spawns = arena.spawns();
         check(

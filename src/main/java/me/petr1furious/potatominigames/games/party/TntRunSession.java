@@ -23,7 +23,8 @@ final class TntRunSession extends PartySurvivalSession {
 
     @Override
     void buildArena() {
-        arena = new TntRunArena(world);
+        var maps = TntRunArena.Layout.values();
+        arena = new TntRunArena(world, maps[random.nextInt(maps.length)]);
         arena.build();
     }
 

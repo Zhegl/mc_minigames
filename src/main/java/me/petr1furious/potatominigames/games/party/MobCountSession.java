@@ -48,6 +48,7 @@ final class MobCountSession extends PartySurvivalSession {
     @Override
     void buildArena() {
         arena = new MobCountArena(world);
+        PartyLandscapes.village(Scenery.in(world).at(0, 80, 0));
         round = MobCountRound.generate(1, random);
         arena.prepare(round);
     }

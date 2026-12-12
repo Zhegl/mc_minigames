@@ -18,6 +18,7 @@ final class SumoArena extends DuelArena {
 
     @Override
     void build() {
+        PartyLandscapes.sumo(Scenery.in(world).at(0, 80, 0));
         reset();
         world.setSpawnLocation(0, FLOOR + 1, 0);
     }
