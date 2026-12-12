@@ -25,7 +25,8 @@ final class ColorFloorArena {
 
     Location spawn(int i, int count) {
         double a = 2 * Math.PI * i / count;
-        return new Location(world, .5 + 8 * Math.cos(a), 81, .5 + 8 * Math.sin(a));
+        return new Location(
+                world, .5 + (RADIUS - 3) * Math.cos(a), 81, .5 + (RADIUS - 3) * Math.sin(a));
     }
 
     boolean safe(Location at, ColorFloorRound round) {

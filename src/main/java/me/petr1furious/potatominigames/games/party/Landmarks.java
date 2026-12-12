@@ -6,6 +6,56 @@ import org.bukkit.Material;
 
 /** Local origins are at the foot of the subject. A viewer at negative Z sees the front. */
 final class Landmarks {
+    /** A hollow, terraced cliff around the void. Only the top and exposed faces need blocks. */
+    static void coast(
+            Scenery b, int clear, int outer, Material rock, Material band, Material surface) {
+        int extent = outer + 3;
+        int[][] heights = new int[2 * extent + 3][2 * extent + 3];
+        for (int x = -extent; x <= extent; x++)
+            for (int z = -extent; z <= extent; z++) {
+                int square = Math.max(Math.abs(x), Math.abs(z));
+                if (square < clear) continue;
+                double a = Math.atan2(z, x), r = Math.hypot(x, z);
+                double bay = 1.25 + 1.3 * Math.sin(3 * a) + Math.cos(7 * a) + .8 * Math.sin(13 * a);
+                double inset =
+                        Math.min(
+                                square - clear - Math.clamp(bay, 0., clear == 22 ? 4. : 2.),
+                                r - clear - 2 - 1.7 * Math.sin(5 * a) - 1.2 * Math.cos(9 * a));
+                if (inset < 0 || r > outer + 1.6 * Math.sin(3 * a) + Math.cos(11 * a)) continue;
+                // Low outcrops interrupt the grassy rim, leaving the building sites level.
+                int rise = 0;
+                if (surface == MOSS_BLOCK
+                        && Math.min(Math.abs(x), Math.abs(z)) >= 8
+                        && (r > outer - 6 || inset < 2))
+                    rise =
+                            (int)
+                                    Math.max(
+                                            0,
+                                            1
+                                                    + 1.8 * Math.sin(.44 * x + .2 * z)
+                                                    + 1.35 * Math.cos(.6 * z - .13 * x));
+                heights[x + extent + 1][z + extent + 1] = 9 + (int) Math.min(3, inset) + rise;
+            }
+        for (int x = -extent; x <= extent; x++)
+            for (int z = -extent; z <= extent; z++) {
+                int u = x + extent + 1, v = z + extent + 1, h = heights[u][v];
+                if (h == 0) continue;
+                int low =
+                        Math.min(
+                                Math.min(heights[u - 1][v], heights[u + 1][v]),
+                                Math.min(heights[u][v - 1], heights[u][v + 1]));
+                int seam = (int) Math.round(1.5 * Math.sin(x * .39 + z * .26));
+                int base = low == 0 ? -Math.floorMod(7 * x + 11 * z, 4) + seam : low + 1;
+                for (int y = base; y < h; y++)
+                    b.put(x, y - 12, z, y >= h - 2 || y == 4 + seam ? band : rock);
+                b.put(x, h - 12, z, surface);
+                if (surface == MOSS_BLOCK && h >= 13 && Math.floorMod(7 * x + 3 * z, 9) == 0) {
+                    b.put(x, h - 11, z, GREEN_TERRACOTTA);
+                    b.put(x, h - 10, z, (x + z) % 2 == 0 ? WHITE_WOOL : YELLOW_WOOL);
+                }
+            }
+    }
+
     static void crag(Scenery b, int radius, int height, Material rock, Material turf) {
         for (int x = -radius; x <= radius; x++)
             for (int z = -radius; z <= radius; z++) {

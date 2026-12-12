@@ -73,8 +73,28 @@ final class HoleWallLayoutCheck {
                                     .getType();
                     check(
                             actual == Material.SMOOTH_QUARTZ
-                                    || actual == Material.YELLOW_TERRACOTTA,
+                                    || actual == Material.YELLOW_TERRACOTTA
+                                    || layout == HoleWallLayout.GRID
+                                            && actual == Material.SEA_LANTERN,
                             "Platforms have no permanent colored edge markers");
+                }
+                if (layout == HoleWallLayout.GRID) {
+                    for (int x = -radius; x <= radius; x++)
+                        for (int z = -radius; z <= radius; z++) {
+                            if (!layout.onFloor(x, z, radius, arm)) continue;
+                            boolean lit = false;
+                            for (int dx = -4; dx <= 4; dx++)
+                                for (int dz = -4; dz <= 4; dz++)
+                                    if (Math.abs(dx) + Math.abs(dz) <= 4
+                                            && fixture.world
+                                                            .getBlockAt(x + dx, 80, z + dz)
+                                                            .getType()
+                                                    == Material.SEA_LANTERN) lit = true;
+                            check(
+                                    lit,
+                                    "Every night landing is within four blocks of a light after"
+                                            + " shrinking");
+                        }
                 }
                 previous = cells;
             }

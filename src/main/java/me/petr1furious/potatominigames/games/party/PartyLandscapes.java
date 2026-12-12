@@ -15,6 +15,22 @@ final class PartyLandscapes {
     static void festival(Scenery b) {
         // An open-air music stage. Use wool and light, not materials in the playable palette.
         var stage = b.at(0, 0, 29);
+        // Scalloped sound stage, with two stepped risers for the speakers.
+        for (int x = -22; x <= 22; x++) {
+            int edge = 23 + x * x / 160;
+            int bottom = -12 + Math.abs(x) / 5;
+            b.box(x, -5, edge, x, -5, 32, POLISHED_BLACKSTONE);
+            b.box(x, bottom, edge, x, -6, edge, DEEPSLATE_TILES);
+            b.put(x, -6, edge, x % 5 == 0 ? SEA_LANTERN : SPECTRUM[(x + 22) / 7]);
+            if (x % 4 == 0) b.box(x, bottom, edge - 1, x, -6, edge - 1, POLISHED_BLACKSTONE);
+        }
+        for (int side : new int[] {-1, 1}) {
+            var stand = b.at(side * 16, -4, 25);
+            stand.box(-5, 0, -1, 5, 0, 5, POLISHED_BLACKSTONE);
+            stand.box(-5, -1, -1, 5, -1, 3, CYAN_WOOL);
+            stand.box(-5, -2, -1, 5, -2, 3, DEEPSLATE_TILES);
+            stand.box(-5, 0, -2, 5, 0, -2, SEA_LANTERN);
+        }
         for (int x = -18; x <= 18; x++) {
             int height = 6 + (int) Math.round(5 * Math.sin(.53 * x) + 3 * Math.cos(.8 * x));
             stage.box(x, -8, 0, x, 0, 1, POLISHED_BLACKSTONE);
@@ -66,12 +82,25 @@ final class PartyLandscapes {
             if (x % 6 == 0) dance.put(x, h - 4, z, OCHRE_FROGLIGHT);
             if (Math.abs(x) == 22) dance.box(x, -6, z, x, h, z, POLISHED_BLACKSTONE);
         }
+        for (int x : new int[] {-22, 22}) {
+            var plinth = dance.at(x, -7, 34);
+            crag(plinth, x < 0 ? 8 : 6, 12, POLISHED_BLACKSTONE, CYAN_WOOL);
+            plinth.box(-2, 1, -2, 2, 1, 2, DEEPSLATE_TILES);
+            for (int dx : new int[] {-2, 2})
+                plinth.box(dx, 2, -2, dx, 4, -2, PEARLESCENT_FROGLIGHT);
+        }
+        for (int x : new int[] {-22, 22}) {
+            dance.box(x, 17, 34, x, 29, 34, POLISHED_BLACKSTONE);
+            dance.line(x, 29, 34, -5, 26, 34, IRON_BLOCK);
+        }
+        dance.box(-5, 24, 34, -5, 26, 34, POLISHED_BLACKSTONE);
         dance.at(-5, 18, 34).shell(6, 6, 6, IRON_BLOCK);
         for (int i = 0; i < 14; i++) dance.put(-10 + i % 11, 16 + i * 7 % 6, 28, SEA_LANTERN);
     }
 
     static void foundry(Scenery b) {
         // The rain volume stays completely open. Iron ribs surround a glowing furnace mouth.
+        coast(b.at(0, -8, 0), 26, 44, DEEPSLATE, WAXED_CUT_COPPER, POLISHED_BLACKSTONE);
         var furnace = b.at(-4, 0, 35);
         for (int x = -16; x <= 16; x++) {
             int width = Math.abs(x), top = 19 - width / 2;
@@ -96,6 +125,11 @@ final class PartyLandscapes {
         press.box(-4, -8, -1, 4, 0, 2, DEEPSLATE_TILES);
         press.box(-5, 4, -1, 5, 5, 1, SHROOMLIGHT);
         var gears = b.turn(2);
+        for (int x : new int[] {-12, 6, 18}) {
+            int axle = x == -12 ? 3 : x == 6 ? 13 : 1;
+            gears.box(x - 1, -8, 37, x + 1, axle, 38, DEEPSLATE_BRICKS);
+            gears.box(x, axle, 34, x, axle, 37, IRON_BLOCK);
+        }
         gear(gears.at(-12, 3, 34), 10, WAXED_CUT_COPPER);
         gear(gears.at(6, 13, 35), 8, IRON_BLOCK);
         gear(gears.at(18, 1, 33), 6, WAXED_OXIDIZED_CUT_COPPER);
@@ -113,6 +147,18 @@ final class PartyLandscapes {
     }
 
     static void village(Scenery b) {
+        coast(b.at(0, -5, 0), 22, 44, TUFF, ROOTED_DIRT, MOSS_BLOCK);
+        // Terraced wheat rows lead up to the barn.
+        for (int x = -14; x <= 9; x++) {
+            int front = 24 + (int) Math.round(Math.cos(.4 * x));
+            if (x >= -5 && x <= -1) {
+                b.box(x, -4, front, x, -4, 28, PACKED_MUD);
+            } else {
+                b.box(x, -4, front, x, -4, 28, x % 4 == 0 ? PRISMARINE : HAY_BLOCK);
+                if (x % 3 == 1) b.put(x, -3, 27, MELON);
+            }
+            b.box(x, -7, front, x, -5, 28, ROOTED_DIRT);
+        }
         BattleHorizon.ridge(b, -30, 272, 39, TUFF, MOSS_BLOCK);
         var barn = b.at(-3, -2, 29);
         for (int x = -11; x <= 11; x++) {
@@ -155,6 +201,15 @@ final class PartyLandscapes {
     }
 
     static void sumo(Scenery b) {
+        coast(b.at(0, -4, 0), 22, 46, TUFF, ANDESITE, MOSS_BLOCK);
+        // Stone approach rising to the torii and paired lanterns on its banks.
+        for (int i = 0; i < 6; i++) b.box(-6, -6, 24 + i, 6, -4 + i / 2, 24 + i, STONE_BRICKS);
+        for (int x : new int[] {-12, -8, 8, 12}) {
+            int z = Math.abs(x) == 8 ? 26 : 30;
+            b.box(x, -5, z, x, -1, z, POLISHED_ANDESITE);
+            b.put(x, 0, z, OCHRE_FROGLIGHT);
+            b.box(x - 1, 1, z - 1, x + 1, 1, z + 1, DEEPSLATE_TILES);
+        }
         BattleHorizon.ridge(b, 10, 255, 38, TUFF, MOSS_BLOCK);
         var gate = b.at(0, 0, 31);
         for (int x : new int[] {-8, 8}) {

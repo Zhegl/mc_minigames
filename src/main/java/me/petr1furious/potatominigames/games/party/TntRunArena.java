@@ -23,11 +23,16 @@ final class TntRunArena {
             double r = Math.hypot(x, z);
             if (r > RADIUS) return null;
             if (layer == 0 && r >= 8.5 && r <= 11.5) return Material.TNT;
-            return switch (this) {
-                case DISCS -> archipelago(x, z, r, layer);
-                case TURBINE -> turbine(x, z, r, layer);
-                case HONEYCOMB -> hive(x, z, layer);
-            };
+            Material tile =
+                    switch (this) {
+                        case DISCS -> archipelago(x, z, r, layer);
+                        case TURBINE -> turbine(x, z, r, layer);
+                        case HONEYCOMB -> hive(x, z, layer);
+                    };
+            // Flush lights on the shaded floors collapse like every other tile.
+            if (tile != null && layer > 0 && x % 5 == 0 && z % 5 == 0)
+                return this == DISCS ? Material.SEA_LANTERN : Material.OCHRE_FROGLIGHT;
+            return tile;
         }
 
         private Material archipelago(int x, int z, double r, int layer) {

@@ -8,6 +8,8 @@ import org.bukkit.Material;
 final class Badlands {
     static void draw(Scenery blocks) {
         var canyon = blocks.at(0, RhinoArena.FLOOR, 0);
+        Landmarks.coast(
+                canyon.at(0, -8, 0), 26, 45, RED_SANDSTONE, WHITE_TERRACOTTA, ORANGE_TERRACOTTA);
         BattleHorizon.ridge(canyon, -65, 201, 40, ORANGE_TERRACOTTA, YELLOW_TERRACOTTA);
         var side = canyon.at(-5, 0, 0);
         // Sun-bleached arch with a stepped underside.

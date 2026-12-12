@@ -1,5 +1,6 @@
 package me.petr1furious.potatominigames.games.party;
 
+import static me.petr1furious.potatominigames.games.party.ColorFloorRound.*;
 import static me.petr1furious.potatominigames.games.party.PartyScoringCheck.check;
 
 import java.util.*;
@@ -17,20 +18,21 @@ public final class ColorFloorCheck {
                             .endsWith(i < 16 ? "_CONCRETE" : "_GLAZED_TERRACOTTA"),
                     "First sixteen concrete colors, then sixteen glazed terracotta colors");
         check(
-                ColorFloorRound.choiceTicks(1) == 120
-                        && ColorFloorRound.choiceTicks(3) == 88
-                        && ColorFloorRound.choiceTicks(6) == 40
-                        && ColorFloorRound.choiceTicks(100) == 40,
+                ColorFloorRound.choiceTicks(1) == 88
+                        && ColorFloorRound.choiceTicks(3) == 76
+                        && ColorFloorRound.choiceTicks(6) == 58
+                        && ColorFloorRound.choiceTicks(100) == 34,
                 "Bounded timings");
+        check(RADIUS == 16, "Thirty-three blocks across");
         var world = new PartyArenaCheck.WorldMap();
         var arena = new ColorFloorArena(world.world);
         var finalRound = ColorFloorRound.generate(12, new Random(91));
         arena.show(finalRound, false);
-        for (int x = -10; x <= 10; x++)
-            for (int z = -10; z <= 10; z++)
+        for (int x = -RADIUS; x <= RADIUS; x++)
+            for (int z = -RADIUS; z <= RADIUS; z++)
                 check(
                         (world.block(x, 80, z).getType() != org.bukkit.Material.AIR)
-                                == (x * x + z * z <= 100),
+                                == (x * x + z * z <= RADIUS * RADIUS),
                         "A filled disk before the first collapse");
         for (int count = 2; count <= 16; count++)
             for (int i = 0; i < count; i++) {
@@ -41,10 +43,10 @@ public final class ColorFloorCheck {
                         "Every player starts over a solid tile");
             }
         arena.show(finalRound, true);
-        for (int x = 0; x < 21; x++)
-            for (int z = 0; z < 21; z++)
+        for (int x = 0; x < WIDTH; x++)
+            for (int z = 0; z < WIDTH; z++)
                 check(
-                        world.block(x - 10, 80, z - 10).getType()
+                        world.block(x - RADIUS, 80, z - RADIUS).getType()
                                 == (finalRound.material(x, z) == finalRound.target()
                                         ? finalRound.target()
                                         : org.bukkit.Material.AIR),
@@ -74,10 +76,10 @@ public final class ColorFloorCheck {
             for (int seed = 0; seed < 20; seed++) {
                 var r = ColorFloorRound.generate(stage, new Random(seed));
                 var counts = new HashMap<org.bukkit.Material, Integer>();
-                boolean[][] seen = new boolean[21][21];
+                boolean[][] seen = new boolean[WIDTH][WIDTH];
                 List<Integer> areas = new ArrayList<>();
-                for (int x = 0; x < 21; x++)
-                    for (int z = 0; z < 21; z++) {
+                for (int x = 0; x < WIDTH; x++)
+                    for (int z = 0; z < WIDTH; z++) {
                         if (!ColorFloorRound.inside(x, z)) {
                             check(
                                     r.material(x, z) == org.bukkit.Material.AIR
@@ -87,8 +89,8 @@ public final class ColorFloorCheck {
                         }
                         counts.merge(r.material(x, z), 1, Integer::sum);
                         double nearest = Double.POSITIVE_INFINITY;
-                        for (int tx = 0; tx < 21; tx++)
-                            for (int tz = 0; tz < 21; tz++)
+                        for (int tx = 0; tx < WIDTH; tx++)
+                            for (int tz = 0; tz < WIDTH; tz++)
                                 if (r.material(tx, tz) == r.target())
                                     nearest = Math.min(nearest, Math.hypot(tx - x, tz - z));
                         check(nearest <= 8, "Target remains reachable on the shortest countdown");
@@ -105,9 +107,9 @@ public final class ColorFloorCheck {
                             for (var d : new int[][] {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
                                 int nx = c[0] + d[0], nz = c[1] + d[1];
                                 if (nx >= 0
-                                        && nx < 21
+                                        && nx < WIDTH
                                         && nz >= 0
-                                        && nz < 21
+                                        && nz < WIDTH
                                         && !seen[nx][nz]
                                         && r.material(nx, nz) == r.material(x, z)) {
                                     seen[nx][nz] = true;
@@ -138,8 +140,8 @@ public final class ColorFloorCheck {
             for (int stage = 1; stage <= 12; stage++) {
                 var r = ColorFloorRound.generate(stage, random, last);
                 var safe = new ArrayList<int[]>();
-                for (int x = 0; x < 21; x++)
-                    for (int z = 0; z < 21; z++)
+                for (int x = 0; x < WIDTH; x++)
+                    for (int z = 0; z < WIDTH; z++)
                         if (r.material(x, z) == r.target()) {
                             safe.add(new int[] {x, z});
                             for (int dx = -1; dx <= 1; dx++)
@@ -152,8 +154,8 @@ public final class ColorFloorCheck {
                                     older == null || !older.safe(x + .5, 81, z + .5),
                                     "No repeats after one intervening stage");
                         }
-                for (int x = 0; x < 21; x++)
-                    for (int z = 0; z < 21; z++)
+                for (int x = 0; x < WIDTH; x++)
+                    for (int z = 0; z < WIDTH; z++)
                         if (ColorFloorRound.inside(x, z)) {
                             int nearest = Integer.MAX_VALUE;
                             for (var p : safe) {
@@ -162,6 +164,9 @@ public final class ColorFloorCheck {
                             }
                             check(nearest <= 64, "Every disc tile can reach a safe patch");
                         }
+                check(
+                        safe.size() <= (stage > 6 ? 24 : 80),
+                        "A small fraction of the disc remains safe");
                 older = last;
                 last = r;
             }

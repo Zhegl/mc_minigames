@@ -9,6 +9,7 @@ import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockFromToEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.scheduler.BukkitTask;
@@ -59,6 +60,7 @@ public final class PartyInteractionCheck {
                         PartyInteractionCheck::toolMining,
                         PartyInteractionCheck::memoryMining,
                         PartyInteractionCheck::daylight,
+                        PartyInteractionCheck::waterfall,
                         MobCountSessionCheck::run,
                         PartyInteractionCheck::armsReconnect,
                         PartyInteractionCheck::cancelRecovery,
@@ -175,12 +177,49 @@ public final class PartyInteractionCheck {
     private static void daylight() throws Exception {
         var session = fixture(ToolRaceSession.class);
         for (String mode :
-                List.of("tool_race", "anvils", "color_floor", "build_memory", "mob_count")) {
+                List.of(
+                        "tool_race",
+                        "anvils",
+                        "color_floor",
+                        "build_memory",
+                        "mob_count",
+                        "tnt_run",
+                        "rhino")) {
             set(session, "id", mode);
             check(session.arenaTime() == 6000, "Daylight in " + mode);
         }
-        set(session, "id", "hole_in_the_wall");
-        check(session.arenaTime() == 18000, "Other round lighting is preserved");
+        var walls = fixture(HoleWallSession.class);
+        for (var layout : HoleWallLayout.values()) {
+            set(walls, "layout", layout);
+            check(
+                    walls.arenaTime() == (layout == HoleWallLayout.GRID ? 18000 : 6000),
+                    "Only neon Grid runs at night");
+        }
+    }
+
+    private static void waterfall() throws Exception {
+        var session = fixture(HoleWallSession.class);
+        var map = new PartyArenaCheck.WorldMap();
+        session.world = map.world;
+        set(session, "layout", HoleWallLayout.SNAKE);
+        new HoleWallArena(map.world, HoleWallLayout.SNAKE).build();
+        var source = map.block(23, 96, -35);
+        check(source.getType() == Material.WATER, "The upper drop starts with water");
+        for (int y = 86; y <= 96; y++)
+            check(map.block(23, y, -35).getType() == Material.WATER, "Continuous upper cascade");
+        for (int y = 77; y <= 85; y++)
+            check(
+                    map.block(25, y, -30).getType() == Material.WATER
+                            && map.block(18, y, -29).getType() == Material.WATER,
+                    "Water splits around the lower rock");
+        var edge = new BlockFromToEvent(source, BlockFace.SOUTH);
+        session.waterfallFlow(edge);
+        check(edge.isCancelled(), "Water cannot spill out of the sculpture");
+        var elsewhere = new PartyArenaCheck.WorldMap().block(23, 96, -35);
+        elsewhere.setType(Material.WATER, false);
+        var unrelated = new BlockFromToEvent(elsewhere, BlockFace.SOUTH);
+        session.waterfallFlow(unrelated);
+        check(!unrelated.isCancelled(), "Other worlds are untouched");
     }
 
     private static void memoryMining() throws Exception {

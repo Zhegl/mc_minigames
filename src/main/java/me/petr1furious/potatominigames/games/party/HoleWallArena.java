@@ -57,6 +57,10 @@ final class HoleWallArena {
             for (int z = -8; z <= 8; z++) {
                 if (!layout.onFloor(x, z, radius, armRadius)) continue;
                 Material material = Material.SMOOTH_QUARTZ;
+                // The rails at +/-3 survive every shrink, including the warning phase.
+                if (layout == HoleWallLayout.GRID
+                        && (Math.abs(x) == 3 && z % 3 == 0 || Math.abs(z) == 3 && x % 3 == 0))
+                    material = Material.SEA_LANTERN;
                 if (layout == HoleWallLayout.PLUS && cornerIsland(x, z))
                     material = Material.YELLOW_TERRACOTTA;
                 world.getBlockAt(x, 80, z).setType(material, false);

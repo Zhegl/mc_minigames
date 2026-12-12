@@ -7,6 +7,24 @@ import org.bukkit.Material;
 import java.util.*;
 
 final class PartyMapsCheck {
+    private static void foundations(java.util.function.Consumer<Scenery> draw, int[][] feet) {
+        var map = new PartyArenaCheck.WorldMap();
+        draw.accept(Scenery.in(map.world));
+        for (var foot : feet) {
+            int x = foot[0], y = foot[1], z = foot[2];
+            check(map.block(x, y, z).getType() != Material.AIR, "Scenery anchor is present");
+            boolean grounded = false;
+            for (int depth = 1; depth <= 7; depth++) {
+                if (map.block(x, y - depth, z).getType() == Material.AIR) break;
+                for (int side : new int[] {-2, 2})
+                    if (map.block(x + side, y - depth, z).getType() != Material.AIR
+                            && map.block(x, y - depth, z + side).getType() != Material.AIR)
+                        grounded = true;
+            }
+            check(grounded, "Scenery connects to terrain or a plinth at " + Arrays.toString(foot));
+        }
+    }
+
     // Compare silhouettes after rotating each quadrant into the same local frame.
     private static void panorama(String name, java.util.function.Consumer<Scenery> draw, int near) {
         var sides = new ArrayList<Set<String>>();
@@ -50,13 +68,15 @@ final class PartyMapsCheck {
             for (int layer = 0; layer < 3; layer++) {
                 int y = TntRunArena.FLOORS[layer];
                 var mask = new HashSet<String>();
-                int tnt = 0;
+                int tnt = 0, lights = 0;
                 for (int x = -21; x <= 21; x++)
                     for (int z = -21; z <= 21; z++) {
                         var material = w.block(x, y, z).getType();
                         if (material == Material.AIR) continue;
                         mask.add(x + ":" + z);
                         if (material == Material.TNT) tnt++;
+                        if (material == Material.SEA_LANTERN
+                                || material == Material.OCHRE_FROGLIGHT) lights++;
                         var feet = new org.bukkit.Location(w.world, x + .5, y + 1, z + .5);
                         arena.step(feet, 0, 6);
                         check(
@@ -75,6 +95,7 @@ final class PartyMapsCheck {
                 check(
                         mask.size() > 500 && tnt > 180 && mask.size() - tnt > 60,
                         "Substantial mixed running surface");
+                check(layer == 0 || lights >= 10, "Shaded running layers have distributed lights");
                 check(masks.add(mask), "Every level has distinct routes");
                 var queue = new ArrayDeque<int[]>();
                 queue.add(new int[] {0, 0});
@@ -131,6 +152,13 @@ final class PartyMapsCheck {
                     layout);
             check(!scene.isEmpty() && scenes.add(scene), "Unique backdrop for " + layout);
         }
+        foundations(
+                PartyLandscapes::village,
+                new int[][] {{-3, -2, 29}, {-30, -4, -19}, {15, -2, -30}});
+        foundations(PartyLandscapes::sumo, new int[][] {{8, 0, 31}, {-31, 0, -5}, {19, -3, -30}});
+        foundations(
+                PartyLandscapes::festival, new int[][] {{-16, -3, 25}, {16, -3, 25}, {34, -6, 22}});
+        foundations(PartyLandscapes::foundry, new int[][] {{-4, -5, 35}, {-34, -6, 16}});
         panorama("Rhino", Badlands::draw, 24);
         panorama("Color Floor", PartyLandscapes::festival, 22);
         panorama("Sumo", PartyLandscapes::sumo, 22);

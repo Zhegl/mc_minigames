@@ -7,6 +7,8 @@ import net.kyori.adventure.text.Component;
 
 import org.bukkit.*;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.block.BlockFromToEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
@@ -18,7 +20,7 @@ import java.util.*;
 final class HoleWallSession extends PartySurvivalSession {
     private final int seconds;
     private HoleWallArena arena;
-    private HoleWallLayout layout = HoleWallLayout.PLUS;
+    private final HoleWallLayout layout = HoleWallLayout.choose(random);
     private HoleWallFlow flow;
     private HoleWallBlocks blocks;
     private final Map<UUID, BoundingBox> previous = new HashMap<>();
@@ -32,13 +34,16 @@ final class HoleWallSession extends PartySurvivalSession {
         seconds = config.holeWallSeconds.get();
     }
 
+    @Override
+    long arenaTime() {
+        return layout == HoleWallLayout.GRID ? 18000L : 6000L;
+    }
+
     void buildArena() {
-        layout = HoleWallLayout.choose(random);
         arena = new HoleWallArena(world, layout);
         arena.build();
         flow = new HoleWallFlow(seconds * 20L, random, layout);
         blocks = new HoleWallBlocks(world);
-        world.setTime(6000);
         visibilityConfigured = true;
         services.sidebar().setHiddenNonCollidingPlayers(names.values());
     }
@@ -88,7 +93,20 @@ final class HoleWallSession extends PartySurvivalSession {
         return I18n.tr("party.rounds.hole_wall.instructions", layout.description());
     }
 
+    // The waterfall is sculpted from water sources. Never let a neighbour
+    // update spill them into the void beyond the lower pool.
+    @EventHandler(ignoreCancelled = true)
+    public void waterfallFlow(BlockFromToEvent event) {
+        var block = event.getBlock();
+        if (layout == HoleWallLayout.SNAKE
+                && block.getWorld().equals(world)
+                && block.getType() == Material.WATER
+                && JungleWaterfall.contains(block.getX(), block.getY(), block.getZ()))
+            event.setCancelled(true);
+    }
+
     void playTick(long elapsed) {
+        if (layout == HoleWallLayout.SNAKE && elapsed % 6 == 0) JungleWaterfall.spray(world);
         var frame = flow.tick(elapsed);
         boolean newWarning =
                 frame.warningRadius() < warnedRadius || frame.warningArmRadius() < warnedArmRadius;

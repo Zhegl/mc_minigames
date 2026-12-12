@@ -150,10 +150,10 @@ record DropTowerCourse(List<Pad> pads, List<Jump> jumps) {
 
     private static final List<List<Shape>> LANDINGS =
             List.of(
-                    List.of(Shape.TERRACE, Shape.OCTAGON, Shape.RUNWAY, Shape.DIAMOND),
-                    List.of(Shape.RUNWAY, Shape.TEE, Shape.DOGLEG, Shape.FORK),
-                    List.of(Shape.CROSS, Shape.ELBOW, Shape.BALANCE_BEAM, Shape.FORK),
-                    List.of(Shape.CORNER, Shape.STRIP, Shape.DOMINO, Shape.CROSS));
+                    List.of(Shape.OCTAGON, Shape.RUNWAY, Shape.DIAMOND, Shape.TEE),
+                    List.of(Shape.DOGLEG, Shape.FORK, Shape.BALANCE_BEAM, Shape.CROSS),
+                    List.of(Shape.CROSS, Shape.ELBOW, Shape.CORNER, Shape.STRIP),
+                    List.of(Shape.CORNER, Shape.STRIP, Shape.DOMINO, Shape.PIN));
 
     static DropTowerCourse generate(Random random) {
         var kinds = new ArrayList<Kind>(JUMPS);
@@ -167,15 +167,12 @@ record DropTowerCourse(List<Pad> pads, List<Jump> jumps) {
         band(
                 kinds,
                 random,
-                List.of(Kind.OFFSET_GATE, Kind.BAR, Kind.LONG_DROP),
+                List.of(Kind.OFFSET_GATE, Kind.BAR, Kind.GATE),
                 List.of(Kind.GAP, Kind.DIAGONAL_GAP));
         band(
                 kinds,
                 random,
-                List.of(
-                        Kind.SLALOM,
-                        Kind.OFFSET_GATE,
-                        random.nextBoolean() ? Kind.LONG_DROP : Kind.BAR),
+                List.of(Kind.SLALOM, Kind.OFFSET_GATE, random.nextBoolean() ? Kind.GATE : Kind.BAR),
                 List.of(Kind.DIAGONAL_GAP));
         kinds.add(Kind.PRECISION);
 
@@ -251,7 +248,7 @@ record DropTowerCourse(List<Pad> pads, List<Jump> jumps) {
         for (Heading heading : headings) {
             int travel = stride;
             if (kind.isGap()) {
-                int gapSquared = kind == Kind.DIAGONAL_GAP ? 2 : 4;
+                int gapSquared = kind == Kind.DIAGONAL_GAP ? 2 : tier >= 2 ? 9 : 4;
                 while (tooClose(
                         from, shape, rotation, travel * heading.x, travel * heading.z, gapSquared))
                     travel++;

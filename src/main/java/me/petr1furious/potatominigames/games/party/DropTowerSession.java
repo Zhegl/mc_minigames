@@ -9,7 +9,6 @@ import net.kyori.adventure.text.Component;
 
 import org.bukkit.GameMode;
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.entity.Player;
 import org.bukkit.event.entity.ProjectileLaunchEvent;
@@ -24,12 +23,6 @@ import java.util.UUID;
 
 final class DropTowerSession extends PartySurvivalSession {
     private static final String KEY = "party.drop_and_shoot.drop.";
-    private static final List<Material> BAND_FLOORS =
-            List.of(
-                    Material.PRISMARINE_BRICKS,
-                    Material.LAPIS_BLOCK,
-                    Material.PURPUR_BLOCK,
-                    Material.POLISHED_BLACKSTONE_BRICKS);
     final DropTowerCourse course = DropTowerCourse.generate(random);
     private final Map<UUID, Lane> lanes = new LinkedHashMap<>();
     private ParkourRace race;
@@ -47,38 +40,12 @@ final class DropTowerSession extends PartySurvivalSession {
         for (UUID id : names.keySet()) {
             Lane lane = Lane.at(index++);
             lanes.put(id, lane);
-            for (int stage = 0; stage < course.pads().size(); stage++) buildPad(lane, stage);
-            for (var jump : course.jumps()) {
-                for (var baffle : jump.baffles()) {
-                    for (int x = baffle.minX(); x <= baffle.maxX(); x++)
-                        for (int z = baffle.minZ(); z <= baffle.maxZ(); z++)
-                            world.getBlockAt(lane.x() + x, baffle.floor(), lane.z() + z)
-                                    .setType(Material.MAGENTA_CONCRETE, false);
-                }
-            }
+            showStage(lane, 0);
         }
     }
 
-    private void buildPad(Lane lane, int stage) {
-        Pad pad = course.pads().get(stage);
-        boolean finish = stage == DropTowerCourse.JUMPS;
-        int radius = pad.radius();
-        boolean gap = !finish && course.jumps().get(stage).kind().isGap();
-        Material floor =
-                finish
-                        ? Material.LIME_CONCRETE
-                        : gap ? Material.ORANGE_CONCRETE : BAND_FLOORS.get(stage / 5);
-        Material light =
-                finish
-                        ? Material.VERDANT_FROGLIGHT
-                        : gap ? Material.SHROOMLIGHT : Material.SEA_LANTERN;
-        for (int x = -radius; x <= radius; x++) {
-            for (int z = -radius; z <= radius; z++) {
-                if (!pad.tile(x, z)) continue;
-                world.getBlockAt(lane.x() + pad.x() + x, pad.floor(), lane.z() + pad.z() + z)
-                        .setType(x == 0 && z == 0 ? light : floor, false);
-            }
-        }
+    private void showStage(Lane lane, int stage) {
+        DropTowerTrack.show(Scenery.in(world).at(lane.x(), 0, lane.z()), course, stage);
     }
 
     private Location checkpoint(Lane lane, int stage, Location view) {
@@ -157,6 +124,7 @@ final class DropTowerSession extends PartySurvivalSession {
                     && grounded
                     && target.landed(x, y, z)
                     && race.reach(id, stage + 1, elapsed)) {
+                showStage(lane, stage + 1);
                 player.playSound(at, "minecraft:block.note_block.pling", .8f, 1 + stage * .05f);
                 if (race.finished(id)) {
                     player.sendMessage(text(I18n.tr(KEY + "finish", seconds(elapsed))));
@@ -200,10 +168,7 @@ final class DropTowerSession extends PartySurvivalSession {
 
     private boolean onWrongPad(int stage, double x, double y, double z) {
         // Walking off a lip may report onGround for one more tick. Require a physical wrong pad.
-        for (int i = 0; i < course.pads().size(); i++) {
-            if (i != stage && i != stage + 1 && course.pads().get(i).landed(x, y, z)) return true;
-        }
-        return false;
+        return stage + 2 < course.pads().size() && course.pads().get(stage + 2).landed(x, y, z);
     }
 
     private boolean racing(Player player) {
