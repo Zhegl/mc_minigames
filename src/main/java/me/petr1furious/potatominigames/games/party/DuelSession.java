@@ -155,6 +155,8 @@ final class DuelSession implements PartyRoundSession {
     private UUID champion;
     private BukkitTask resolution;
     private long ffaResultUntil;
+    private UUID survivorId;
+    private double survivorHealth;
     private List<Component> result = List.of();
 
     DuelSession(SessionServices services, PartyConfig config, boolean sumo) {
@@ -1790,6 +1792,15 @@ final class DuelSession implements PartyRoundSession {
                                     phase = Phase.RESULT;
                                     ffaResultUntil =
                                             (long) Bukkit.getCurrentTick() + DeathPause.TICKS;
+                                    if (freeForAll && !sumo) {
+                                        List<UUID> alive = standings.survivors();
+                                        Player survivor =
+                                                alive.size() == 1 ? player(alive.getFirst()) : null;
+                                        if (survivor != null) {
+                                            survivorId = alive.getFirst();
+                                            survivorHealth = survivor.getHealth();
+                                        }
+                                    }
                                     minions.clear();
                                     expanded.clear();
                                     harpoon.clear();
@@ -1826,6 +1837,10 @@ final class DuelSession implements PartyRoundSession {
                             champion == null ? "ffa.draw" : "ffa.winner",
                             NamedTextColor.GOLD,
                             champion == null ? new Object[0] : new Object[] {name(champion)}));
+            if (champion != null && champion.equals(survivorId)) {
+                String hp = String.format(java.util.Locale.ROOT, "%.1f", survivorHealth);
+                lines.add(text("ffa.remaining_hp", NamedTextColor.GREEN, name(champion), hp));
+            }
             int place = 0;
             for (UUID id : standings.ranking(names.keySet(), Bukkit.getCurrentTick()))
                 lines.add(
