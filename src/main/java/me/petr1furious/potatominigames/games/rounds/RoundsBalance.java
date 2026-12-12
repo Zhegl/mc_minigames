@@ -33,13 +33,13 @@ final class RoundsBalance {
 
     static final long CONTROL_IMMUNITY_MS = 4_000L;
     static final long DARKNESS_IMMUNITY_MS = 6_000L;
-    static final double AIRBORNE_MIN_HEIGHT = 1.2;
+    static final double AIRBORNE_MIN_HEIGHT = 0.60;
     static final float MIN_BOW_FORCE = 0.50f;
     static final double SHIELD_MAX_STAMINA = 12.0;
     static final long SHIELD_BREAK_MS = 4_000L;
     static final double BASE_KILL_HEAL = 2.0;
     static final double BOUNTY_KILL_HEAL = 4.0;
-    static final int ANTI_CAMP_SECONDS = 15;
+    static final int ANTI_CAMP_SECONDS = 22;
     static final int MAX_WEAPONS = 3;
     static final int STARTING_WOOL = 12;
     static final int WOOL_DECAY_SECONDS = 12;

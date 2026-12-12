@@ -87,6 +87,9 @@ interface RoundsCombatContext {
     /** Notifies EL_STORM_CALLER and EL_PLAGUE_SPREAD on elemental reactions. */
     void onElementalReaction(Player attacker, Player victim, String statusTag);
 
+    /** Notifies elemental/post-hit packs when a Frost Orb snowball hits a player. */
+    void onCryoOrbHit(Player shooter, Player victim);
+
     /** Notifies META_SYNERGY_SPARK and POS_SHADOW_STEP on non-ground mobility triggers. */
     void onMobilityTrigger(Player player);
 
@@ -115,6 +118,11 @@ interface RoundsCombatContext {
     void safeTeleport(Player player, Location target);
 
     void sendActionBar(Player player, Component message);
+
+    /** Sends a high-priority proc toast to ActionBar, locking out the passive HUD briefly. */
+    default void sendProcToast(Player player, Component message) {
+        sendActionBar(player, message);
+    }
 
     void trackTask(BukkitTask task);
 

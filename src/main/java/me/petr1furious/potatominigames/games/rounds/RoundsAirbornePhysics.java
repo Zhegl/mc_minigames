@@ -2,6 +2,8 @@ package me.petr1furious.potatominigames.games.rounds;
 
 import me.petr1furious.potatominigames.i18n.I18n;
 
+import net.kyori.adventure.text.format.NamedTextColor;
+
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.GameMode;
@@ -58,13 +60,25 @@ final class RoundsAirbornePhysics {
     private static final NamespacedKey KEY_REACH = attrKey("reach");
     private static final NamespacedKey KEY_KB_RESIST = attrKey("kb_resist");
 
-    private static final int[][] CARDINALS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    private static final double WALL_DIAG = 1.0 / Math.sqrt(2.0);
+    private static final double[][] WALL_DIRECTIONS = {
+        {1.0, 0.0},
+        {-1.0, 0.0},
+        {0.0, 1.0},
+        {0.0, -1.0},
+        {WALL_DIAG, WALL_DIAG},
+        {WALL_DIAG, -WALL_DIAG},
+        {-WALL_DIAG, WALL_DIAG},
+        {-WALL_DIAG, -WALL_DIAG}
+    };
     private static final Particle.DustOptions MINE_SPARK =
             new Particle.DustOptions(Color.RED, 0.8f);
 
     private final RoundsCombatContext ctx;
     private final Map<UUID, Long> lastLavaRegenMs = new HashMap<>();
+    private final Map<UUID, Long> lastAirJumpMs = new HashMap<>();
     private final Map<UUID, Double> peakFall = new HashMap<>();
+    private final Map<UUID, Double> peakAirY = new HashMap<>();
     private long lastMineParticleMs;
 
     RoundsAirbornePhysics(RoundsCombatContext ctx) {
@@ -78,6 +92,10 @@ final class RoundsAirbornePhysics {
     /** Recomputes and applies all ROUNDS card and mutator attributes on {@code player}. */
     void refreshAttributes(Player player) {
         if (player == null) return;
+        refreshAttributes(player, player.isSneaking());
+    }
+
+    private void refreshAttributes(Player player, boolean sneaking) {
         clearAttributeModifiers(player);
 
         UUID id = player.getUniqueId();
@@ -198,7 +216,7 @@ final class RoundsAirbornePhysics {
         double kbResist = 0.0;
         if (ctx.hasCard(id, RoundsCard.PHY_GOLIATH)) kbResist += 0.25;
         if (ctx.hasCard(id, RoundsCard.PHY_HEAVY_CURSE)) kbResist += 0.60;
-        if (ctx.hasCard(id, RoundsCard.POS_CRAB_STANCE) && player.isSneaking()) kbResist += 0.50;
+        if (ctx.hasCard(id, RoundsCard.POS_CRAB_STANCE) && sneaking) kbResist += 0.50;
         kbResist = Math.min(0.85, kbResist);
         if (Math.abs(kbResist) > 1e-6) {
             addModifier(
@@ -227,13 +245,17 @@ final class RoundsAirbornePhysics {
             if (player.getAllowFlight()) player.setAllowFlight(false);
         }
         lastLavaRegenMs.remove(player.getUniqueId());
+        lastAirJumpMs.remove(player.getUniqueId());
         peakFall.remove(player.getUniqueId());
+        peakAirY.remove(player.getUniqueId());
     }
 
     /** Clears per-round airborne and physics state. */
     void clearRound() {
         lastLavaRegenMs.clear();
+        lastAirJumpMs.clear();
         peakFall.clear();
+        peakAirY.clear();
         lastMineParticleMs = 0L;
     }
 
@@ -255,20 +277,31 @@ final class RoundsAirbornePhysics {
         if (height >= 0.4) {
             double peak = peakFall.getOrDefault(id, 0.0);
             peakFall.put(id, Math.max(peak, p.getFallDistance()));
+            double currentY = p.getLocation().getY();
+            Double prevPeakY = peakAirY.get(id);
+            peakAirY.put(id, prevPeakY == null ? currentY : Math.max(prevPeakY, currentY));
         } else if (grounded) {
             Double peak = peakFall.remove(id);
-            if (peak != null && peak >= 3.5 && ctx.hasCard(id, RoundsCard.AIR_METEOR)) {
-                triggerMeteorSlam(p, peak, nowMs);
+            Double maxAirY = peakAirY.remove(id);
+            double fall = peak != null ? peak : 0.0;
+            if (maxAirY != null) {
+                fall = Math.max(fall, maxAirY - p.getLocation().getY());
             }
-            state.airJumpsUsed = 0;
-            state.hangTicks = 0;
+            if ((peak != null || maxAirY != null)
+                    && fall >= 3.5
+                    && ctx.hasCard(id, RoundsCard.AIR_METEOR)) {
+                triggerMeteorSlam(p, fall, nowMs);
+            }
+            if (nowMs - lastAirJumpMs.getOrDefault(id, 0L) > 200L) {
+                state.airJumpsUsed = 0;
+                state.hangTicks = 0;
+            }
         }
 
         if (p.getGameMode() != GameMode.CREATIVE && p.getGameMode() != GameMode.SPECTATOR) {
             int jumpStacks = ctx.effectiveStacks(id, RoundsCard.AIR_DOUBLE_JUMP);
             boolean canAirJump =
-                    !grounded
-                            && jumpStacks > 0
+                    jumpStacks > 0
                             && !ctx.hasCard(id, RoundsCard.PHY_HEAVY_CURSE)
                             && state.airJumpsUsed < jumpStacks;
             if (p.getAllowFlight() != canAirJump) {
@@ -306,10 +339,31 @@ final class RoundsAirbornePhysics {
         }
 
         tickFloorIsLava(p, id, state, airborne, nowMs);
-        tickGlideDash(p, id, state, airborne, nowMs);
         tickWallSlam(p, state, nowMs);
         tickMineWool(p, id, state, arena, nowMs);
         tickCoverBreaker(p, id, state, arena, nowMs);
+    }
+
+    /**
+     * Handles sneak-toggle responsiveness for {@code AIR_GLIDE_DASH} and {@code POS_CRAB_STANCE}.
+     */
+    void onToggleSneak(Player p, boolean sneaking) {
+        if (p == null || !ctx.isFighting(p)) return;
+        UUID id = p.getUniqueId();
+        if (ctx.hasCard(id, RoundsCard.POS_CRAB_STANCE)) {
+            refreshAttributes(p, sneaking);
+        }
+        if (!sneaking) return;
+
+        RoundsFighterState state = ctx.state(id);
+        long nowMs = ctx.nowMs();
+        if (state != null
+                && ctx.isAirborne(p)
+                && ctx.hasCard(id, RoundsCard.AIR_GLIDE_DASH)
+                && !ctx.hasCard(id, RoundsCard.PHY_HEAVY_CURSE)
+                && state.isReady(RoundsCard.AIR_GLIDE_DASH, nowMs)) {
+            triggerGlideDash(p, id, state, nowMs);
+        }
     }
 
     /** Handles {@code AIR_DOUBLE_JUMP} flight toggle; returns {@code true} if jump was consumed. */
@@ -335,10 +389,19 @@ final class RoundsAirbornePhysics {
         if (state.airJumpsUsed >= stacks) {
             p.setAllowFlight(false);
         }
+        lastAirJumpMs.put(id, ctx.nowMs());
         Vector vel = p.getVelocity();
-        p.setVelocity(new Vector(vel.getX(), 0.62, vel.getZ()));
+        Vector horiz = new Vector(vel.getX(), 0.0, vel.getZ());
+        if (horiz.lengthSquared() < 0.04) {
+            Vector look = p.getLocation().getDirection().setY(0.0);
+            if (look.lengthSquared() > 1e-6) {
+                horiz.add(look.normalize().multiply(0.18));
+            }
+        }
+        p.setVelocity(new Vector(horiz.getX(), 0.62, horiz.getZ()));
         p.setFallDistance(0.0f);
         peakFall.remove(id);
+        peakAirY.remove(id);
 
         Location fx = p.getLocation().add(0.0, 0.1, 0.0);
         p.getWorld().spawnParticle(Particle.CLOUD, fx, 10, 0.25, 0.1, 0.25, 0.04);
@@ -346,6 +409,7 @@ final class RoundsAirbornePhysics {
 
         ctx.onMobilityTrigger(p);
         ctx.onConditionalProc(p, RoundsCard.AIR_DOUBLE_JUMP);
+        ctx.sendProcToast(p, I18n.tr("rounds.proc.double_jump").color(NamedTextColor.AQUA));
         return true;
     }
 
@@ -357,6 +421,10 @@ final class RoundsAirbornePhysics {
         if (ctx.hasCard(id, RoundsCard.AIR_METEOR)) {
             event.setCancelled(true);
             double fall = Math.max(p.getFallDistance(), peakFall.getOrDefault(id, 0.0));
+            Double maxAirY = peakAirY.remove(id);
+            if (maxAirY != null) {
+                fall = Math.max(fall, maxAirY - p.getLocation().getY());
+            }
             peakFall.remove(id);
             if (fall >= 3.5) {
                 triggerMeteorSlam(p, fall, ctx.nowMs());
@@ -397,6 +465,7 @@ final class RoundsAirbornePhysics {
             }
         }
         ctx.onConditionalProc(p, RoundsCard.AIR_METEOR);
+        ctx.sendProcToast(p, I18n.tr("rounds.proc.meteor").color(NamedTextColor.GOLD));
     }
 
     /**
@@ -433,6 +502,7 @@ final class RoundsAirbornePhysics {
 
         if (!sideShot
                 && bowForce >= RoundsBalance.MIN_BOW_FORCE
+                && !RoundsWeaponPack.isWebCocoon(proj)
                 && (proj instanceof Arrow
                         || proj instanceof SpectralArrow
                         || proj instanceof Snowball)
@@ -580,6 +650,10 @@ final class RoundsAirbornePhysics {
                     .playSound(
                             victim.getLocation(), Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 0.5f, 1.5f);
             ctx.onConditionalProc(hit.attacker, RoundsCard.AIR_FLAK);
+            ctx.sendProcToast(
+                    hit.attacker,
+                    I18n.tr("rounds.proc.generic", RoundsCard.AIR_FLAK.title())
+                            .color(NamedTextColor.AQUA));
         }
 
         if (ctx.hasCard(attackerId, RoundsCard.AIR_DIVE_BOMB)
@@ -608,6 +682,10 @@ final class RoundsAirbornePhysics {
                             0.9f,
                             0.8f);
             ctx.onConditionalProc(hit.attacker, RoundsCard.AIR_DIVE_BOMB);
+            ctx.sendProcToast(
+                    hit.attacker,
+                    I18n.tr("rounds.proc.generic", RoundsCard.AIR_DIVE_BOMB.title())
+                            .color(NamedTextColor.AQUA));
         }
 
         if (ctx.hasCard(attackerId, RoundsCard.AIR_HANG_TIME)
@@ -628,6 +706,10 @@ final class RoundsAirbornePhysics {
                             0.3,
                             0.05);
             ctx.onConditionalProc(hit.attacker, RoundsCard.AIR_HANG_TIME);
+            ctx.sendProcToast(
+                    hit.attacker,
+                    I18n.tr("rounds.proc.generic", RoundsCard.AIR_HANG_TIME.title())
+                            .color(NamedTextColor.AQUA));
         }
 
         if (ctx.hasCard(attackerId, RoundsCard.PHY_PIERCE_SHOT)) {
@@ -782,6 +864,10 @@ final class RoundsAirbornePhysics {
                 Particle.PORTAL, center.clone().add(0.0, 1.0, 0.0), 16, 0.8, 0.5, 0.8, 0.1);
         world.playSound(center, Sound.BLOCK_BEACON_DEACTIVATE, 0.8f, 1.5f);
         ctx.onConditionalProc(attacker, RoundsCard.PHY_MAGNET_PULL);
+        ctx.sendProcToast(
+                attacker,
+                I18n.tr("rounds.proc.generic", RoundsCard.PHY_MAGNET_PULL.title())
+                        .color(NamedTextColor.LIGHT_PURPLE));
     }
 
     /** Handles {@code AIR_UPDRAFT} when an airborne victim takes damage. */
@@ -802,6 +888,7 @@ final class RoundsAirbornePhysics {
             victim.setVelocity(new Vector(vel.getX(), Math.max(vel.getY(), 0.55), vel.getZ()));
             victim.setFallDistance(0.0f);
             peakFall.remove(victimId);
+            peakAirY.remove(victimId);
             victim.addPotionEffect(
                     new PotionEffect(PotionEffectType.SLOW_FALLING, 30, 0, false, true));
             ctx.grantAbsorption(victim, 2.0, 60);
@@ -810,6 +897,10 @@ final class RoundsAirbornePhysics {
             victim.getWorld().spawnParticle(Particle.CLOUD, loc, 10, 0.3, 0.2, 0.3, 0.05);
             victim.getWorld().playSound(loc, Sound.ENTITY_BREEZE_JUMP, 0.9f, 1.2f);
             ctx.onConditionalProc(victim, RoundsCard.AIR_UPDRAFT);
+            ctx.sendProcToast(
+                    victim,
+                    I18n.tr("rounds.proc.generic", RoundsCard.AIR_UPDRAFT.title())
+                            .color(NamedTextColor.AQUA));
         }
     }
 
@@ -840,32 +931,32 @@ final class RoundsAirbornePhysics {
         }
     }
 
-    private void tickGlideDash(
-            Player p, UUID id, RoundsFighterState state, boolean airborne, long nowMs) {
-        if (!airborne
-                || !p.isSneaking()
-                || state.wasSneaking
-                || !ctx.hasCard(id, RoundsCard.AIR_GLIDE_DASH)
-                || ctx.hasCard(id, RoundsCard.PHY_HEAVY_CURSE)
-                || !state.isReady(RoundsCard.AIR_GLIDE_DASH, nowMs)) {
-            return;
-        }
+    private void triggerGlideDash(Player p, UUID id, RoundsFighterState state, long nowMs) {
         state.setCooldown(RoundsCard.AIR_GLIDE_DASH, nowMs, 4_500L, ctx.playerCdr(id), false);
         Vector dash = p.getLocation().getDirection().normalize().multiply(1.15).setY(0.22);
         p.setVelocity(dash);
         p.setFallDistance(0.0f);
         peakFall.remove(id);
+        peakAirY.remove(id);
 
         Location fx = p.getLocation().add(0.0, 0.8, 0.0);
         p.getWorld().spawnParticle(Particle.CLOUD, fx, 10, 0.3, 0.3, 0.3, 0.05);
         p.getWorld().playSound(fx, Sound.ENTITY_BREEZE_WIND_BURST, 0.8f, 1.2f);
         ctx.onMobilityTrigger(p);
         ctx.onConditionalProc(p, RoundsCard.AIR_GLIDE_DASH);
+        ctx.sendProcToast(p, I18n.tr("rounds.proc.glide_dash").color(NamedTextColor.AQUA));
     }
 
     private void tickWallSlam(Player victim, RoundsFighterState victimState, long nowMs) {
         if (nowMs > victimState.kbTagUntilMs || victimState.kbTagAttacker == null) return;
-        if (victim.getVelocity().setY(0.0).length() >= 0.12) return;
+        boolean movedOrElapsed =
+                (nowMs - victimState.kbTagStartedMs >= 120L)
+                        || (victimState.kbTagStartLoc != null
+                                && victimState.kbTagStartLoc.getWorld() != null
+                                && victimState.kbTagStartLoc.getWorld().equals(victim.getWorld())
+                                && victim.getLocation().distanceSquared(victimState.kbTagStartLoc)
+                                        >= 0.49);
+        if (!movedOrElapsed) return;
         if (!isTouchingSolidWall(victim.getLocation())) return;
 
         Player attacker = ctx.player(victimState.kbTagAttacker);
@@ -881,7 +972,9 @@ final class RoundsAirbornePhysics {
         }
 
         victimState.kbTagUntilMs = 0L;
+        victimState.kbTagStartedMs = 0L;
         victimState.kbTagAttacker = null;
+        victimState.kbTagStartLoc = null;
         attackerState.setCooldown(
                 RoundsCard.PHY_WALL_SLAM,
                 nowMs,
@@ -900,7 +993,7 @@ final class RoundsAirbornePhysics {
                 .spawnParticle(
                         Particle.CRIT, loc.clone().add(0.0, 1.0, 0.0), 12, 0.3, 0.4, 0.3, 0.1);
         ctx.onConditionalProc(attacker, RoundsCard.PHY_WALL_SLAM);
-        ctx.sendActionBar(attacker, I18n.tr("rounds.proc.wall_slam"));
+        ctx.sendProcToast(attacker, I18n.tr("rounds.proc.wall_slam").color(NamedTextColor.GOLD));
     }
 
     private void tickMineWool(
@@ -1009,15 +1102,23 @@ final class RoundsAirbornePhysics {
             p.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 30, 1, false, true));
             ctx.grantAbsorption(p, 1.5, 60);
             ctx.onConditionalProc(p, RoundsCard.PHY_BREAKER);
+            ctx.sendProcToast(
+                    p,
+                    I18n.tr("rounds.proc.generic", RoundsCard.PHY_BREAKER.title())
+                            .color(NamedTextColor.YELLOW));
         }
     }
 
     private static boolean isTouchingSolidWall(Location loc) {
-        for (int[] dir : CARDINALS) {
-            double ox = dir[0] * 0.48;
-            double oz = dir[1] * 0.48;
-            if (loc.clone().add(ox, 0.4, oz).getBlock().isSolid()
-                    || loc.clone().add(ox, 1.3, oz).getBlock().isSolid()) {
+        World world = loc.getWorld();
+        if (world == null) return false;
+        int yLow = Location.locToBlock(loc.getY() + 0.4);
+        int yHigh = Location.locToBlock(loc.getY() + 1.25);
+        for (double[] dir : WALL_DIRECTIONS) {
+            int bx = Location.locToBlock(loc.getX() + dir[0] * 0.58);
+            int bz = Location.locToBlock(loc.getZ() + dir[1] * 0.58);
+            if (world.getBlockAt(bx, yLow, bz).isSolid()
+                    || world.getBlockAt(bx, yHigh, bz).isSolid()) {
                 return true;
             }
         }
@@ -1025,7 +1126,8 @@ final class RoundsAirbornePhysics {
     }
 
     private static boolean isMultishotSupported(Projectile proj) {
-        return proj instanceof AbstractArrow || proj instanceof Snowball;
+        return !RoundsWeaponPack.isWebCocoon(proj)
+                && (proj instanceof AbstractArrow || proj instanceof Snowball);
     }
 
     private void spawnSideShot(Player shooter, Projectile original, double yawRadians) {
