@@ -27,8 +27,8 @@ final class KitchenArena {
         Material.LIGHT_BLUE_CONCRETE, Material.ORANGE_CONCRETE
     };
     private static final Material[][] INGREDIENTS = {
-        {Material.CARROT, Material.POTATO, Material.BEETROOT},
-        {Material.CHICKEN, Material.COD, Material.BEEF}
+        {Material.CARROT, Material.POTATO, Material.BEETROOT, Material.RED_MUSHROOM},
+        {Material.CHICKEN, Material.COD, Material.BEEF, Material.PORKCHOP}
     };
     private final World world;
     private final Map<Block, Station> stations = new HashMap<>();
@@ -89,13 +89,20 @@ final class KitchenArena {
                     put(x, 5, z, Material.DARK_OAK_PLANKS);
                 } else if (x == 0) {
                     put(x, 1, z, Material.POLISHED_ANDESITE);
-                    for (int y = 2; y <= 4; y++) put(x, y, z, Material.GLASS);
+                    for (int y = 2; y <= 5; y++)
+                        put(
+                                x,
+                                y,
+                                z,
+                                y == 4 && az % 4 == 0
+                                        ? Material.SEA_LANTERN
+                                        : Material.SMOOTH_QUARTZ);
                 }
             }
         for (int side = 0; side < 2; side++) {
             int dir = side == 0 ? -1 : 1;
             for (int n = 0; n < KitchenRound.PANTRY_SIZE; n++) {
-                int z = (n - 1) * 5;
+                int z = n * 4 - 6;
                 Station supply = new Station(Kind.SUPPLY, side, n);
                 stations.put(put(dir * 8, 1, z, Material.SPRUCE_PLANKS), supply);
                 stations.put(put(dir * 8, 2, z, Material.BARREL), supply);
@@ -126,23 +133,19 @@ final class KitchenArena {
         return stations.get(block);
     }
 
-    void refresh(KitchenRound round) {
-        for (int lane = 0; lane < 2; lane++)
-            for (int side = 0; side < 2; side++) {
-                var t = round.tickets[lane];
-                Material icon =
-                        switch (t.phase) {
-                            case CLOSED -> Material.BARRIER;
-                            case PREP ->
-                                    t.next(side) < 0
-                                            ? Material.LIME_DYE
-                                            : ingredient(side, t.next(side));
-                            case COOKING -> Material.CLOCK;
-                            case READY -> Material.RABBIT_STEW;
-                            case CARRIED -> Material.BELL;
-                        };
-                icons[side][lane].setItemStack(new ItemStack(icon));
-            }
+    // World displays are shared. Only the public appliance state may affect them.
+    void refresh(int lane, KitchenRound.Phase phase) {
+        Material icon =
+                switch (phase) {
+                    case CLOSED -> Material.BARRIER;
+                    case PREP -> Material.BOWL;
+                    case COOKING -> Material.CLOCK;
+                    case READY -> Material.RABBIT_STEW;
+                    case CARRIED -> Material.BELL;
+                };
+        for (int side = 0; side < 2; side++) {
+            icons[side][lane].setItemStack(new ItemStack(icon));
+        }
     }
 
     void close() {

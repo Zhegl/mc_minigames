@@ -15,10 +15,9 @@ import java.util.List;
 
 final class MechanicArena {
     private static final int Y = 80;
-    private static final Material[] KEYS = {
-        Material.RED_CONCRETE, Material.LIGHT_BLUE_CONCRETE, Material.YELLOW_CONCRETE,
-        Material.LIME_CONCRETE, Material.PURPLE_CONCRETE, Material.ORANGE_CONCRETE
-    };
+    private static final int CONTROLS = 12;
+    private final TextDisplay[][] keys = new TextDisplay[2][CONTROLS];
+    private static final String[] OPERATIONS = {"↶", "×", "✓"};
     private final World world;
     private final List<TextDisplay> labels = new ArrayList<>();
 
@@ -31,7 +30,7 @@ final class MechanicArena {
     }
 
     Location spawn(int side) {
-        return new Location(world, center(side) + .5, Y + 1, 1.5, 180, 4);
+        return new Location(world, center(side) + .5, Y + 1, 2.5, 180, -6);
     }
 
     void build() {
@@ -61,25 +60,21 @@ final class MechanicArena {
                             put(mid + x, y, z, m);
                         }
                 }
-            put(mid, 1, -2, Material.NOTE_BLOCK);
-            for (int i = 0; i < KEYS.length; i++) {
-                int x = mid - 1 + i % 3, y = 3 - i / 3;
-                put(x, y, -2, KEYS[i]);
-                labels.add(
+            for (int key = 0; key < CONTROLS; key++) {
+                int x = mid + column(key), y = row(key);
+                keys[side][key] =
                         world.spawn(
-                                new Location(world, x + .5, Y + y + .22, -.97),
+                                new Location(world, x + .5, Y + y + .24, -.97),
                                 TextDisplay.class,
                                 label -> {
                                     label.setPersistent(false);
                                     label.setBrightness(new Display.Brightness(15, 15));
-                                    label.text(
-                                            Component.text(
-                                                    iNumber(x - mid, y), NamedTextColor.WHITE));
                                     label.setShadowed(true);
-                                    var t = label.getTransformation();
-                                    t.getScale().set(2.3f);
-                                    label.setTransformation(t);
-                                }));
+                                    var transform = label.getTransformation();
+                                    transform.getScale().set(1.85f);
+                                    label.setTransformation(transform);
+                                });
+                labels.add(keys[side][key]);
             }
         }
     }
@@ -88,40 +83,70 @@ final class MechanicArena {
         world.getBlockAt(x, Y + y, z).setType(material, false);
     }
 
-    private static int iNumber(int x, int y) {
-        return (3 - y) * 3 + x + 2;
+    private static int column(int key) {
+        return key < 9 ? key % 3 - 1 : key == MechanicRound.SUBMIT ? 2 : -2;
+    }
+
+    private static int row(int key) {
+        return key < 9 ? 4 - key / 3 : key == MechanicRound.UNDO ? 3 : 2;
     }
 
     int key(int side, Block block) {
         if (!world.equals(block.getWorld()) || block.getZ() != -2) return -1;
-        int x = block.getX() - center(side), y = block.getY() - Y;
-        if (y == 1 && x == 0) return 0;
-        if (Math.abs(x) > 1 || (y != 2 && y != 3)) return -1;
-        return iNumber(x, y);
+        for (int key = 0; key < CONTROLS; key++) {
+            if (column(key) == block.getX() - center(side) && row(key) == block.getY() - Y)
+                return key;
+        }
+        return -1;
     }
 
-    void update(MechanicRound game) {
+    private Material surface(MechanicPanel panel, int key) {
+        if (key == MechanicRound.SUBMIT) return Material.GREEN_CONCRETE;
+        if (key == MechanicRound.CLEAR) return Material.RED_CONCRETE;
+        if (key == MechanicRound.UNDO) return Material.ORANGE_CONCRETE;
+        if (panel.lit(key)) return Material.LIME_CONCRETE;
+        return switch (panel.kind) {
+            case PRIORITY -> Material.BLUE_CONCRETE;
+            case CLOCK -> Material.MAGENTA_CONCRETE;
+            case MATRIX -> Material.PURPLE_CONCRETE;
+            case MAZE -> Material.CYAN_CONCRETE;
+            case POWER -> Material.WAXED_CUT_COPPER;
+            case SOCKETS ->
+                    Character.isDigit(panel.key(key, 0).charAt(0))
+                            ? Material.ORANGE_CONCRETE
+                            : Material.BLUE_CONCRETE;
+            case SORT, TUNER, GEARS -> key < 4 ? Material.CYAN_CONCRETE : Material.PURPLE_CONCRETE;
+            case MASK, MIRROR, RELAYS -> Material.BLACK_CONCRETE;
+        };
+    }
+
+    void update(MechanicRound game, long tick) {
+        MechanicPanel panel = game.panel();
         for (int side = 0; side < 2; side++) {
             int mid = center(side);
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < MechanicRound.PANELS; i++) {
                 put(
-                        mid + (i < 3 ? -3 : 3),
-                        4 - i % 3,
+                        mid + (i < 4 ? -3 : 3),
+                        4 - i % 4,
                         -2,
                         i < game.solved() ? Material.SEA_LANTERN : Material.GRAY_CONCRETE);
-            for (int i = 0; i < 5; i++)
-                put(
-                        mid - 2 + i,
-                        4,
-                        -2,
-                        i < game.step()
-                                ? Material.LIME_CONCRETE
-                                : i >= game.length()
-                                        ? Material.DEEPSLATE_TILES
-                                        : side == game.mechanic()
-                                                ? Material.CYAN_CONCRETE
-                                                : Material.YELLOW_CONCRETE);
+            }
+            for (int k = 0; k < CONTROLS; k++) {
+                String label =
+                        side != game.mechanic()
+                                ? ""
+                                : k < 9 ? panel.key(k, tick) : OPERATIONS[k - 9];
+                var material = label.isEmpty() ? Material.DEEPSLATE_TILES : surface(panel, k);
+                Block b = world.getBlockAt(mid + column(k), Y + row(k), -2);
+                if (b.getType() != material) b.setType(material, false);
+                keys[side][k].text(Component.text(label, NamedTextColor.WHITE));
+            }
         }
+    }
+
+    void clock(MechanicRound game, long tick) {
+        keys[game.mechanic()][4].text(
+                Component.text(game.panel().key(4, tick), NamedTextColor.WHITE));
     }
 
     void close() {

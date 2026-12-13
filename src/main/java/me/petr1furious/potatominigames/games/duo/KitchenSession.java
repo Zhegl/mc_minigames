@@ -19,12 +19,12 @@ import org.bukkit.inventory.ItemStack;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
 final class KitchenSession extends DuoSession {
     private final Map<UUID, Integer> sides = new HashMap<>();
+    private final long[] nextClick = new long[2];
     private KitchenArena arena;
     private KitchenRound round;
 
@@ -37,7 +37,7 @@ final class KitchenSession extends DuoSession {
         round = new KitchenRound(random);
         arena = new KitchenArena(world);
         arena.build();
-        arena.refresh(round);
+        for (int lane = 0; lane < 2; lane++) arena.refresh(lane, round.phase(lane));
     }
 
     @Override
@@ -86,36 +86,32 @@ final class KitchenSession extends DuoSession {
 
     @Override
     void beginPlay() {
-        say(tr("serve_hint"));
-        for (var p : alivePlayers()) p.sendActionBar(tr("start"));
+        say(tr("rules", KitchenRound.COOK / 20, KitchenRound.BURN / 20));
     }
 
     @Override
     void playTick(long elapsed) {
-        var a = round.tickets[0].phase;
-        var b = round.tickets[1].phase;
+        var a = round.phase(0);
+        var b = round.phase(1);
         int missed = round.missed;
         round.advance(elapsed);
-        if (missed != round.missed || a != round.tickets[0].phase || b != round.tickets[1].phase) {
-            refresh();
-            for (int lane = 0; lane < 2; lane++) {
-                var next = round.tickets[lane].phase;
-                var old = lane == 0 ? a : b;
-                if (next == KitchenRound.Phase.READY && next != old) {
-                    notifyTeam(tr("ready", color(lane)), Sound.BLOCK_NOTE_BLOCK_BELL);
-                } else if (next == KitchenRound.Phase.PREP && old == KitchenRound.Phase.CLOSED) {
-                    notifyTeam(tr("second"), Sound.BLOCK_NOTE_BLOCK_CHIME);
-                }
+        if (missed == round.missed && a == round.phase(0) && b == round.phase(1)) return;
+        for (int lane = 0; lane < 2; lane++) {
+            var phase = round.phase(lane);
+            if (phase != (lane == 0 ? a : b)) {
+                arena.refresh(lane, phase);
+                if (phase == KitchenRound.Phase.READY) sound(Sound.BLOCK_NOTE_BLOCK_BELL);
             }
-            if (missed != round.missed) notifyTeam(tr("missed"), Sound.BLOCK_NOTE_BLOCK_BASS);
+        }
+        if (missed != round.missed) sound(Sound.BLOCK_NOTE_BLOCK_BASS);
+        for (var p : alivePlayers()) {
+            if (missed != round.missed) showHand(p);
+            services.sidebar().update(p, title, sidebarLines(p, status()));
         }
     }
 
-    private void notifyTeam(Component line, Sound sound) {
-        for (var player : alivePlayers()) {
-            player.sendActionBar(line);
-            player.playSound(player.getLocation(), sound, .65f, 1.1f);
-        }
+    private void sound(Sound sound) {
+        for (var player : alivePlayers()) player.playSound(player.getLocation(), sound, .65f, 1.1f);
     }
 
     @Override
@@ -134,77 +130,89 @@ final class KitchenSession extends DuoSession {
                 || event.getClickedBlock() == null) return;
         var station = arena.station(event.getClickedBlock());
         int side = sides.get(p.getUniqueId());
-        if (station == null || station.side() != side) return;
+        if (station == null || station.side() != side || elapsed() < nextClick[side]) return;
         int index = station.index();
-        KitchenRound.Action result =
+        var result =
                 switch (station.kind()) {
-                    case SUPPLY -> round.take(side, index);
-                    case STOVE -> round.stove(side, index, elapsed());
+                    case SUPPLY -> round.take(side, index, p.isSneaking());
+                    case STOVE -> round.stove(side, index, p.isSneaking(), elapsed());
                     case COUNTER -> round.serve(side, index, elapsed());
                 };
-        if (result == KitchenRound.Action.SERVED) {
-            if (round.served == KitchenRound.TARGET) say(tr("target"));
-            if (round.served == 1) say(tr("second"));
-            notifyTeam(tr("served", round.served, round.streak), Sound.ENTITY_PLAYER_LEVELUP);
-        } else {
-            p.sendActionBar(tr("action." + result.name().toLowerCase(Locale.ROOT)));
-            p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_HAT, .6f, 1.3f);
+        if (result == KitchenRound.Action.IGNORED) return;
+        nextClick[side] = elapsed() + 5;
+        showHand(p);
+        switch (result) {
+            case SERVED, STARTED, PICKED_UP -> {
+                if (result == KitchenRound.Action.SERVED) {
+                    sound(Sound.ENTITY_PLAYER_LEVELUP);
+                    arena.refresh(1, round.phase(1));
+                }
+                arena.refresh(index, round.phase(index));
+                for (var viewer : alivePlayers())
+                    services.sidebar().update(viewer, title, sidebarLines(viewer, status()));
+            }
+            default -> {
+                p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_HAT, .6f, 1.3f);
+                services.sidebar().update(p, title, sidebarLines(p, status()));
+            }
         }
-        refresh();
     }
 
-    private void refresh() {
-        arena.refresh(round);
-        for (var player : alivePlayers()) {
-            int side = sides.get(player.getUniqueId());
-            int plate = round.plate(side);
-            int hand = round.hand[side];
-            ItemStack item = null;
-            if (plate >= 0) {
-                item = new ItemStack(Material.RABBIT_STEW);
-                var meta = item.getItemMeta();
-                meta.displayName(tr("carry", color(plate)));
-                item.setItemMeta(meta);
-                item = I18n.item(item, player);
-            } else if (hand >= 0) item = new ItemStack(KitchenArena.ingredient(side, hand));
-            player.getInventory().setItem(0, item);
-            if (item != null) player.getInventory().setHeldItemSlot(0);
-            services.sidebar().update(player, title, sidebarLines(player, status()));
+    private static Component ingredientName(int side, KitchenRound.Ingredient item) {
+        var food =
+                Component.translatable(
+                        KitchenArena.ingredient(side, item.index()).translationKey());
+        return tr(item.chopped() ? "chopped" : "whole", food);
+    }
+
+    private void showHand(Player player) {
+        int side = sides.get(player.getUniqueId());
+        int plate = round.plate(side);
+        var hand = round.hand(side);
+        if (plate < 0 && hand == null) {
+            player.getInventory().setItem(0, null);
+            return;
         }
+        var item =
+                new ItemStack(
+                        plate >= 0
+                                ? Material.RABBIT_STEW
+                                : KitchenArena.ingredient(side, hand.index()));
+        var meta = item.getItemMeta();
+        meta.displayName(plate >= 0 ? tr("carry", color(plate)) : ingredientName(side, hand));
+        item.setItemMeta(meta);
+        player.getInventory().setItem(0, I18n.item(item, player));
+        player.getInventory().setHeldItemSlot(0);
     }
 
     @Override
     List<Component> sidebarLines(Player player, Component line) {
-        int side = sides.getOrDefault(player.getUniqueId(), 0);
+        Integer side = sides.get(player.getUniqueId());
+        if (side == null) return List.of(line);
         var lines = new ArrayList<Component>();
         lines.add(line);
+        lines.add(tr("partner").color(NamedTextColor.YELLOW));
         for (int lane = 0; lane < 2; lane++) {
-            var t = round.tickets[lane];
-            if (t.phase == KitchenRound.Phase.CLOSED) continue;
-            long seconds = Math.max(0, (t.expires() - elapsed() + 19) / 20);
+            var slip = round.slip(side, lane);
+            if (slip.phase() == KitchenRound.Phase.CLOSED) continue;
+            long seconds = Math.max(0, (slip.expires() - elapsed() + 19) / 20);
             lines.add(
-                    tr("ticket", color(lane), seconds)
+                    tr("ticket", color(lane), slip.number(), seconds)
                             .color(seconds <= 6 ? NamedTextColor.RED : NamedTextColor.WHITE));
-            switch (t.phase) {
+            switch (slip.phase()) {
                 case PREP -> {
-                    for (int ingredient : t.needs[side])
-                        if (ingredient >= 0) {
-                            var food =
-                                    Component.translatable(
-                                            KitchenArena.ingredient(side, ingredient)
-                                                    .translationKey());
-                            lines.add(tr(round.hand[side] == ingredient ? "add" : "fetch", food));
-                        }
-                    if (t.next(side) < 0) lines.add(tr("partner"));
+                    int order = 0;
+                    for (var food : slip.forPartner())
+                        lines.add(tr("ingredient", ++order, ingredientName(1 - side, food)));
+                    lines.add(tr("placed", slip.placed()).color(NamedTextColor.GRAY));
                 }
-                case COOKING -> lines.add(tr("cooking", (t.readyAt - elapsed() + 19) / 20));
-                case READY -> lines.add(tr("take_meal").color(NamedTextColor.GREEN));
-                case CARRIED -> lines.add(tr(t.carrier == side ? "deliver" : "on_way"));
+                case COOKING -> lines.add(tr("cooking", (slip.readyAt() - elapsed() + 19) / 20));
+                case READY -> lines.add(tr("ready").color(NamedTextColor.GREEN));
+                case CARRIED -> lines.add(tr("carried"));
                 default -> {}
             }
         }
-        lines.add(tr("streak", round.streak, round.best));
-        lines.add(tr("controls"));
+        lines.add(tr("streak", round.streak, round.missed));
         return lines;
     }
 
