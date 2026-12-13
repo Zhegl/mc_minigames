@@ -223,6 +223,16 @@ for ((taskName, checkClass) in
     tasks.check { dependsOn(gameCheck) }
 }
 
+for (mode in listOf("Duo", "Cut", "Bridges", "Hotline", "Kitchen", "Mechanic")) {
+    val gameCheck =
+        tasks.register<JavaExec>("check$mode") {
+            dependsOn(checks.classesTaskName)
+            classpath = checks.runtimeClasspath
+            mainClass.set("me.petr1furious.potatominigames.games.duo.${mode}Check")
+        }
+    tasks.check { dependsOn(gameCheck) }
+}
+
 val checkPartyFfa by
     tasks.registering(JavaExec::class) {
         dependsOn(checks.classesTaskName)

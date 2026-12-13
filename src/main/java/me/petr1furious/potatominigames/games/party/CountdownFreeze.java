@@ -13,12 +13,12 @@ import java.util.Map;
 import java.util.UUID;
 
 /** Pin participants to their spawn, including spectator flight, without changing their view. */
-final class CountdownFreeze {
+public final class CountdownFreeze {
     private record Frozen(Player player, Location anchor, float walkSpeed, float flySpeed) {}
 
     private final Map<UUID, Frozen> players = new HashMap<>();
 
-    void freeze(Player player) {
+    public void freeze(Player player) {
         UUID id = player.getUniqueId();
         Frozen previous = players.get(id);
         players.put(
@@ -33,7 +33,7 @@ final class CountdownFreeze {
         stop(player);
     }
 
-    boolean hold(PlayerMoveEvent event) {
+    public boolean hold(PlayerMoveEvent event) {
         Frozen frozen = players.get(event.getPlayer().getUniqueId());
         if (frozen == null) return false;
         Location to = event.getTo(), anchor = frozen.anchor();
@@ -50,11 +50,11 @@ final class CountdownFreeze {
         return true;
     }
 
-    void onJump(PlayerJumpEvent event) {
+    public void onJump(PlayerJumpEvent event) {
         if (players.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
     }
 
-    void release(UUID id) {
+    public void release(UUID id) {
         Frozen frozen = players.remove(id);
         if (frozen == null) return;
         Player player = frozen.player();
@@ -63,7 +63,7 @@ final class CountdownFreeze {
         stop(player);
     }
 
-    void releaseAll() {
+    public void releaseAll() {
         for (UUID id : List.copyOf(players.keySet())) release(id);
     }
 

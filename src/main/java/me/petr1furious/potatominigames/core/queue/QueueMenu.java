@@ -934,9 +934,11 @@ public final class QueueMenu implements Listener {
                     List<Component> lore = new ArrayList<>();
                     addDescription(
                             lore,
-                            game.id().equals("party")
-                                    ? I18n.tr("core.menu.party.description")
-                                    : game.description(game.defaultMode()));
+                            switch (game.id()) {
+                                case "party" -> I18n.tr("core.menu.party.description");
+                                case "duo" -> I18n.tr("duo.menu.description");
+                                default -> game.description(game.defaultMode());
+                            });
                     lore.add(Component.empty());
                     if (running.isPresent()) {
                         lore.add(

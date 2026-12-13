@@ -38,6 +38,7 @@ import me.petr1furious.potatominigames.games.chase.ChaseGame;
 import me.petr1furious.potatominigames.games.clash.ClashGame;
 import me.petr1furious.potatominigames.games.cs.CsGame;
 import me.petr1furious.potatominigames.games.dummy.DummyGame;
+import me.petr1furious.potatominigames.games.duo.DuoGame;
 import me.petr1furious.potatominigames.games.finals.FinalsGame;
 import me.petr1furious.potatominigames.games.party.PartyGame;
 import me.petr1furious.potatominigames.games.pillars.PillarsGame;
@@ -115,6 +116,7 @@ public final class PotatoMinigamesPlugin extends JavaPlugin {
         sessions.registerGame(new ChaseGame(configs, gadgets));
         PartyGame party = new PartyGame(this, configs);
         sessions.registerGame(party);
+        sessions.registerGame(new DuoGame(configs));
         sessions.registerGame(new RoundsGame(configs));
         FinalsGame finals = new FinalsGame(this, configs);
         sessions.registerGame(finals);
