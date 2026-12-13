@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /** No health damage: deterministic knockback, with an independent hurt window per victim. */
-final class SumoCombat {
+public final class SumoCombat {
     static final int HIT_INTERVAL_TICKS = 10;
     private final Map<UUID, Integer> lastHit = new HashMap<>();
 
@@ -42,11 +42,12 @@ final class SumoCombat {
         return true;
     }
 
-    void reset() {
+    public void reset() {
         lastHit.clear();
     }
 
-    boolean hit(Player victim, Vector away, boolean sprinting, int knockbackLevel, int tick) {
+    public boolean hit(
+            Player victim, Vector away, boolean sprinting, int knockbackLevel, int tick) {
         if (!acceptHit(victim.getUniqueId(), tick)) return false;
         victim.setVelocity(knockback(away, victim.getVelocity(), sprinting, knockbackLevel));
         victim.playHurtAnimation(0f);
