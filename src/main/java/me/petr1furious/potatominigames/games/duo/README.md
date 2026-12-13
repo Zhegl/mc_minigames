@@ -10,8 +10,31 @@ Use the lobby compass → **For Two** → **Duels** or **Co-op**, or run `/play 
 
 ## Co-op
 
-- **Kitchen / Кухня** — `/play duo kitchen`. Serve ten orders in 180 seconds. One cook supplies vegetables and the other supplies meat or fish. Right-click a pictured pantry to take or replace an ingredient. Right-click the matching blue or orange stove to add it. Each cook sees their own shopping list. After three seconds either cook can take the meal and deliver it to the matching end counter. The second stove opens after one delivery or 20 seconds. Orders get larger after three and six deliveries. Deadlines shrink from 40 to 32 to 25 seconds. Meals burn after ten seconds on the stove. A miss breaks your streak. Keep playing after ten dishes for the best total and streak.
-- **Mechanic and Dispatcher / Механик и диспетчер** — `/play duo mechanic`. Activate six panels in four minutes. The mechanic sees a letter code. The dispatcher sees a three-row table. For each successive letter, read that row in the highlighted column and tell the mechanic which numbered pad to right-click. For example, ABC uses row A in the first column, B in the second and C in the third. The final two panels reverse the column order. A mistake resets only this panel and locks input for two seconds. Roles swap after each panel. To play without voice or chat, the mechanic right-clicks the note block below the keypad to send the code and the dispatcher right-clicks a number to relay it.
+Use chat or voice to exchange information. The game never forwards codes, recipes or selected answers to your teammate.
+
+### Kitchen / Кухня
+
+Use `/play duo kitchen`. Serve ten dishes in four minutes. Each chef sees **only the other chef’s recipe**. Call out the ticket color, ingredients in order and whether to chop each one. Vegetables and mushrooms are on one side, meat and fish on the other.
+
+- Each barrel displays its ingredient above the lid. Right-click a supply barrel to take a whole item or sneak and right-click for a chopped one. Taking a new item replaces your current one.
+- Right-click the matching central stove to add the ingredient. Before cooking, sneak and right-click with an empty hand to undo your last addition.
+- When both portions are full, the batch cooks for four seconds. The stove accepts ingredients without checking individual steps. An incorrect batch loses the entire ticket.
+- Either chef can collect the meal within twelve seconds. Right-click the counter under the matching bell to serve before the ticket expires.
+
+The second stove opens after the first delivery or 25 seconds. After three and six deliveries, new tickets grow from two ingredients to three and then four. Chopped ingredients appear after six. Deadlines drop from 60 to 55 to 50 seconds. A failed order breaks the streak.
+
+### Mechanic and Dispatcher / Механик и диспетчер
+
+Use `/play duo mechanic`. Complete eight different panels in six minutes. The mechanic sees the instruments and operates the console. The dispatcher has the private manual. The two players switch roles after each success. Right-click to edit, use ↶ to undo or × to clear, then submit the entire panel with ✓. A wrong submission clears the input and locks the same panel for five seconds. The game gives no feedback on individual choices.
+
+Each stage draws two distinct panels from its three options. Layouts, parameters and target patterns change each match.
+
+| Stage | Panels |
+| --- | --- |
+| 1 | **Priority** orders the six available letters by a longer list. **Mirror** reflects a bitmap along the specified direction. **Frequencies** tunes three decimal dials relative to a reference. |
+| 2 | **Patch bay** joins two halves of a wiring diagram. **Load bank** matches both module count and total power. **Two masks** lights only the cells where the private grids differ. |
+| 3 | **Maze** combines endpoints with a separate 5×5 map in up to twelve moves. **Conveyor** rotates overlapping triples of letters. **Pulses** records four values from a cycling clock. |
+| 4 | **Matrix** uses letter rows and successive columns. **Relays** toggles a light and its horizontal and vertical neighbors. **Gears** moves coupled six-position dials. |
 
 ## Operations
 

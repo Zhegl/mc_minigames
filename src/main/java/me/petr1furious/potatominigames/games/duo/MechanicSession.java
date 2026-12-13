@@ -32,7 +32,7 @@ final class MechanicSession extends DuoSession {
         pair = List.copyOf(names.keySet());
         arena = new MechanicArena(world);
         arena.build();
-        arena.update(round);
+        arena.update(round, 0);
     }
 
     @Override
@@ -61,7 +61,7 @@ final class MechanicSession extends DuoSession {
 
     @Override
     Component instructions() {
-        return tr("instructions", MechanicRound.PANELS);
+        return tr("instructions", MechanicRound.PANELS, MechanicRound.SECONDS / 60);
     }
 
     @Override
@@ -91,67 +91,49 @@ final class MechanicSession extends DuoSession {
     }
 
     @Override
-    void playTick(long elapsed) {}
+    void playTick(long elapsed) {
+        if (round.panel().kind == MechanicPanel.Kind.CLOCK && elapsed % 20 == 0)
+            arena.clock(round, elapsed);
+    }
 
-    private Component role(boolean mechanic) {
+    private static Component role(boolean mechanic) {
         return mechanic
                 ? tr("mechanic").color(NamedTextColor.AQUA)
                 : tr("dispatcher").color(NamedTextColor.YELLOW);
     }
 
     private void brief() {
-        for (Player player : alivePlayers()) {
-            boolean mechanic = pair.get(round.mechanic()).equals(player.getUniqueId());
-            player.sendActionBar(role(mechanic));
-            player.sendMessage(
-                    role(mechanic)
-                            .append(Component.space())
-                            .append(tr(mechanic ? "mechanic_help" : "dispatcher_help")));
-            if (!mechanic) player.sendMessage(tr(round.reversed() ? "backwards" : "forwards"));
+        String id = round.panel().kind.name().toLowerCase(java.util.Locale.ROOT);
+        for (Player p : alivePlayers()) {
+            boolean mechanic = pair.get(round.mechanic()).equals(p.getUniqueId());
+            p.sendActionBar(role(mechanic));
+            p.sendMessage(role(mechanic).append(Component.space()).append(tr("title." + id)));
+            p.sendMessage(tr((mechanic ? "control." : "manual.") + id));
         }
     }
 
-    private Component code() {
-        StringBuilder letters = new StringBuilder();
-        for (int i = 0; i < round.length(); i++) letters.append((char) ('A' + round.letter(i)));
-        return tr("code", letters.toString()).color(NamedTextColor.AQUA);
+    static List<Component> view(MechanicRound game, int side, Component line) {
+        if (side < 0 || game.won()) return List.of(line);
+        var panel = game.panel();
+        boolean mechanic = side == game.mechanic();
+        var lines = new ArrayList<Component>();
+        lines.add(role(mechanic));
+        lines.add(tr("title." + panel.kind.name().toLowerCase(java.util.Locale.ROOT)));
+        lines.add(line);
+        for (String row : mechanic ? panel.instruments : panel.manual)
+            lines.add(Component.text(row, NamedTextColor.WHITE));
+        if (mechanic) {
+            String entered = panel.display();
+            lines.add(tr("input", entered.isEmpty() ? "—" : entered));
+            lines.add(tr("controls"));
+        }
+        lines.add(tr("mistakes", game.misses()));
+        return List.copyOf(lines);
     }
 
     @Override
-    List<Component> sidebarLines(Player player, Component line) {
-        int side = pair.indexOf(player.getUniqueId());
-        if (side < 0 || round.won()) return List.of(line, scoreLine());
-        boolean mechanic = side == round.mechanic();
-        var lines = new ArrayList<Component>();
-        lines.add(role(mechanic));
-        lines.add(line);
-        lines.add(tr("step", round.step() + 1, round.length()));
-        if (mechanic || round.shared()) lines.add(code());
-        if (mechanic) {
-            lines.add(tr(round.shared() ? "shared" : "share"));
-            lines.add(tr("enter"));
-        } else {
-            lines.add(tr(round.reversed() ? "reverse" : "normal").color(NamedTextColor.YELLOW));
-            for (int r = 0; r < 3; r++) {
-                Component row = Component.text((char) ('A' + r) + "   ");
-                for (int i = 0; i < round.length(); i++) {
-                    row =
-                            row.append(
-                                            Component.text(
-                                                    round.digit(r, i),
-                                                    i == round.column()
-                                                            ? NamedTextColor.GREEN
-                                                            : NamedTextColor.GRAY))
-                                    .append(Component.space());
-                }
-                lines.add(row);
-            }
-            lines.add(tr("relay"));
-        }
-        if (round.signal() != 0)
-            lines.add(tr("signal", round.signal()).color(NamedTextColor.GREEN));
-        lines.add(tr("mistakes", round.misses()));
-        return lines;
+    List<Component> sidebarLines(Player p, Component line) {
+        return view(round, pair.indexOf(p.getUniqueId()), line);
     }
 
     @Override
@@ -164,8 +146,9 @@ final class MechanicSession extends DuoSession {
                 || event.getAction() != Action.RIGHT_CLICK_BLOCK
                 || event.getClickedBlock() == null) return;
         int side = pair.indexOf(player.getUniqueId());
+        if (side != round.mechanic() || elapsed() < nextPress[side]) return;
         int key = arena.key(side, event.getClickedBlock());
-        if (key < 0 || elapsed() < nextPress[side]) return;
+        if (key < 0) return;
         if (round.locked(elapsed())) {
             player.sendActionBar(tr("locked"));
             return;
@@ -173,11 +156,11 @@ final class MechanicSession extends DuoSession {
         var action = round.press(side, key, elapsed());
         nextPress[side] = elapsed() + 5;
         switch (action) {
-            case IGNORED -> player.sendActionBar(tr("relay"));
-            case RADIO -> cue(code(), Sound.BLOCK_NOTE_BLOCK_CHIME);
-            case SIGNAL -> cue(tr("signal", key), Sound.BLOCK_NOTE_BLOCK_HAT);
-            case CORRECT ->
-                    cue(tr("correct", round.step(), round.length()), Sound.BLOCK_NOTE_BLOCK_PLING);
+            case IGNORED -> {
+                return;
+            }
+            case EDIT ->
+                    player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_HAT, .55f, 1);
             case RESET -> cue(tr("reset"), Sound.BLOCK_NOTE_BLOCK_BASS);
             case SWAP -> {
                 say(tr("swap", round.solved(), MechanicRound.PANELS));
@@ -191,7 +174,7 @@ final class MechanicSession extends DuoSession {
                 return;
             }
         }
-        arena.update(round);
+        arena.update(round, elapsed());
         for (Player p : alivePlayers())
             services.sidebar().update(p, title, sidebarLines(p, status()));
     }

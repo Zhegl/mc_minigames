@@ -1,14 +1,17 @@
 package me.petr1furious.potatominigames.games.duo;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 
-/** Two shared tickets. Only the owner of a pantry can supply its half of a recipe. */
+/** Both chefs commit blind. Only a finished batch can pass or fail the recipe check. */
 final class KitchenRound {
-    static final int SECONDS = 180;
+    static final int SECONDS = 240;
     static final int TARGET = 10;
-    static final int COOK = 60;
-    static final int BURN = 200;
-    static final int PANTRY_SIZE = 3;
+    static final int COOK = 80;
+    static final int BURN = 240;
+    static final int PANTRY_SIZE = 4;
+    static final int SECOND_STOVE = 500;
 
     enum Phase {
         CLOSED,
@@ -21,26 +24,49 @@ final class KitchenRound {
     enum Action {
         TOOK,
         ADDED,
+        UNDONE,
         STARTED,
         PICKED_UP,
         SERVED,
-        WRONG,
-        BUSY,
-        CLOSED,
-        NEED_PLATE,
-        DELIVER_FIRST
+        IGNORED
     }
 
-    static final class Ticket {
-        final int[][] needs = new int[2][];
-        Phase phase = Phase.CLOSED;
-        long deadline;
+    record Ingredient(int index, boolean chopped) {}
+
+    // Never expose the viewer's own recipe, matches, or the other chef's input history.
+    record Slip(
+            int number,
+            Phase phase,
+            long expires,
+            long readyAt,
+            List<Ingredient> forPartner,
+            int placed) {}
+
+    private static final class Portion {
+        final List<Ingredient> recipe;
+        final List<Ingredient> placed = new ArrayList<>(2);
+
+        Portion(List<Ingredient> recipe) {
+            this.recipe = recipe;
+        }
+
+        boolean full() {
+            return placed.size() == recipe.size();
+        }
+    }
+
+    private static final class Ticket {
+        final int number;
+        final long deadline;
+        final List<Portion> portions;
+        Phase phase = Phase.PREP;
         long readyAt;
         int carrier = -1;
 
-        int next(int side) {
-            for (int n : needs[side]) if (n >= 0) return n;
-            return -1;
+        Ticket(int number, long deadline, Portion vegetables, Portion protein) {
+            this.number = number;
+            this.deadline = deadline;
+            portions = List.of(vegetables, protein);
         }
 
         long expires() {
@@ -49,8 +75,9 @@ final class KitchenRound {
     }
 
     private final Random random;
-    final Ticket[] tickets = {new Ticket(), new Ticket()};
-    final int[] hand = {-1, -1};
+    private final Ticket[] tickets = new Ticket[2];
+    private final Ingredient[] hands = new Ingredient[2];
+    private int serial;
     int served;
     int streak;
     int best;
@@ -61,76 +88,110 @@ final class KitchenRound {
         open(0, 0);
     }
 
+    private Portion portion(boolean doublePortion) {
+        int first = random.nextInt(PANTRY_SIZE);
+        Ingredient a = new Ingredient(first, served >= 6 && random.nextBoolean());
+        if (!doublePortion) return new Portion(List.of(a));
+        int second = (first + 1 + random.nextInt(PANTRY_SIZE - 1)) % PANTRY_SIZE;
+        return new Portion(List.of(a, new Ingredient(second, served >= 6 && random.nextBoolean())));
+    }
+
     private void open(int lane, long tick) {
-        var t = tickets[lane];
-        t.phase = Phase.PREP;
-        t.deadline = tick + (served < 3 ? 40 : served < 6 ? 32 : 25) * 20L;
-        t.carrier = -1;
-        int extra = random.nextInt(2);
-        for (int side = 0; side < 2; side++) {
-            int first = random.nextInt(PANTRY_SIZE);
-            int second = (first + 1 + random.nextInt(PANTRY_SIZE - 1)) % PANTRY_SIZE;
-            t.needs[side] =
-                    served >= 6 || (served >= 3 && side == extra)
-                            ? new int[] {first, second}
-                            : new int[] {first};
-        }
+        int seconds = served < 3 ? 60 : served < 6 ? 55 : 50;
+        boolean extraVeg = random.nextBoolean();
+        tickets[lane] =
+                new Ticket(
+                        ++serial,
+                        tick + seconds * 20L,
+                        portion(served >= 6 || (served >= 3 && extraVeg)),
+                        portion(served >= 6 || (served >= 3 && !extraVeg)));
+    }
+
+    Phase phase(int lane) {
+        return tickets[lane] == null ? Phase.CLOSED : tickets[lane].phase;
+    }
+
+    Slip slip(int viewer, int lane) {
+        Ticket t = tickets[lane];
+        if (t == null) return new Slip(0, Phase.CLOSED, 0, 0, List.of(), 0);
+        return new Slip(
+                t.number,
+                t.phase,
+                t.expires(),
+                t.readyAt,
+                t.phase == Phase.PREP ? t.portions.get(1 - viewer).recipe : List.of(),
+                t.portions.get(viewer).placed.size());
+    }
+
+    Ingredient hand(int side) {
+        return hands[side];
     }
 
     int plate(int side) {
-        for (int i = 0; i < 2; i++) if (tickets[i].carrier == side) return i;
+        for (int i = 0; i < 2; i++) if (tickets[i] != null && tickets[i].carrier == side) return i;
         return -1;
     }
 
     void advance(long tick) {
-        if (tickets[1].phase == Phase.CLOSED && tick >= 400) open(1, tick);
+        if (tickets[1] == null && tick >= SECOND_STOVE) open(1, tick);
         for (int i = 0; i < 2; i++) {
             Ticket t = tickets[i];
-            if (t.phase == Phase.CLOSED) continue;
-            if (t.phase == Phase.COOKING && tick >= t.readyAt) t.phase = Phase.READY;
-            if (tick >= t.expires()) {
-                missed++;
-                streak = 0;
-                open(i, tick);
+            if (t == null) continue;
+            if (t.phase == Phase.COOKING && tick >= t.readyAt) {
+                if (t.portions.stream().allMatch(p -> p.placed.equals(p.recipe))) {
+                    t.phase = Phase.READY;
+                } else {
+                    lose(i, tick);
+                    continue;
+                }
             }
+            if (tick >= t.expires()) lose(i, tick);
         }
     }
 
-    Action take(int side, int item) {
-        if (plate(side) >= 0) return Action.DELIVER_FIRST;
-        hand[side] = item;
+    private void lose(int lane, long tick) {
+        missed++;
+        streak = 0;
+        open(lane, tick);
+    }
+
+    Action take(int side, int index, boolean chopped) {
+        if (plate(side) >= 0) return Action.IGNORED;
+        hands[side] = new Ingredient(index, chopped);
         return Action.TOOK;
     }
 
-    Action stove(int side, int lane, long tick) {
+    Action stove(int side, int lane, boolean sneak, long tick) {
         Ticket t = tickets[lane];
-        if (plate(side) >= 0) return Action.DELIVER_FIRST;
-        if (t.phase == Phase.CLOSED) return Action.CLOSED;
+        if (t == null || plate(side) >= 0) return Action.IGNORED;
         if (t.phase == Phase.READY) {
             t.carrier = side;
             t.phase = Phase.CARRIED;
-            hand[side] = -1;
+            hands[side] = null;
             return Action.PICKED_UP;
         }
-        if (t.phase != Phase.PREP) return Action.BUSY;
-        for (int i = 0; i < t.needs[side].length; i++) {
-            if (hand[side] < 0 || t.needs[side][i] != hand[side]) continue;
-            t.needs[side][i] = -1;
-            hand[side] = -1;
-            if (t.next(0) >= 0 || t.next(1) >= 0) return Action.ADDED;
-            t.phase = Phase.COOKING;
-            t.readyAt = tick + COOK;
-            return Action.STARTED;
+        if (t.phase != Phase.PREP) return Action.IGNORED;
+        Portion p = t.portions.get(side);
+        if (hands[side] == null) {
+            if (!sneak || p.placed.isEmpty()) return Action.IGNORED;
+            hands[side] = p.placed.removeLast();
+            return Action.UNDONE;
         }
-        return Action.WRONG;
+        if (p.full()) return Action.IGNORED;
+        p.placed.add(hands[side]);
+        hands[side] = null;
+        if (!t.portions.get(1 - side).full() || !p.full()) return Action.ADDED;
+        t.phase = Phase.COOKING;
+        t.readyAt = tick + COOK;
+        return Action.STARTED;
     }
 
     Action serve(int side, int lane, long tick) {
-        if (plate(side) != lane) return Action.NEED_PLATE;
+        if (plate(side) != lane) return Action.IGNORED;
         served++;
         best = Math.max(best, ++streak);
         open(lane, tick);
-        if (tickets[1].phase == Phase.CLOSED) open(1, tick);
+        if (tickets[1] == null) open(1, tick);
         return Action.SERVED;
     }
 }
