@@ -4,6 +4,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.inventory.ItemStack;
@@ -57,10 +58,15 @@ final class KitchenArena {
         return b;
     }
 
-    private ItemDisplay icon(int x, int z, Material material) {
+    // Keep the rotating item clear of both the station top and the wall behind it.
+    static Location iconLocation(Location station, BlockFace front) {
+        return station.clone().add(.5 + .35 * front.getModX(), 1 + .85, .5 + .35 * front.getModZ());
+    }
+
+    private ItemDisplay icon(Block station, BlockFace front, Material material) {
         ItemDisplay display =
                 world.spawn(
-                        new Location(world, x + .5, Y + 2.85, z + .5),
+                        iconLocation(station.getLocation(), front),
                         ItemDisplay.class,
                         d -> {
                             d.setBillboard(Display.Billboard.CENTER);
@@ -101,30 +107,33 @@ final class KitchenArena {
             }
         for (int side = 0; side < 2; side++) {
             int dir = side == 0 ? -1 : 1;
+            BlockFace towardPantry = dir < 0 ? BlockFace.WEST : BlockFace.EAST;
             for (int n = 0; n < KitchenRound.PANTRY_SIZE; n++) {
                 int z = n * 4 - 6;
                 Station supply = new Station(Kind.SUPPLY, side, n);
                 stations.put(put(dir * 8, 1, z, Material.SPRUCE_PLANKS), supply);
-                stations.put(put(dir * 8, 2, z, Material.BARREL), supply);
-                icon(dir * 8, z, ingredient(side, n));
+                Block barrel = put(dir * 8, 2, z, Material.BARREL);
+                stations.put(barrel, supply);
+                icon(barrel, towardPantry.getOppositeFace(), ingredient(side, n));
             }
             for (int lane = 0; lane < 2; lane++) {
                 int end = lane == 0 ? -1 : 1;
                 Station stove = new Station(Kind.STOVE, side, lane);
                 for (int z = 2; z <= 4; z++) {
                     stations.put(put(dir, 1, end * z, COLORS[lane]), stove);
-                    stations.put(
-                            put(dir, 2, end * z, z == 3 ? Material.SMOKER : COLORS[lane]), stove);
+                    Block top = put(dir, 2, end * z, z == 3 ? Material.SMOKER : COLORS[lane]);
+                    stations.put(top, stove);
+                    if (z == 3) icons[side][lane] = icon(top, towardPantry, Material.BOWL);
                 }
-                icons[side][lane] = icon(dir, end * 3, Material.BOWL);
                 Station counter = new Station(Kind.COUNTER, side, lane);
                 for (int x = 2; x <= 6; x++) {
                     stations.put(put(dir * x, 1, end * 10, COLORS[lane]), counter);
-                    stations.put(
-                            put(dir * x, 2, end * 10, x == 4 ? Material.GOLD_BLOCK : COLORS[lane]),
-                            counter);
+                    Block top =
+                            put(dir * x, 2, end * 10, x == 4 ? Material.GOLD_BLOCK : COLORS[lane]);
+                    stations.put(top, counter);
+                    if (x == 4)
+                        icon(top, end < 0 ? BlockFace.SOUTH : BlockFace.NORTH, Material.BELL);
                 }
-                icon(dir * 4, end * 10, Material.BELL);
             }
         }
     }

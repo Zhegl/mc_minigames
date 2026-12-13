@@ -3,18 +3,38 @@ package me.petr1furious.potatominigames.games.duo;
 import static me.petr1furious.potatominigames.games.duo.KitchenRound.Action.*;
 import static me.petr1furious.potatominigames.games.duo.KitchenRound.Phase.*;
 
+import org.bukkit.Location;
+import org.bukkit.block.BlockFace;
+
 import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
 
 public final class KitchenCheck {
     public static void main(String[] args) {
+        iconClearance();
         privateOrders();
         blindCooking();
         timedService();
         doubleRush();
         System.out.println(
                 "Kitchen private orders, blind batches, timed service and delivery passed");
+    }
+
+    private static void iconClearance() {
+        // A unit square can extend half its diagonal in any direction when facing the viewer.
+        double radius = Math.sqrt(.5);
+        for (BlockFace front :
+                List.of(BlockFace.EAST, BlockFace.WEST, BlockFace.NORTH, BlockFace.SOUTH)) {
+            Location station = new Location(null, -8, 82, 2);
+            Location icon = KitchenArena.iconLocation(station, front);
+            check(icon.getY() - radius > 83, "billboard clears station top");
+            double forward =
+                    (icon.getX() + 7.5) * front.getModX() + (icon.getZ() - 2.5) * front.getModZ();
+            check(
+                    .5 + forward > radius && forward < .5,
+                    "billboard clears wall and stays above station");
+        }
     }
 
     private static KitchenRound kitchen(int seed) {

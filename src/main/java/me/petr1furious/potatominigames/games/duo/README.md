@@ -16,7 +16,7 @@ Use chat or voice to exchange information. The game never forwards codes, recipe
 
 Use `/play duo kitchen`. Serve ten dishes in four minutes. Each chef sees **only the other chef’s recipe**. Call out the ticket color, ingredients in order and whether to chop each one. Vegetables and mushrooms are on one side, meat and fish on the other.
 
-- Right-click a supply barrel to take a whole item or sneak and right-click for a chopped one. Taking a new item replaces your current one.
+- Each barrel displays its ingredient above the lid. Right-click a supply barrel to take a whole item or sneak and right-click for a chopped one. Taking a new item replaces your current one.
 - Right-click the matching central stove to add the ingredient. Before cooking, sneak and right-click with an empty hand to undo your last addition.
 - When both portions are full, the batch cooks for four seconds. The stove accepts ingredients without checking individual steps. An incorrect batch loses the entire ticket.
 - Either chef can collect the meal within twelve seconds. Right-click the counter under the matching bell to serve before the ticket expires.
