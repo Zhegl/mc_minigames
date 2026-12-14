@@ -95,13 +95,28 @@ final class KitchenRound {
         open(0, 0);
     }
 
-    static KitchenRound[] race(long seed) {
-        return new KitchenRound[] {
-            new KitchenRound(new Random(seed), true), new KitchenRound(new Random(seed), true)
-        };
+    static KitchenRound[] forPairs(long seed, int count) {
+        if (count < 1) throw new IllegalArgumentException("No cooking pairs");
+        KitchenRound[] rounds = new KitchenRound[count];
+        for (int i = 0; i < count; i++) rounds[i] = new KitchenRound(new Random(seed), count > 1);
+        return rounds;
     }
 
-    // Compare both kitchens together, once per tick. A double finish uses the same tiebreak.
+    // Compare all kitchens at the same tick so simultaneous deliveries are resolved together.
+    static int winner(KitchenRound[] rounds) {
+        if (rounds.length == 1) return rounds[0].served >= TARGET ? 0 : -1;
+        int best = 0;
+        boolean tied = false;
+        for (int i = 1; i < rounds.length; i++) {
+            int comparison = rounds[i].compareScore(rounds[best]);
+            if (comparison > 0) {
+                best = i;
+                tied = false;
+            } else if (comparison == 0) tied = true;
+        }
+        return tied ? -1 : best;
+    }
+
     int compareScore(KitchenRound other) {
         int dishes = Integer.compare(served, other.served);
         return dishes == 0 ? Integer.compare(other.missed, missed) : dishes;

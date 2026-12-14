@@ -1,177 +1,257 @@
 package me.petr1furious.potatominigames.games.duo;
 
+import java.awt.geom.Line2D;
+import java.awt.geom.Rectangle2D;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 
-/** Each step resolves all proposed destinations before any trail changes. */
+/** Continuous arena coordinates, with (0, 0) at the centre of the middle floor block. */
 final class HotlineRound {
-    static final int EDGE = 12;
+    private static final int DUEL_EDGE = 12;
     static final int TARGET = 3;
     static final int DASHES = 2;
+    private static final double RADIUS = .25;
+    private static final double TRAIL_HIT = RADIUS + 1.0 / 16;
+    private final double limit;
 
-    enum Direction {
-        UP(0, -1),
-        RIGHT(1, 0),
-        DOWN(0, 1),
-        LEFT(-1, 0);
-        final int dx, dz;
-
-        Direction(int dx, int dz) {
-            this.dx = dx;
-            this.dz = dz;
+    record Point(double x, double z) {
+        double distance(Point p) {
+            return Math.hypot(p.x - x, p.z - z);
         }
 
-        Direction opposite() {
-            return values()[(ordinal() + 2) % 4];
-        }
-
-        static Direction fromYaw(float yaw) {
-            // Minecraft measures yaw clockwise from south, including negative and unwrapped turns.
-            return switch (Math.floorMod(Math.round((yaw % 360) / 90f), 4)) {
-                case 0 -> DOWN;
-                case 1 -> LEFT;
-                case 2 -> UP;
-                default -> RIGHT;
-            };
-        }
-    }
-
-    record Cell(int x, int z) {
-        Cell advance(Direction d) {
-            return new Cell(x + d.dx, z + d.dz);
-        }
-
-        Cell mirror() {
-            return new Cell(-x, -z);
+        double distanceSqTo(Point a, Point b) {
+            return Line2D.ptSegDistSq(a.x, a.z, b.x, b.z, x, z);
         }
     }
 
     enum Result {
         RUNNING,
-        CYAN,
-        ORANGE,
+        WIN,
         DRAW
     }
 
-    private final boolean[][] occupied = new boolean[EDGE * 2 + 1][EDGE * 2 + 1];
-    private final Cell[] heads;
-    private final Direction[] direction, queued;
-    private final int[] fuel;
-    private final boolean[] dash, lookingDown, out;
-    private Result result = Result.RUNNING;
+    private static final class Rider {
+        final List<Point> path = new ArrayList<>();
+        double yaw;
+        int fuel = DASHES, boostTicks;
+        boolean lookingDown, out;
 
-    HotlineRound(Random random) {
-        this(random, false);
+        Rider(Point spawn) {
+            path.add(spawn);
+            yaw = Math.atan2(spawn.x, -spawn.z);
+        }
+
+        Point head() {
+            return path.getLast();
+        }
+
+        Point next(double speed) {
+            if (boostTicks > 0) {
+                speed *= 2;
+                boostTicks--;
+            }
+            return new Point(head().x - Math.sin(yaw) * speed, head().z + Math.cos(yaw) * speed);
+        }
+
+        boolean hitsTrail(Point from, Point to, boolean own) {
+            // The pane immediately behind the seat touches it by design. Exempt only the
+            // last half block of its own path, measured along the line even around a bend.
+            double skip = own ? .5 : 0;
+            for (int i = path.size() - 1; i > 0; i--) {
+                Point a = path.get(i - 1), b = path.get(i);
+                if (skip > 0) {
+                    double length = a.distance(b);
+                    if (length <= skip) {
+                        skip -= length;
+                        continue;
+                    }
+                    double t = skip / length;
+                    b = new Point(b.x + (a.x - b.x) * t, b.z + (a.z - b.z) * t);
+                    skip = 0;
+                }
+                if (touches(from, to, a, b)) return true;
+            }
+            return false;
+        }
     }
 
-    HotlineRound(Random random, boolean four) {
-        heads =
-                four
-                        ? new Cell[] {
-                            new Cell(-2, 9), new Cell(2, -9), new Cell(2, 9), new Cell(-2, -9)
-                        }
-                        : new Cell[] {new Cell(0, 9), new Cell(0, -9)};
-        int count = heads.length;
-        direction = new Direction[count];
-        fuel = new int[count];
-        dash = new boolean[count];
-        lookingDown = new boolean[count];
-        out = new boolean[count];
-        for (int i = 0; i < count; i++) {
-            direction[i] = i % 2 == 0 ? Direction.UP : Direction.DOWN;
-            fuel[i] = DASHES;
-            mark(heads[i]);
+    record Block(int x, int z) {}
+
+    private final List<Block> obstacles = new ArrayList<>();
+    private final List<Rectangle2D.Double> gates = new ArrayList<>();
+    private final Rider[] riders;
+    private final int[] sides;
+    private int winner = -1;
+    private Result result = Result.RUNNING;
+    private long ticks;
+
+    static int edge(int count) {
+        return Math.max(DUEL_EDGE, Math.max(count, (int) Math.ceil(6 * Math.sqrt(count))));
+    }
+
+    HotlineRound(Random random, int[] sides) {
+        this.sides = sides.clone();
+        int count = sides.length;
+        int edge = edge(count);
+        limit = edge + .5 - RADIUS;
+        riders = new Rider[count];
+        if (count == 2) {
+            riders[0] = new Rider(new Point(0, 9));
+            riders[1] = new Rider(new Point(0, -9));
+            for (int z : new int[] {-7, 0, 7}) {
+                int x = random.nextInt(4, 10), gateZ = z + random.nextInt(-1, 2);
+                boolean horizontal = random.nextBoolean();
+                int width = horizontal ? 3 : 1, depth = horizontal ? 1 : 3;
+                addGate(x, gateZ, width, depth);
+                addGate(1 - x - width, 1 - gateZ - depth, width, depth);
+            }
+            return;
         }
-        queued = direction.clone();
-        // Each quadrant has a separate gate, with clear lanes along the centre axes.
-        for (int z : new int[] {-7, 0, 7}) {
-            Cell gate = new Cell(random.nextInt(4, 10), z + random.nextInt(-1, 2));
-            Direction axis = random.nextBoolean() ? Direction.RIGHT : Direction.DOWN;
-            for (int i = 0; i < 3; i++) {
-                mark(gate);
-                mark(gate.mirror());
-                gate = gate.advance(axis);
+        // Equally spaced starts at a common distance from the centre. Adjacent slots
+        // belong to teammates, even when the session supplies an interleaved roster.
+        int slot = 0;
+        for (int side : java.util.Arrays.stream(sides).distinct().toArray()) {
+            for (int i = 0; i < count; i++) {
+                if (sides[i] != side) continue;
+                double angle = 2 * Math.PI * slot++ / count;
+                riders[i] =
+                        new Rider(
+                                new Point(
+                                        (edge - 3) * Math.sin(angle),
+                                        (edge - 3) * Math.cos(angle)));
             }
         }
+        // Keep a clear corridor to the centre for each rider, on every randomized map.
+        for (int attempt = 0; attempt < count * 20 && gates.size() < count * 2; attempt++) {
+            int x = random.nextInt(1, edge - 2), z = random.nextInt(-edge + 2, edge - 2);
+            boolean horizontal = random.nextBoolean();
+            int dx = horizontal ? 2 : 0, dz = horizontal ? 0 : 2;
+            int oppositeX = -x - dx, oppositeZ = -z - dz;
+            if (!clear(x, z, dx, dz) || !clear(oppositeX, oppositeZ, dx, dz)) continue;
+            addGate(x, z, dx + 1, dz + 1);
+            addGate(oppositeX, oppositeZ, dx + 1, dz + 1);
+        }
     }
 
-    Cell head(int rider) {
-        return heads[rider];
+    private boolean clear(int x, int z, int dx, int dz) {
+        var buffer = new Rectangle2D.Double(x - 1.5, z - 1.5, dx + 3, dz + 3);
+        for (var gate : gates) if (buffer.intersects(gate)) return false;
+        for (var rider : riders)
+            if (buffer.intersectsLine(0, 0, rider.head().x, rider.head().z)) return false;
+        return true;
+    }
+
+    private void addGate(int x, int z, int width, int depth) {
+        for (int i = x; i < x + width; i++)
+            for (int j = z; j < z + depth; j++) obstacles.add(new Block(i, j));
+        // Expand once for swept collisions.
+        gates.add(
+                new Rectangle2D.Double(
+                        x - .5 - RADIUS, z - .5 - RADIUS, width + 2 * RADIUS, depth + 2 * RADIUS));
+    }
+
+    List<Block> obstacles() {
+        return List.copyOf(obstacles);
+    }
+
+    Point head(int rider) {
+        return riders[rider].head();
+    }
+
+    float yaw(int rider) {
+        return (float) Math.toDegrees(riders[rider].yaw);
+    }
+
+    int winner() {
+        return winner;
     }
 
     boolean out(int rider) {
-        return out[rider];
+        return riders[rider].out;
     }
 
     int fuel(int rider) {
-        return fuel[rider];
+        return riders[rider].fuel;
     }
 
-    boolean blocked(Cell cell) {
-        return Math.abs(cell.x) > EDGE
-                || Math.abs(cell.z) > EDGE
-                || occupied[cell.x + EDGE][cell.z + EDGE];
-    }
-
-    private void mark(Cell cell) {
-        occupied[cell.x + EDGE][cell.z + EDGE] = true;
-    }
-
-    static int stepTicks(long ticks) {
+    static int ticksPerBlock(long ticks) {
         return ticks < 200 ? 8 : ticks < 400 ? 6 : 4;
     }
 
-    /** A nod queues at most one dash, even if several camera updates arrive between steps. */
-    boolean aim(int rider, float yaw, float pitch) {
-        if (result != Result.RUNNING || out[rider]) return false;
-        if (pitch <= 40) lookingDown[rider] = false;
-        boolean nod = pitch >= 65 && !lookingDown[rider];
-        if (nod) lookingDown[rider] = true;
-        boolean accepted = nod && !dash[rider] && fuel[rider] > 0;
-        input(rider, Direction.fromYaw(yaw), accepted);
-        return accepted;
+    boolean aim(int index, float yaw, float pitch) {
+        Rider rider = riders[index];
+        if (result != Result.RUNNING || rider.out) return false;
+        rider.yaw = Math.toRadians(yaw % 360);
+        if (pitch <= 40) rider.lookingDown = false;
+        if (pitch < 65 || rider.lookingDown) return false;
+        rider.lookingDown = true;
+        if (rider.boostTicks > 0 || rider.fuel == 0) return false;
+        rider.boostTicks = ticksPerBlock(ticks);
+        rider.fuel--;
+        return true;
     }
 
-    void input(int rider, Direction heading, boolean boost) {
-        if (result != Result.RUNNING || out[rider]) return;
-        if (heading != null) {
-            // A glance behind cancels a pending turn without reversing the moving line.
-            queued[rider] = heading == direction[rider].opposite() ? direction[rider] : heading;
+    private boolean blocked(Point from, Point to) {
+        if (Math.abs(to.x) >= limit || Math.abs(to.z) >= limit) return true;
+        for (var gate : gates) {
+            if (gate.intersectsLine(from.x, from.z, to.x, to.z)) return true;
         }
-        if (boost && fuel[rider] > 0) dash[rider] = true;
+        return false;
+    }
+
+    private static boolean touches(Point a, Point b, Point c, Point d) {
+        double r = TRAIL_HIT;
+        if (Math.max(a.x, b.x) + r < Math.min(c.x, d.x)
+                || Math.max(c.x, d.x) + r < Math.min(a.x, b.x)
+                || Math.max(a.z, b.z) + r < Math.min(c.z, d.z)
+                || Math.max(c.z, d.z) + r < Math.min(a.z, b.z)) return false;
+        return Line2D.linesIntersect(a.x, a.z, b.x, b.z, c.x, c.z, d.x, d.z)
+                || a.distanceSqTo(c, d) <= r * r
+                || b.distanceSqTo(c, d) <= r * r
+                || c.distanceSqTo(a, b) <= r * r
+                || d.distanceSqTo(a, b) <= r * r;
+    }
+
+    // Minimise the distance between the two heads at the same instant within the tick.
+    private static boolean meet(Point a, Point b, Point c, Point d) {
+        return Line2D.ptSegDistSq(a.x - c.x, a.z - c.z, b.x - d.x, b.z - d.z, 0, 0)
+                <= 4 * RADIUS * RADIUS;
     }
 
     Result step() {
         if (result != Result.RUNNING) return result;
-        System.arraycopy(queued, 0, direction, 0, heads.length);
-        move(false);
-        if (result == Result.RUNNING) move(true);
-        return result;
-    }
+        double speed = 1.0 / ticksPerBlock(ticks++);
+        Point[] next = new Point[riders.length];
+        for (int i = 0; i < riders.length; i++) if (!riders[i].out) next[i] = riders[i].next(speed);
 
-    private void move(boolean boost) {
-        Cell[] next = new Cell[heads.length];
-        for (int i = 0; i < heads.length; i++) {
-            if (out[i] || (boost && !dash[i])) continue;
-            if (boost) {
-                fuel[i]--;
-                dash[i] = false;
-            }
-            next[i] = heads[i].advance(direction[i]);
-        }
-        // Even a three-way collision eliminates everyone involved, regardless of iteration order.
-        for (int i = 0; i < next.length; i++) {
+        // Resolve every sweep against the same snapshot before extending any line.
+        for (int i = 0; i < riders.length; i++) {
             if (next[i] == null) continue;
-            if (blocked(next[i])) out[i] = true;
-            for (int j = i + 1; j < next.length; j++)
-                if (next[i].equals(next[j])) out[i] = out[j] = true;
+            Rider rider = riders[i];
+            Point from = rider.head();
+            if (blocked(from, next[i])) rider.out = true;
+            for (Rider other : riders)
+                if (other.hitsTrail(from, next[i], other == rider)) {
+                    rider.out = true;
+                    break;
+                }
+            for (int j = i + 1; j < riders.length; j++)
+                if (next[j] != null && meet(from, next[i], riders[j].head(), next[j]))
+                    rider.out = riders[j].out = true;
         }
-        boolean cyan = false, orange = false;
-        for (int i = 0; i < next.length; i++) {
-            if (out[i]) continue;
-            if (next[i] != null) mark(heads[i] = next[i]);
-            if (i % 2 == 0) cyan = true;
-            else orange = true;
+        int survivor = -1;
+        boolean contested = false;
+        for (int i = 0; i < riders.length; i++) {
+            if (riders[i].out) continue;
+            riders[i].path.add(next[i]);
+            if (survivor >= 0 && survivor != sides[i]) contested = true;
+            survivor = sides[i];
         }
-        if (!cyan || !orange) result = cyan ? Result.CYAN : orange ? Result.ORANGE : Result.DRAW;
+        if (!contested) {
+            winner = survivor;
+            result = winner < 0 ? Result.DRAW : Result.WIN;
+        }
+        return result;
     }
 }

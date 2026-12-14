@@ -687,6 +687,7 @@ public final class GameCommands {
         return new CustomArgumentType.Converted<String, String>() {
             @Override
             public String convert(String value) throws CommandSyntaxException {
+                value = game.canonicalMode(value);
                 if (!game.modes().contains(value)) {
                     throw CommandSyntaxException.BUILT_IN_EXCEPTIONS
                             .dispatcherUnknownArgument()

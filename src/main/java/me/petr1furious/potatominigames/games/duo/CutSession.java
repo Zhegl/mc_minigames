@@ -1,11 +1,11 @@
 package me.petr1furious.potatominigames.games.duo;
 
-import static me.petr1furious.potatominigames.games.duo.CutBoard.SIZE;
-
 import me.petr1furious.potatominigames.core.game.SessionServices;
+import me.petr1furious.potatominigames.core.team.TeamColor;
 import me.petr1furious.potatominigames.i18n.I18n;
 
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -16,13 +16,17 @@ import org.bukkit.entity.Display;
 import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
 final class CutSession extends DuoSession {
     private CutBoard board;
     private final List<BlockDisplay> markers = new ArrayList<>();
-    private final long[] cueUntil = new long[4];
+    private long[] cueUntil;
+    private int[] teams;
+    private Material[] floors;
+    private int half;
     private List<UUID> runners;
 
     CutSession(SessionServices s, DuoConfig c) {
@@ -31,17 +35,29 @@ final class CutSession extends DuoSession {
 
     void buildArena() {
         runners = List.copyOf(names.keySet());
-        board = new CutBoard(random, four());
+        teams = sides();
+        cueUntil = new long[runners.size()];
+        board = new CutBoard(random, teams);
+        floors = new Material[teamCount()];
+        for (int side = 0; side < teamCount(); side++)
+            floors[side] = Material.valueOf(colorOf(side).name() + "_CONCRETE");
+        half = board.size / 2;
+        keepDisplaysLoaded(0, half + 1, half + 1);
         board.paint(this::paint);
-        for (int i = -1; i <= SIZE; i++) {
-            rim(i, -1);
-            rim(i, SIZE);
-            rim(-1, i);
-            rim(SIZE, i);
+        for (int i = -half - 1; i <= half + 1; i++) {
+            rim(i, -half - 1);
+            rim(i, half + 1);
+            rim(-half - 1, i);
+            rim(half + 1, i);
         }
-        for (int tile = 0; tile < CutBoard.AREA; tile++)
+        for (int tile = 0; tile < board.area; tile++)
             if (board.gold(tile)) {
-                Location loc = new Location(world, tile % SIZE + .27, 81.25, tile / SIZE + .27);
+                Location loc =
+                        new Location(
+                                world,
+                                tile % board.size - half + .27,
+                                81.25,
+                                tile / board.size - half + .27);
                 markers.add(
                         world.spawn(
                                 loc,
@@ -69,25 +85,27 @@ final class CutSession extends DuoSession {
     }
 
     private void paint(int tile) {
-        Material type;
-        if (board.trail(0, tile)) type = Material.DIAMOND_BLOCK;
-        else if (board.trail(1, tile)) type = Material.REDSTONE_BLOCK;
-        else if (four() && board.trail(2, tile)) type = Material.LIGHT_BLUE_CONCRETE;
-        else if (four() && board.trail(3, tile)) type = Material.ORANGE_CONCRETE;
-        else if (board.owns(0, tile)) type = Material.BLUE_CONCRETE;
-        else if (board.owns(1, tile)) type = Material.RED_CONCRETE;
-        else type = Material.SMOOTH_STONE;
-        world.getBlockAt(tile % SIZE, 80, tile / SIZE).setType(type, false);
+        world.getBlockAt(tile % board.size - half, 80, tile / board.size - half)
+                .setType(surface(tile), false);
+    }
+
+    private Material surface(int tile) {
+        for (int i = 0; i < teams.length; i++)
+            if (board.trail(i, tile)) return colorOf(teams[i]).woolMaterial();
+        for (int side = 0; side < floors.length; side++)
+            if (board.owns(side, tile)) return floors[side];
+        return Material.SMOOTH_STONE;
     }
 
     Location spawn(int i, int count) {
         int tile = board.spawn(i);
-        return new Location(
-                world, tile % SIZE + .5, 81, tile / SIZE + .5, i % 2 == 0 ? -90 : 90, 18);
+        int x = tile % board.size - half, z = tile / board.size - half;
+        float yaw = (float) Math.toDegrees(Math.atan2(x, -z));
+        return new Location(world, x + .5, 81, z + .5, yaw, 18);
     }
 
     Location viewpoint() {
-        return new Location(world, 17.5, 108, 17.5, 0, 90);
+        return new Location(world, .5, 81 + half * 1.6, .5, 0, 90);
     }
 
     double outHeight() {
@@ -103,13 +121,14 @@ final class CutSession extends DuoSession {
     }
 
     Component instructions() {
-        return I18n.tr(four() ? "duo.cut.team_instructions" : "duo.cut.instructions");
+        return I18n.tr("duo.cut.instructions");
     }
 
     private int position(Player p) {
         Location at = p.getLocation();
-        return CutBoard.cell(
-                Math.clamp(at.getBlockX(), 0, SIZE - 1), Math.clamp(at.getBlockZ(), 0, SIZE - 1));
+        return board.cell(
+                Math.clamp(at.getBlockX(), -half, half) + half,
+                Math.clamp(at.getBlockZ(), -half, half) + half);
     }
 
     void playTick(long elapsed) {
@@ -123,10 +142,11 @@ final class CutSession extends DuoSession {
             moved |= positions[i] != board.head(i);
         }
         if (moved) {
-            int[] before = {board.score(0), board.score(1)};
+            int[] before = board.scores();
             var turn = board.move(positions);
             board.paint(this::paint);
-            for (int i = 0; i < players.length; i++) feedback(players[i], i, turn, before[i % 2]);
+            for (int i = 0; i < players.length; i++)
+                feedback(players[i], i, turn, before[teams[i]]);
         }
         if (elapsed % 10 == 0) {
             for (int i = 0; i < players.length; i++) hint(players[i], i);
@@ -147,7 +167,7 @@ final class CutSession extends DuoSession {
             p.sendActionBar(I18n.tr("duo.cut.caught"));
             p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, .65f, 1.6f);
         } else if (turn.closures().get(runner)) {
-            int gain = board.score(runner % 2) - before;
+            int gain = board.score(teams[runner]) - before;
             if (gain <= 0) return;
             p.sendActionBar(I18n.tr("duo.cut.gain", gain));
             p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_BELL, .6f, 1.2f);
@@ -155,33 +175,43 @@ final class CutSession extends DuoSession {
         cueUntil[runner] = elapsed() + 24;
     }
 
+    private Component colorName(int side) {
+        TeamColor color = colorOf(side);
+        Component name = color.displayNameComponent();
+        // Keep dark names legible against the translucent black sidebar.
+        return switch (color) {
+            case BLACK, GRAY -> name.color(NamedTextColor.GRAY);
+            case BLUE -> name.color(NamedTextColor.BLUE);
+            default -> name;
+        };
+    }
+
     private void hint(Player p, int runner) {
         if (elapsed() < cueUntil[runner]) return;
         p.sendActionBar(
                 board.length(runner) == 0
-                        ? I18n.tr(runner % 2 == 0 ? "duo.cut.blue" : "duo.cut.red")
+                        ? I18n.tr("duo.cut.safe", colorName(teams[runner]))
                         : I18n.tr("duo.cut.exposed", board.length(runner)));
     }
 
     List<Component> sidebarLines(Player p, Component line) {
-        if (four())
-            return List.of(
-                    scoreLine(),
+        int[] scores = board.scores();
+        int own = names.containsKey(p.getUniqueId()) ? side(p.getUniqueId()) : -1;
+        List<Integer> ranked = new ArrayList<>();
+        for (int i = 0; i < scores.length; i++) ranked.add(i);
+        ranked.sort(Comparator.<Integer>comparingInt(i -> scores[i]).reversed());
+        List<Component> lines = new ArrayList<>();
+        for (int i : ranked) {
+            if (lines.size() >= 8 && i != own) continue;
+            lines.add(
                     I18n.tr(
-                            "duo.cut.blue_team",
-                            names.get(runners.get(0)),
-                            names.get(runners.get(2))),
-                    I18n.tr(
-                            "duo.cut.red_team",
-                            names.get(runners.get(1)),
-                            names.get(runners.get(3))),
-                    I18n.tr("duo.cut.gold", CutBoard.BONUS),
-                    line);
-        return List.of(
-                I18n.tr("duo.cut.blue_score", names.get(runners.get(0)), board.score(0)),
-                I18n.tr("duo.cut.red_score", names.get(runners.get(1)), board.score(1)),
-                I18n.tr("duo.cut.gold", CutBoard.BONUS),
-                line);
+                            i == own ? "duo.cut.own_score" : "duo.cut.team_score",
+                            colorName(i),
+                            scores[i]));
+        }
+        lines.add(I18n.tr("duo.cut.gold", CutBoard.BONUS));
+        lines.add(line);
+        return lines;
     }
 
     Component status() {
@@ -189,12 +219,11 @@ final class CutSession extends DuoSession {
     }
 
     Component scoreLine() {
-        return I18n.tr("duo.cut.score", board.score(0), board.score(1));
+        return standings(board.scores());
     }
 
     List<UUID> winners() {
-        int a = board.score(0), b = board.score(1);
-        return a == b ? List.of() : team(a > b ? 0 : 1);
+        return leaders(board.scores());
     }
 
     void cleanup() {

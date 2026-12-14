@@ -5,6 +5,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 
 import me.petr1furious.potatominigames.core.team.TeamColor;
+import me.petr1furious.potatominigames.core.team.TeamLineup;
 
 import net.kyori.adventure.text.Component;
 
@@ -105,6 +106,15 @@ public interface Minigame {
     /** Zero allows unrestricted team picks. */
     default int maxTeamSize(String mode) {
         return 0;
+    }
+
+    /** Opt into immediate, visible team assignment on joining the queue. */
+    default TeamLineup newLineup(String mode) {
+        return null;
+    }
+
+    default String canonicalMode(String mode) {
+        return mode;
     }
 
     default boolean usesTeams() {

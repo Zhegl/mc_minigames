@@ -369,7 +369,11 @@ public final class PlayCommand {
         } else {
             queue =
                     available.stream()
-                            .filter(candidate -> candidate.mode().equalsIgnoreCase(mode))
+                            .filter(
+                                    candidate ->
+                                            candidate
+                                                    .mode()
+                                                    .equalsIgnoreCase(game.canonicalMode(mode)))
                             .findFirst()
                             .orElseThrow(
                                     () ->

@@ -101,26 +101,38 @@ public final class PartyMenuMockCheck {
             check(
                     queues.queueOf(player).isEmpty() && arcade.getItem(44) == null,
                     "Leave action disappears");
-            for (var group : duo.modeGroups()) {
+            var second = server.addPlayer("Second");
+            var third = server.addPlayer("Third");
+            check(queues.queuesOf(duo).size() == 5, "One queue per game");
+            for (var mode : duo.modes()) {
                 menu.open(player, duo);
-                boolean experimental =
-                        List.of("hotline", "kitchen", "mechanic")
-                                .contains(group.modes().getFirst());
-                checkBadge(arcade.getItem(arcade.first(group.icon())), player, experimental);
-                click(menu, player, arcade.first(group.icon()));
-                var formats = player.getOpenInventory().getTopInventory();
-                checkBadge(formats.getItem(12), player, experimental);
-                checkBadge(formats.getItem(14), player, experimental);
+                boolean experimental = List.of("hotline", "kitchen", "mechanic").contains(mode);
+                checkBadge(arcade.getItem(arcade.first(duo.icon(mode))), player, experimental);
+                click(menu, player, arcade.first(duo.icon(mode)));
+                var picker = player.getOpenInventory().getTopInventory();
+                var queue = queues.queueOf(player).orElseThrow();
                 check(
-                        formats.getItem(12).getAmount() == 2
-                                && formats.getItem(14).getAmount() == 4,
-                        "Two sizes per game");
-                click(menu, player, 14);
+                        queue.mode().equals(mode)
+                                && picker.contains(Material.RED_WOOL)
+                                && picker.contains(Material.BLUE_WOOL),
+                        "Direct team picker");
+                queues.join(second, queue);
+                queues.join(third, queue);
+                boolean pair = List.of("kitchen", "mechanic").contains(mode);
+                check(queue.lineup.slot(second.getUniqueId()) == (pair ? 0 : 1), "Default pick");
                 check(
-                        queues.queueOf(player).orElseThrow().mode().equals(group.modes().getLast()),
-                        "Four-player queue");
+                        queue.lineup.slot(third.getUniqueId())
+                                == (pair ? 1 : mode.equals("bridges") ? 0 : 2),
+                        "Third pick");
+                click(menu, player, picker.first(Material.BLUE_WOOL));
+                check(queue.lineup.slot(player.getUniqueId()) == 1, "Manual change");
                 queues.leave(player);
+                queues.leave(second);
+                queues.leave(third);
             }
+            // MockBukkit gives closed views a null top inventory during menu refresh.
+            menu.open(second);
+            menu.open(third);
             menu.open(player, game);
             click(menu, player, 5);
             var allModes = player.getOpenInventory().getTopInventory();

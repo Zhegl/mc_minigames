@@ -1,7 +1,6 @@
 package me.petr1furious.potatominigames.games.duo;
 
 import static me.petr1furious.potatominigames.games.duo.HotlineRound.*;
-import static me.petr1furious.potatominigames.games.duo.HotlineRound.Direction.*;
 import static me.petr1furious.potatominigames.games.duo.HotlineRound.Result.*;
 
 import java.util.HashSet;
@@ -9,186 +8,161 @@ import java.util.Random;
 
 public final class HotlineCheck {
     public static void main(String[] args) {
+        checkSpawns();
         checkCamera();
         checkTeams();
+        checkCollisions();
+    }
+
+    private static HotlineRound heat(int... sides) {
+        return new HotlineRound(new Random(349), sides);
+    }
+
+    private static void checkSpawns() {
         var rng = new Random(724);
         var maps = new HashSet<String>();
-        for (int n = 0; n < 128; n++) {
-            var heat = new HotlineRound(rng);
-            StringBuilder shape = new StringBuilder();
-            for (int x = -EDGE; x <= EDGE; x++)
-                for (int z = -EDGE; z <= EDGE; z++) {
-                    Cell cell = new Cell(x, z);
-                    require(heat.blocked(cell) == heat.blocked(cell.mirror()), "Mirrored map");
-                    if (heat.blocked(cell)) shape.append(cell);
+        for (int count : new int[] {2, 3, 4, 5, 8, 16, 32}) {
+            int[] sides = new int[count];
+            for (int i = 0; i < count; i++) sides[i] = i % Math.min(count, 5);
+            int edge = edge(count);
+            for (int n = 0; n < 8; n++) {
+                var round = new HotlineRound(rng, sides);
+                var shape = new HashSet<>(round.obstacles());
+                for (var block : shape) {
+                    require(
+                            shape.contains(new Block(-block.x(), -block.z())),
+                            "Mirrored obstacles");
+                    require(
+                            Math.abs(block.x()) <= edge && Math.abs(block.z()) <= edge,
+                            "All gates inside arena");
                 }
-            maps.add(shape.toString());
-            heat.input(0, DOWN, false);
-            heat.input(1, UP, false);
-            for (int i = 1; i <= 8; i++) {
-                require(heat.step() == RUNNING, "Clear opening");
-                require(
-                        heat.head(0).equals(new Cell(0, 9 - i))
-                                && heat.head(0).mirror().equals(heat.head(1)),
-                        "No reversal");
+                maps.add(round.obstacles().toString());
+                for (int i = 0; i < count; i++) {
+                    var p = round.head(i);
+                    near(
+                            p.distance(new Point(0, 0)),
+                            edge - 3,
+                            "All spawns are equally far from centre");
+                    for (int j = 0; j < i; j++)
+                        require(p.distance(round.head(j)) > 3, "Separated starts");
+                    round.aim(i, round.yaw(i), 6);
+                }
+                if (count == 2) {
+                    require(
+                            round.head(0).equals(new Point(0, 9))
+                                    && round.head(1).equals(new Point(0, -9)),
+                            "Original duel starts");
+                    require(round.yaw(0) == 180 && round.yaw(1) == 0, "Start facing one another");
+                }
+                for (int tick = 0; tick < 40; tick++)
+                    require(round.step() == RUNNING, "Clear opening");
+                for (int i = 0; i < count; i++) require(!round.out(i), "Nobody spawns into a gate");
             }
-            require(heat.step() == DRAW && heat.step() == DRAW, "Head-on tie remains terminal");
         }
-        require(maps.size() > 100, "Replay variety");
-
-        var heat = new HotlineRound(rng);
-        for (int i = 0; i < 3; i++) {
-            heat.input(0, null, true);
-            heat.input(0, null, true);
-            heat.step();
-        }
-        require(
-                heat.fuel(0) == 0 && heat.head(0).z() == 4 && heat.head(1).z() == -6,
-                "No stacked or extra dashes");
-        require(
-                heat.blocked(new Cell(0, 8)) && heat.blocked(new Cell(0, 6)),
-                "Dash leaves continuous trail");
-        for (int i = 0; i < 4; i++) heat.step();
-        require(heat.step() == DRAW, "Collision after boost");
-
-        heat = new HotlineRound(rng);
-        for (int i = 0; i < 8; i++) heat.step();
-        heat.aim(1, -90, 0);
-        heat.input(0, null, true);
-        require(heat.step() == ORANGE, "Second dash cell hits fresh enemy trail");
-        require(heat.head(1).equals(new Cell(1, -1)), "Orange looks east to turn east");
-
-        heat = new HotlineRound(rng);
-        heat.step();
-        heat.input(0, RIGHT, false);
-        heat.step();
-        heat.input(0, DOWN, false);
-        heat.step();
-        heat.input(0, LEFT, false);
-        require(heat.step() == ORANGE, "Self trail is fatal");
-
-        heat = new HotlineRound(rng);
-        heat.input(0, RIGHT, false);
-        heat.input(1, LEFT, false);
-        heat.step();
-        heat.input(0, UP, false);
-        heat.step();
-        heat.input(1, DOWN, false);
-        for (int i = 0; i < 20; i++) require(heat.step() == RUNNING, "Open central corridor");
-        require(heat.step() == ORANGE, "First rider to run out of room loses");
-        require(
-                stepTicks(199) > stepTicks(200) && stepTicks(399) > stepTicks(400),
-                "Speed ramps twice");
+        require(maps.size() > 45, "New obstacles across heats");
     }
 
     private static void checkCamera() {
-        require(
-                Direction.fromYaw(-90) == RIGHT && Direction.fromYaw(90) == LEFT,
-                "East and west match Minecraft yaw");
-        require(
-                Direction.fromYaw(0) == DOWN && Direction.fromYaw(180) == UP,
-                "South and north match Minecraft yaw");
-        require(
-                Direction.fromYaw(-450) == RIGHT
-                        && Direction.fromYaw(810) == LEFT
-                        && Direction.fromYaw(-180) == UP
-                        && Direction.fromYaw(360) == DOWN,
-                "Wrapping by full turns preserves heading");
-        require(
-                Direction.fromYaw(44.9f) == DOWN
-                        && Direction.fromYaw(45.1f) == LEFT
-                        && Direction.fromYaw(-134.9f) == RIGHT
-                        && Direction.fromYaw(-135.1f) == UP,
-                "The closest cardinal direction wins");
-        var rng = new Random(903);
-        var heat = new HotlineRound(rng, true);
-        for (int rider = 0; rider < 4; rider++) {
-            heat.aim(rider, 90, 0);
-            heat.aim(rider, rider % 2 == 0 ? 0 : 180, 0);
+        var round = heat(0, 1);
+        round.aim(0, -122, 0);
+        round.aim(1, -122, 0);
+        round.step();
+        for (int rider = 0; rider < 2; rider++) {
+            Point p = round.head(rider);
+            near(
+                    p.x(),
+                    Math.sin(Math.toRadians(122)) / 8,
+                    "Both teams move eastward at an oblique angle");
+            near(
+                    p.z() - (rider == 0 ? 9 : -9),
+                    Math.cos(Math.toRadians(122)) / 8,
+                    "First-person movement each tick");
         }
-        heat.step();
-        require(
-                heat.head(0).equals(new Cell(-2, 8)) && heat.head(1).equals(new Cell(2, -8)),
-                "Looking back discards the pending turn for both teams");
-        for (int rider = 0; rider < 4; rider++) heat.aim(rider, -90, 0);
-        heat.step();
-        for (int rider = 0; rider < 4; rider++)
-            require(
-                    heat.head(rider).x() == (rider == 0 || rider == 3 ? -1 : 3),
-                    "Facing east steers every rider east");
+        round.aim(0, 180, 0);
+        double x = round.head(0).x();
+        round.step();
+        near(round.head(0).x(), x, "A turn takes effect next tick");
 
-        heat = new HotlineRound(rng);
-        require(!heat.aim(0, 180, 64.9f) && heat.aim(0, 180, 65), "Nod at exactly 65 degrees");
-        require(!heat.aim(0, 180, 90), "One acknowledgement per nod");
-        heat.step();
-        require(heat.fuel(0) == 1 && heat.head(0).z() == 7, "Nod advances two cells");
+        round = heat(0, 1);
+        require(!round.aim(0, 180, 64.9f) && round.aim(0, 180, 65), "Nod at 65 degrees");
+        require(!round.aim(0, 180, 0) && !round.aim(0, 180, 70), "No stacking during dash");
+        for (int i = 0; i < 8; i++) round.step();
+        near(round.head(0).z(), 7, "Double speed for one block time");
+        near(round.head(1).z(), -8, "No effect on other riders");
         require(
-                !heat.aim(0, 180, 80) && !heat.aim(0, 180, 40.1f) && !heat.aim(0, 180, 65),
-                "Holding down or only partly lifting cannot trigger a second dash");
-        heat.step();
-        require(heat.fuel(0) == 1 && heat.head(0).z() == 6, "A held nod advances one cell");
-        require(!heat.aim(0, 180, 40) && heat.aim(0, -90, 65), "Rearm at 40 and dash into a turn");
-        heat.step();
+                !round.aim(0, 180, 90) && !round.aim(0, 180, 40.1f) && !round.aim(0, 180, 65),
+                "Hold cannot retrigger");
+        require(!round.aim(0, 180, 40) && round.aim(0, -90, 65), "Rearm at 40 degrees");
+        round.step();
+        near(round.head(0).x(), .25, "Turn during boost");
+        for (int i = 0; i < 7; i++) round.step();
         require(
-                heat.fuel(0) == 0 && heat.head(0).equals(new Cell(2, 6)),
-                "Turn applied to both dash cells");
-        require(!heat.aim(0, -90, 0) && !heat.aim(0, -90, 70), "No charge acknowledged when empty");
-
-        heat = new HotlineRound(rng);
+                round.fuel(0) == 0 && !round.aim(0, -90, 0) && !round.aim(0, -90, 65),
+                "No third charge");
         require(
-                heat.aim(1, 0, 70) && !heat.aim(1, 0, 0) && !heat.aim(1, 0, 70),
-                "Nodding twice within a step cannot stack charges");
-        heat.step();
-        require(!heat.aim(1, 0, 70), "An unaccepted nod cannot fire on a later step");
-        require(heat.aim(0, 180, 65), "Each rider has an independent latch");
+                ticksPerBlock(199) == 8
+                        && ticksPerBlock(200) == 6
+                        && ticksPerBlock(399) == 6
+                        && ticksPerBlock(400) == 4,
+                "Speed increases twice");
     }
 
     private static void checkTeams() {
-        var rng = new Random(141);
-        for (int n = 0; n < 100; n++) {
-            var heat = new HotlineRound(rng, true);
-            for (int i = 0; i < 8; i++) {
-                require(
-                        heat.head(0).mirror().equals(heat.head(1))
-                                && heat.head(2).mirror().equals(heat.head(3)),
-                        "Each team has two mirrored riders");
-                require(heat.step() == RUNNING, "Four clear opening lanes");
-            }
-            require(heat.step() == DRAW, "Simultaneous loss of both teams draws");
+        for (int[] sides :
+                new int[][] {
+                    {0, 1, 2}, {0, 1, 0, 1}, {0, 1, 2, 0, 0, 3, 2}, {0, 1, 1, 2, 3, 4, 5, 4}
+                }) {
+            var round = heat(sides);
+            for (int i = 0; i < 12; i++) round.step();
+            for (int i = 0; i < sides.length; i++)
+                if (sides[i] != 0) round.aim(i, round.yaw(i) + 180, 0);
+            for (int i = 0; i < 5; i++) round.step();
+            require(round.step() == WIN && round.winner() == 0, "Only one side left");
+            for (int i = 0; i < sides.length; i++)
+                require(round.out(i) == (sides[i] != 0), "All remaining teammates win together");
+            require(!round.aim(0, 0, 65), "No dash after win");
         }
+        var heat = heat(1, 2, 0, 2);
+        for (int i = 0; i < 12; i++) heat.step();
+        heat.aim(1, heat.yaw(1) + 180, 0);
+        for (int i = 0; i < 6; i++)
+            require(heat.step() == RUNNING, "Losing one rider does not decide the heat");
+        require(heat.out(1) && !heat.aim(1, 0, 70), "Crashed rider cannot dash");
+        var parked = heat.head(1);
+        for (int rider : new int[] {0, 2}) heat.aim(rider, heat.yaw(rider) + 180, 0);
+        for (int i = 0; i < 5; i++) heat.step();
+        require(
+                heat.step() == WIN && heat.winner() == 2 && !heat.out(3),
+                "Nonzero team with a surviving teammate wins");
+        require(parked.equals(heat.head(1)), "Eliminated riders do not move");
+    }
 
-        var heat = new HotlineRound(rng, true);
-        heat.input(0, RIGHT, false);
-        heat.input(2, LEFT, false);
+    private static void checkCollisions() {
+        var round = heat(0, 1);
+        for (int i = 0; i < 69; i++) require(round.step() == RUNNING, "Duel approach");
         require(
-                heat.step() == RUNNING && heat.step() == ORANGE,
-                "Teammates crashing together lose to orange");
+                round.step() == DRAW && round.step() == DRAW && round.winner() == -1,
+                "Simultaneous crash remains terminal");
+        round = heat(0, 1);
+        for (int i = 0; i < 16; i++) round.step();
+        round.aim(0, 0, 0);
+        for (int i = 0; i < 3; i++) round.step();
+        require(round.out(0) && round.winner() == 1, "Reversing into your own trail crashes");
+        round = heat(0, 1);
+        round.aim(0, 0, 0);
+        for (int i = 0; i < 26; i++) round.step();
+        require(round.out(0) && round.winner() == 1, "Border crash");
+        round = heat(0, 1);
+        for (int i = 0; i < 56; i++) round.step();
+        round.aim(0, -90, 0);
+        for (int i = 0; i < 32; i++) round.step();
+        require(
+                round.out(1) && round.winner() == 0,
+                "Crossing an opponent's continuous trail crashes");
+    }
 
-        heat = new HotlineRound(rng, true);
-        heat.aim(1, 90, 65);
-        heat.aim(3, -90, 65);
-        require(heat.step() == CYAN, "Orange teammates collide during the second dash cell");
-        require(!heat.aim(0, 180, 70), "No more dashes after the heat ends");
-
-        heat = new HotlineRound(rng, true);
-        heat.input(2, LEFT, true);
-        heat.step();
-        require(
-                heat.fuel(2) == 1 && heat.fuel(0) == 2 && heat.head(2).equals(new Cell(0, 9)),
-                "Independent steering and dash reserves");
-        heat.step();
-        require(
-                heat.step() == RUNNING && heat.out(2) && !heat.out(0),
-                "Teammate trail knocks out only the rider crossing it");
-        var parked = heat.head(2);
-        require(!heat.aim(2, 180, 70), "A crashed rider cannot queue a dash");
-        for (int i = 0; i < 5; i++) require(heat.step() == RUNNING, "Remaining teammate continues");
-        require(
-                heat.head(2).equals(parked) && heat.fuel(2) == 1 && heat.blocked(parked),
-                "Eliminated riders cannot steer and their trail stays solid");
-        require(
-                heat.step() == ORANGE && heat.out(0) && heat.out(3) && !heat.out(1),
-                "Last surviving team wins");
+    private static void near(double actual, double expected, String message) {
+        require(Math.abs(actual - expected) < 1e-6, message);
     }
 
     private static void require(boolean value, String message) {

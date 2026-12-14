@@ -27,6 +27,7 @@ final class MechanicSession extends DuoSession {
     }
 
     private final List<Station> stations = new ArrayList<>();
+    private List<UUID> roster;
 
     MechanicSession(SessionServices s, DuoConfig c) {
         super(s, c, "mechanic", true);
@@ -34,9 +35,10 @@ final class MechanicSession extends DuoSession {
 
     @Override
     void buildArena() {
+        roster = List.copyOf(names.keySet());
         long seed = random.nextLong();
-        for (int i = 0; i < (four() ? 2 : 1); i++) {
-            var pair = four() ? team(i) : List.copyOf(names.keySet());
+        for (int i = 0; i < teamCount(); i++) {
+            var pair = team(i);
             int offset = i * 48;
             keepDisplaysLoaded(offset, 8, 4);
             var arena = new MechanicArena(world, offset);
@@ -48,12 +50,14 @@ final class MechanicSession extends DuoSession {
     }
 
     private Station station(Player player) {
-        return stations.get(four() ? side(player.getUniqueId()) : 0);
+        return stations.get(side(player.getUniqueId()));
     }
 
     @Override
     Location spawn(int index, int count) {
-        return stations.get(index % stations.size()).arena.spawn(index / stations.size());
+        UUID player = roster.get(index);
+        Station station = stations.get(side(player));
+        return station.arena.spawn(station.pair.indexOf(player));
     }
 
     @Override
@@ -81,51 +85,49 @@ final class MechanicSession extends DuoSession {
         return tr("instructions", MechanicRound.PANELS, MechanicRound.SECONDS / 60);
     }
 
+    private Component progress() {
+        return standings(stations.stream().mapToInt(s -> s.round.solved()).toArray());
+    }
+
+    private Component pairStatus(Station station) {
+        return tr(
+                "status",
+                station.round.solved(),
+                MechanicRound.PANELS,
+                (remainingRoundTicks() + 19) / 20);
+    }
+
     @Override
     Component status() {
-        var round = stations.getFirst().round;
-        if (four())
-            return tr(
-                    "race.status",
-                    round.solved(),
-                    stations.getLast().round.solved(),
-                    (remainingRoundTicks() + 19) / 20);
-        return tr(
-                "status", round.solved(), MechanicRound.PANELS, (remainingRoundTicks() + 19) / 20);
+        if (teamCount() > 1)
+            return tr("race.status", progress(), (remainingRoundTicks() + 19) / 20);
+        return pairStatus(stations.getFirst());
     }
 
     @Override
     Component scoreLine() {
-        var round = stations.getFirst().round;
-        if (four()) {
-            var rival = stations.getLast().round;
-            return tr(
-                    "race.score",
-                    round.solved(),
-                    round.misses(),
-                    rival.solved(),
-                    rival.misses(),
-                    (elapsed() + 19) / 20);
+        long seconds = (elapsed() + 19) / 20;
+        if (teamCount() > 1) {
+            int[] misses = stations.stream().mapToInt(s -> s.round.misses()).toArray();
+            return tr("race.score", progress(), standings(misses), seconds);
         }
-        return tr(
-                "result",
-                round.solved(),
-                MechanicRound.PANELS,
-                round.misses(),
-                (elapsed() + 19) / 20);
+        var round = stations.getFirst().round;
+        return tr("result", round.solved(), MechanicRound.PANELS, round.misses(), seconds);
     }
 
     @Override
     List<UUID> winners() {
+        if (teamCount() > 1) {
+            var rounds = stations.stream().map(Station::round).toList();
+            return leaders(MechanicRound.raceScores(rounds));
+        }
         Station first = stations.getFirst();
-        if (!four()) return first.round.won() ? first.pair : List.of();
-        int leader = first.round.raceLeader(stations.getLast().round);
-        return leader < 0 ? List.of() : stations.get(leader).pair;
+        return first.round.won() ? first.pair : List.of();
     }
 
     @Override
     void beginPlay() {
-        if (four()) say(tr("race.instructions"));
+        if (teamCount() > 1) say(tr("race.instructions"));
         for (Station station : stations) brief(station);
     }
 
@@ -181,13 +183,7 @@ final class MechanicSession extends DuoSession {
     List<Component> sidebarLines(Player p, Component line) {
         if (!names.containsKey(p.getUniqueId())) return List.of(line);
         var station = station(p);
-        if (four() && playing())
-            line =
-                    tr(
-                            "status",
-                            station.round.solved(),
-                            MechanicRound.PANELS,
-                            (remainingRoundTicks() + 19) / 20);
+        if (teamCount() > 1 && playing()) line = pairStatus(station);
         return view(station.round, station.seat(p), line);
     }
 
@@ -222,9 +218,9 @@ final class MechanicSession extends DuoSession {
             case RESET -> cue(station, tr("reset"), Sound.BLOCK_NOTE_BLOCK_BASS);
             case SWAP -> {
                 Component swap = tr("swap", round.solved(), MechanicRound.PANELS);
-                if (!four()) say(swap);
+                if (teamCount() == 1) say(swap);
                 for (Player p : partners(station)) {
-                    if (four()) p.sendMessage(swap.color(NamedTextColor.GOLD));
+                    if (teamCount() > 1) p.sendMessage(swap.color(NamedTextColor.GOLD));
                     p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, .7f, 1.5f);
                 }
                 brief(station);
@@ -236,8 +232,9 @@ final class MechanicSession extends DuoSession {
             }
         }
         arena.update(round, elapsed());
+        Component line = pairStatus(station);
         for (Player p : partners(station))
-            services.sidebar().update(p, title, sidebarLines(p, status()));
+            services.sidebar().update(p, title, view(round, station.seat(p), line));
     }
 
     private void cue(Station station, Component message, Sound sound) {

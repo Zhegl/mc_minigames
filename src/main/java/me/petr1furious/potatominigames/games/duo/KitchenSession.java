@@ -4,6 +4,7 @@ import me.petr1furious.potatominigames.core.game.SessionServices;
 import me.petr1furious.potatominigames.i18n.I18n;
 
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.JoinConfiguration;
 import net.kyori.adventure.text.format.NamedTextColor;
 
 import org.bukkit.Location;
@@ -36,10 +37,7 @@ final class KitchenSession extends DuoSession {
 
     @Override
     void buildArena() {
-        rounds =
-                four()
-                        ? KitchenRound.race(random.nextLong())
-                        : new KitchenRound[] {new KitchenRound(random)};
+        rounds = KitchenRound.forPairs(random.nextLong(), teamCount());
         for (int pair = 0; pair < rounds.length; pair++) {
             keepDisplaysLoaded(pair * KitchenArena.SPACING, 9, 11);
             var arena = new KitchenArena(world, pair);
@@ -48,9 +46,8 @@ final class KitchenSession extends DuoSession {
             for (int lane = 0; lane < 2; lane++) arena.refresh(lane, rounds[pair].phase(lane));
         }
         for (UUID id : names.keySet()) {
-            int pair = four() ? side(id) : 0;
-            int pantry = four() ? team(pair).indexOf(id) : chefs.size();
-            chefs.put(id, new Chef(pair, pantry));
+            int pair = side(id);
+            chefs.put(id, new Chef(pair, team(pair).indexOf(id)));
         }
     }
 
@@ -97,7 +94,7 @@ final class KitchenSession extends DuoSession {
 
     @Override
     Component instructions() {
-        return tr("instructions", tr(four() ? "race" : "quota", KitchenRound.TARGET));
+        return tr("instructions", tr(teamCount() > 1 ? "race" : "quota", KitchenRound.TARGET));
     }
 
     @Override
@@ -107,9 +104,7 @@ final class KitchenSession extends DuoSession {
 
     @Override
     void playTick(long elapsed) {
-        if (four()
-                && (rounds[0].served >= KitchenRound.TARGET
-                        || rounds[1].served >= KitchenRound.TARGET)) {
+        if (rounds.length > 1 && mostServed() >= KitchenRound.TARGET) {
             finish(winners());
             return;
         }
@@ -185,8 +180,11 @@ final class KitchenSession extends DuoSession {
                     if (index == 0) arena.refresh(1, round.phase(1));
                 }
                 arena.refresh(index, round.phase(index));
+                var line = status();
                 for (var viewer : alivePlayers())
-                    services.sidebar().update(viewer, title, sidebarLines(viewer, status()));
+                    if (result == KitchenRound.Action.SERVED
+                            || side(viewer.getUniqueId()) == chef.pair())
+                        services.sidebar().update(viewer, title, sidebarLines(viewer, line));
             }
             default -> {
                 p.playSound(
@@ -238,10 +236,10 @@ final class KitchenSession extends DuoSession {
         int side = chef.pantry();
         var lines = new ArrayList<Component>();
         lines.add(line);
-        if (four())
+        if (rounds.length > 1)
             lines.add(
-                    tr("your_pair", chef.pair() + 1)
-                            .color(DuoGame.COLORS.get(chef.pair()).textColor()));
+                    tr("your_pair", chef.pair() + 1, round.served, KitchenRound.TARGET)
+                            .color(colorOf(chef.pair()).textColor()));
         lines.add(tr("partner").color(NamedTextColor.YELLOW));
         for (int lane = 0; lane < 2; lane++) {
             var slip = round.slip(side, lane);
@@ -267,35 +265,42 @@ final class KitchenSession extends DuoSession {
         return lines;
     }
 
+    private int mostServed() {
+        int best = 0;
+        for (var round : rounds) best = Math.max(best, round.served);
+        return best;
+    }
+
     @Override
     Component status() {
         long seconds = (remainingRoundTicks() + 19) / 20;
-        return four()
-                ? tr("race_status", rounds[0].served, rounds[1].served, seconds)
-                : tr("status", rounds[0].served, KitchenRound.TARGET, seconds);
+        return tr(
+                rounds.length > 1 ? "race_status" : "status",
+                mostServed(),
+                KitchenRound.TARGET,
+                seconds);
     }
 
     @Override
     Component scoreLine() {
-        if (four())
-            return tr(
-                    "race_result",
-                    rounds[0].served,
-                    rounds[0].missed,
-                    rounds[1].served,
-                    rounds[1].missed);
-        var round = rounds[0];
-        return tr("result", round.served, KitchenRound.TARGET, round.best, round.missed);
+        if (rounds.length == 1) {
+            var round = rounds[0];
+            return tr("result", round.served, KitchenRound.TARGET, round.best, round.missed);
+        }
+        var scores = new ArrayList<Component>();
+        for (int i = 0; i < rounds.length; i++) {
+            var round = rounds[i];
+            scores.add(
+                    tr("race_result", i + 1, round.served, round.missed)
+                            .color(colorOf(i).textColor()));
+        }
+        return Component.join(JoinConfiguration.separator(Component.space()), scores);
     }
 
     @Override
     List<UUID> winners() {
-        if (!four())
-            return rounds[0].served >= KitchenRound.TARGET
-                    ? List.copyOf(names.keySet())
-                    : List.of();
-        int comparison = rounds[0].compareScore(rounds[1]);
-        return comparison == 0 ? List.of() : team(comparison > 0 ? 0 : 1);
+        int winner = KitchenRound.winner(rounds);
+        return winner < 0 ? List.of() : team(winner);
     }
 
     @Override

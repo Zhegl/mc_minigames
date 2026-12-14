@@ -521,8 +521,6 @@ public final class QueueMenu implements Listener {
                     meta.displayName(plain(group.title()).decorate(TextDecoration.BOLD));
                     boolean allExperimental = allExperimental(available);
                     List<Component> lore = modeLore(allExperimental);
-                    if (game.id().equals("duo"))
-                        addDescription(lore, game.description(group.modes().getFirst()));
                     for (var queue : available) {
                         lore.add(
                                 plain(
@@ -655,13 +653,18 @@ public final class QueueMenu implements Listener {
     /** The colour menu of the queue the player is in; picks last only while they stay queued. */
     public void openTeams(Player player, QueueService.Queue queue) {
         List<Entry> entries = new ArrayList<>();
-        for (TeamColor color : queue.teamColors()) {
+        int slots = queue.lineup == null ? queue.teamColors().size() : queue.lineup.slots();
+        for (int i = 0; i < slots; i++) {
+            int slot = i;
+            TeamColor color =
+                    queue.lineup == null ? queue.teamColors().get(slot) : queue.lineup.color(slot);
             entries.add(
                     new Entry(
-                            viewer -> teamIcon(queue, color, viewer),
+                            viewer -> teamIcon(queue, slot, color, viewer),
                             clicker -> {
                                 requireQueued(clicker, queue);
-                                queues.pickTeam(clicker, color);
+                                if (queue.lineup == null) queues.pickTeam(clicker, color);
+                                else queues.pickSlot(clicker, slot);
                             }));
         }
         Entry back = backFrom(queue, queue.ballots().size());
@@ -916,12 +919,10 @@ public final class QueueMenu implements Listener {
                             NamedTextColor.LIGHT_PURPLE));
         var duo = sessions.game("duo");
         if (duo == null) return;
-        var modes = queues.queuesOf(duo);
-        var groups = duo.modeGroups();
+        var groups = duo.modes();
         arcadeRow(
                 holder,
                 duo,
-                modes,
                 groups.subList(0, 3),
                 18,
                 Material.GOLDEN_SWORD,
@@ -930,7 +931,6 @@ public final class QueueMenu implements Listener {
         arcadeRow(
                 holder,
                 duo,
-                modes,
                 groups.subList(3, groups.size()),
                 27,
                 Material.TOTEM_OF_UNDYING,
@@ -941,15 +941,14 @@ public final class QueueMenu implements Listener {
     private void arcadeRow(
             Holder holder,
             Minigame game,
-            List<QueueService.Queue> queues,
-            List<Minigame.ModeGroup> groups,
+            List<String> groups,
             int row,
             Material marker,
             String label,
             NamedTextColor color) {
         for (int i = 0; i < groups.size(); i++) {
-            var group = groups.get(i);
-            if (queues.stream().noneMatch(q -> group.modes().contains(q.mode()))) continue;
+            var queue = queues.find(game, groups.get(i)).filter(QueueService.Queue::enabled);
+            if (queue.isEmpty()) continue;
             holder.entries.putIfAbsent(
                     row,
                     new Entry(
@@ -962,11 +961,7 @@ public final class QueueMenu implements Listener {
                                                             .color(NamedTextColor.GRAY))),
                             clicker -> {}));
             int slot = row + 5 - groups.size() + 2 * i;
-            holder.entries.put(
-                    slot,
-                    new Entry(
-                            viewer -> groupIcon(game, group, viewer),
-                            clicker -> openGroup(clicker, game, group)));
+            holder.entries.put(slot, queueEntry(queue.get(), false));
         }
     }
 
@@ -1178,7 +1173,6 @@ public final class QueueMenu implements Listener {
 
     private ItemStack queueIcon(QueueService.Queue queue, Player viewer, Component title) {
         ItemStack item = new ItemStack(queue.game().icon(queue.mode()));
-        if (queue.game().id().equals("duo")) item.setAmount(queue.game().minPlayers(queue.mode()));
         Optional<ActiveSession> running = queue.running();
         boolean mine = queue.contains(viewer.getUniqueId());
         item.editMeta(
@@ -1186,6 +1180,13 @@ public final class QueueMenu implements Listener {
                     meta.displayName(plain(title).decorate(TextDecoration.BOLD));
                     List<Component> lore = modeLore(queue.experimental());
                     addDescription(lore, queue.game().description(queue.mode()));
+                    if (queue.lineup != null)
+                        addDescription(
+                                lore,
+                                I18n.tr(
+                                        queue.lineup.pairs()
+                                                ? "core.menu.pair_auto"
+                                                : "core.menu.spread_auto"));
                     lore.add(Component.empty());
                     if (running.isPresent()) {
                         lore.add(
@@ -1250,10 +1251,13 @@ public final class QueueMenu implements Listener {
                     plain(
                             I18n.tr(
                                             "core.menu.your_team",
-                                            pick != null
-                                                    ? pick.displayNameComponent()
-                                                    : I18n.tr("core.menu.auto")
-                                                            .color(NamedTextColor.WHITE))
+                                            queue.lineup != null && pick != null
+                                                    ? queue.lineup.label(
+                                                            queue.lineup.slot(viewer.getUniqueId()))
+                                                    : pick != null
+                                                            ? pick.displayNameComponent()
+                                                            : I18n.tr("core.menu.auto")
+                                                                    .color(NamedTextColor.WHITE))
                                     .color(NamedTextColor.GRAY)));
             what.add(I18n.tr("core.menu.team"));
         }
@@ -1362,14 +1366,30 @@ public final class QueueMenu implements Listener {
         return item;
     }
 
-    private ItemStack teamIcon(QueueService.Queue queue, TeamColor color, Player viewer) {
+    private ItemStack teamIcon(QueueService.Queue queue, int slot, TeamColor color, Player viewer) {
         ItemStack item = new ItemStack(color.woolMaterial());
-        boolean mine = queue.teamPick(viewer.getUniqueId()) == color;
-        List<Player> pickers = queue.pickedBy(color);
+        var lineup = queue.lineup;
+        boolean mine =
+                lineup == null
+                        ? queue.teamPick(viewer.getUniqueId()) == color
+                        : lineup.slot(viewer.getUniqueId()) == slot;
+        List<Player> pickers =
+                lineup == null
+                        ? queue.pickedBy(color)
+                        : lineup.members(slot).stream()
+                                .map(Bukkit::getPlayer)
+                                .filter(Objects::nonNull)
+                                .toList();
+        boolean full = lineup != null && lineup.pairs() && pickers.size() >= 2;
+        if (lineup != null) item.setAmount(Math.clamp(pickers.size(), 1, 64));
         item.editMeta(
                 meta -> {
                     meta.displayName(
-                            plain(color.displayNameComponent()).decorate(TextDecoration.BOLD));
+                            plain(
+                                            lineup == null
+                                                    ? color.displayNameComponent()
+                                                    : lineup.label(slot))
+                                    .decorate(TextDecoration.BOLD));
                     List<Component> lore = new ArrayList<>();
                     if (pickers.isEmpty()) {
                         lore.add(
@@ -1394,11 +1414,14 @@ public final class QueueMenu implements Listener {
                     lore.add(Component.empty());
                     lore.add(
                             plain(
-                                    mine
-                                            ? I18n.tr("core.menu.team_picked")
-                                                    .color(NamedTextColor.GREEN)
-                                            : I18n.tr("core.menu.click_pick")
-                                                    .color(NamedTextColor.AQUA)));
+                                    full && !mine
+                                            ? I18n.tr("core.menu.team_full")
+                                                    .color(NamedTextColor.RED)
+                                            : mine
+                                                    ? I18n.tr("core.menu.team_picked")
+                                                            .color(NamedTextColor.GREEN)
+                                                    : I18n.tr("core.menu.click_pick")
+                                                            .color(NamedTextColor.AQUA)));
                     meta.lore(lore);
                     meta.setEnchantmentGlintOverride(mine);
                 });
@@ -1416,7 +1439,12 @@ public final class QueueMenu implements Listener {
                     List<Component> lore = new ArrayList<>();
                     lore.add(
                             plain(
-                                    I18n.tr("core.menu.auto_description")
+                                    I18n.tr(
+                                                    queue.lineup == null
+                                                            ? "core.menu.auto_description"
+                                                            : queue.lineup.pairs()
+                                                                    ? "core.menu.pair_auto"
+                                                                    : "core.menu.spread_auto")
                                             .color(NamedTextColor.GRAY)));
                     lore.add(Component.empty());
                     lore.add(
