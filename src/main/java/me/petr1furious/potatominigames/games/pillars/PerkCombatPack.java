@@ -249,6 +249,7 @@ final class PerkCombatPack implements Listener, AutoCloseable {
                     if (!perks.invulnerable(other)) {
                         other.leaveVehicle();
                         other.setVelocity(dir.clone().multiply(0.65).setY(0.25));
+                        other.setKiller(p);
                     }
                     world.playSound(point, Sound.ENTITY_GENERIC_SPLASH, 1.0f, 1.1f);
                 }
