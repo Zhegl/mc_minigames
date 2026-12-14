@@ -2160,6 +2160,7 @@ final class DuelSession implements PartyRoundSession {
     @Override
     public void onPlayerTeleport(PlayerTeleportEvent event) {
         if (internalTeleport
+                || phase == Phase.DONE
                 || !fighter(event.getPlayer())
                 || eliminated.contains(event.getPlayer().getUniqueId())) return;
         if (sumo

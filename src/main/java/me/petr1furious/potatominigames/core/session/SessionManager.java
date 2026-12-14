@@ -35,7 +35,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-/** Running games, at most one per game type. Inert for players not in a session. */
+/** Running games, at most one per session key. Inert for players not in a session. */
 public final class SessionManager {
     private final JavaPlugin plugin;
     private final PlayerStateService playerState;
@@ -127,8 +127,25 @@ public final class SessionManager {
         return points;
     }
 
-    public Optional<ActiveSession> sessionOf(Minigame game) {
-        return Optional.ofNullable(sessions.get(game.id()));
+    /** Match occupying this mode's slot, including any sibling mode that shares it. */
+    public Optional<ActiveSession> sessionOf(Minigame game, String mode) {
+        return Optional.ofNullable(sessions.get(game.sessionKey(mode)));
+    }
+
+    public List<ActiveSession> sessionsOf(Minigame game) {
+        return sessions.values().stream().filter(s -> s.game() == game).toList();
+    }
+
+    /** An unqualified administrative command must never pick an arbitrary match. */
+    public Optional<ActiveSession> singleSession(Minigame game) throws CommandFailure {
+        var matches = sessionsOf(game);
+        if (matches.size() > 1)
+            throw new CommandFailure(
+                    I18n.tr(
+                            "core.session.choose_mode",
+                            game.id(),
+                            String.join(", ", matches.stream().map(ActiveSession::mode).toList())));
+        return matches.stream().findFirst();
     }
 
     public Optional<ActiveSession> sessionOf(Player player) {
@@ -200,7 +217,8 @@ public final class SessionManager {
             boolean queued,
             Map<String, String> options)
             throws CommandFailure {
-        ActiveSession running = sessions.get(game.id());
+        String key = game.sessionKey(mode);
+        ActiveSession running = sessions.get(key);
         if (running != null) {
             throw new CommandFailure(
                     I18n.tr(
@@ -215,10 +233,7 @@ public final class SessionManager {
             ActiveSession other = byPlayer.get(player.getUniqueId());
             if (other != null && other.isParticipant(player)) {
                 throw new CommandFailure(
-                        I18n.tr(
-                                "core.session.player_busy",
-                                player.getName(),
-                                other.game().displayName()));
+                        I18n.tr("core.session.player_busy", player.getName(), other.displayName()));
             }
         }
         // Spectators of another game stop watching.
@@ -240,11 +255,11 @@ public final class SessionManager {
                         lobby,
                         new TeamService(teamRegistry),
                         new SessionWorlds(throwawayWorlds, slimeWorlds));
-        sessions.put(game.id(), session);
+        sessions.put(key, session);
         try {
             session.start(roster, teamPicks, queued);
         } catch (CommandFailure failure) {
-            sessions.remove(game.id(), session);
+            sessions.remove(key, session);
             throw failure;
         }
         for (Consumer<ActiveSession> listener : startListeners) {
@@ -254,7 +269,7 @@ public final class SessionManager {
     }
 
     void onSessionEnded(ActiveSession session, Collection<UUID> involved) {
-        sessions.remove(session.game().id(), session);
+        sessions.remove(session.game().sessionKey(session.mode()), session);
         for (UUID id : involved) {
             byPlayer.remove(id, session);
         }

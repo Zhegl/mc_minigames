@@ -51,7 +51,7 @@ public final class QueueMenu implements Listener {
 
     private enum Board {
         ARCADE,
-        TOURNAMENT,
+        ROUNDS,
         PVP
     }
 
@@ -205,7 +205,7 @@ public final class QueueMenu implements Listener {
     }
 
     private void backFromPresets(Player player, PresetGame game) {
-        if (game.id().equals("party")) openBoard(player, Board.TOURNAMENT);
+        if (game.id().equals("party")) openBoard(player, Board.ROUNDS);
         else open(player, game);
     }
 
@@ -467,13 +467,13 @@ public final class QueueMenu implements Listener {
                 switch (board) {
                     case ARCADE -> party.displayName();
                     case PVP -> party.modeGroups().getFirst().title();
-                    case TOURNAMENT -> party.modeTitle("party_games");
+                    case ROUNDS -> I18n.tr("core.menu.party.rounds");
                 };
         int size =
                 switch (board) {
                     case ARCADE -> 45;
                     case PVP -> 27;
-                    case TOURNAMENT -> 54;
+                    case ROUNDS -> 54;
                 };
         holder.inventory = Bukkit.createInventory(holder, size, I18n.render(title, player));
         render(holder, player);
@@ -553,7 +553,7 @@ public final class QueueMenu implements Listener {
             openPicks(player, mine.get());
             return;
         }
-        if (game.showModes() && sessions.sessionOf(game).isEmpty()) {
+        if (game.showModes() && sessions.sessionOf(game, game.defaultMode()).isEmpty()) {
             open(player, game);
             return;
         }
@@ -596,7 +596,7 @@ public final class QueueMenu implements Listener {
                         if (queue.game().id().equals("party")) {
                             if (group.isPresent()) openBoard(clicker, Board.PVP);
                             else if (queue.mode().equals("magic_battle")) open(clicker);
-                            else openBoard(clicker, Board.TOURNAMENT);
+                            else openBoard(clicker, Board.ARCADE);
                         } else if (group.isPresent()) openGroup(clicker, queue.game(), group.get());
                         else open(clicker, queue.game());
                     } else {
@@ -791,7 +791,8 @@ public final class QueueMenu implements Listener {
     private void populateParty(Holder holder, Player player) {
         holder.entries.clear();
         Minigame game = sessions.game("party");
-        Optional<ActiveSession> running = sessions.sessionOf(game);
+        String mode = holder.board == Board.PVP ? "pvp" : "party_games";
+        Optional<ActiveSession> running = sessions.sessionOf(game, mode);
         Map<String, QueueService.Queue> available = new LinkedHashMap<>();
         for (QueueService.Queue queue : queues.queuesOf(game)) available.put(queue.mode(), queue);
 
@@ -811,9 +812,9 @@ public final class QueueMenu implements Listener {
                                                             .color(NamedTextColor.AQUA))),
                             clicker -> {
                                 clicker.closeInventory();
-                                queues.spectate(clicker, game);
+                                queues.spectate(clicker, game, mode);
                             }));
-        } else if (holder.board == Board.TOURNAMENT && available.containsKey("party_games")) {
+        } else if (holder.board == Board.ARCADE && available.containsKey("party_games")) {
             holder.entries.put(
                     4,
                     partyEntry(
@@ -823,7 +824,7 @@ public final class QueueMenu implements Listener {
         }
 
         switch (holder.board) {
-            case TOURNAMENT -> populateTournament(holder, game, available);
+            case ROUNDS -> populateRounds(holder, game, available);
             case PVP -> {
                 var modes = game.modeGroups().getFirst().modes();
                 for (int i = 0; i < modes.size(); i++) {
@@ -843,7 +844,7 @@ public final class QueueMenu implements Listener {
                 new Entry(
                         viewer -> backIcon(),
                         clicker -> {
-                            if (holder.board == Board.TOURNAMENT) openBoard(clicker, Board.ARCADE);
+                            if (holder.board == Board.ROUNDS) openBoard(clicker, Board.ARCADE);
                             else open(clicker);
                         }));
         holder.entries.put(
@@ -886,30 +887,30 @@ public final class QueueMenu implements Listener {
 
     private void populateArcade(
             Holder holder, Minigame game, Map<String, QueueService.Queue> available) {
-        if (available.containsKey("party_games")
-                || PARTY_GROUPS.stream()
+        if (PARTY_GROUPS.stream()
                         .flatMap(group -> group.modes().stream())
-                        .anyMatch(available::containsKey))
+                        .anyMatch(available::containsKey)
+                || game instanceof PresetGame presets && !presets.presets().isEmpty())
             holder.entries.put(
-                    11,
+                    5,
                     new Entry(
                             viewer ->
                                     infoIcon(
-                                            game.icon("party_games"),
-                                            game.modeTitle("party_games")
-                                                    .color(NamedTextColor.LIGHT_PURPLE),
+                                            Material.BOOKSHELF,
+                                            I18n.tr("core.menu.party.rounds")
+                                                    .color(NamedTextColor.AQUA),
                                             List.of(
-                                                    I18n.tr("core.menu.party.tournament_hint")
+                                                    I18n.tr("core.menu.party.rounds_hint")
                                                             .color(NamedTextColor.GRAY),
                                                     I18n.tr("core.menu.click_mode")
                                                             .color(NamedTextColor.AQUA))),
-                            clicker -> openBoard(clicker, Board.TOURNAMENT)));
+                            clicker -> openBoard(clicker, Board.ROUNDS)));
         if (available.containsKey("sumo_ffa"))
             holder.entries.put(
-                    13, partyEntry(available.get("sumo_ffa"), "combat", NamedTextColor.GOLD));
+                    12, partyEntry(available.get("sumo_ffa"), "combat", NamedTextColor.GOLD));
         if (available.containsKey("gartic_phone"))
             holder.entries.put(
-                    15,
+                    14,
                     partyEntry(
                             available.get("gartic_phone"),
                             "creative",
@@ -970,7 +971,7 @@ public final class QueueMenu implements Listener {
         }
     }
 
-    private void populateTournament(
+    private void populateRounds(
             Holder holder, Minigame game, Map<String, QueueService.Queue> available) {
         if (game instanceof PresetGame presets) {
             holder.entries.put(0, presetEditorEntry(presets));
@@ -1006,7 +1007,7 @@ public final class QueueMenu implements Listener {
         return new Entry(
                 viewer -> partyQueueIcon(queue, group, color, viewer),
                 clicker -> {
-                    if (!queue.enabled() || sessions.sessionOf(queue.game()).isPresent()) return;
+                    if (!queue.enabled() || queue.running().isPresent()) return;
                     if (!queue.contains(clicker.getUniqueId())) queues.join(clicker, queue);
                     openPicks(clicker, queue);
                 });
@@ -1018,7 +1019,7 @@ public final class QueueMenu implements Listener {
         addDescription(lore, queue.game().description(queue.mode()));
         lore.add(plain(I18n.tr("core.menu.party.format." + group).color(NamedTextColor.DARK_GRAY)));
         lore.add(Component.empty());
-        if (sessions.sessionOf(queue.game()).isPresent()) {
+        if (queue.running().isPresent()) {
             lore.add(I18n.tr("core.menu.party.match_running").color(NamedTextColor.YELLOW));
             lore.add(I18n.tr("core.menu.party.spectate_above").color(NamedTextColor.GRAY));
         } else {
@@ -1038,10 +1039,7 @@ public final class QueueMenu implements Listener {
                                                 : NamedTextColor.AQUA));
             }
         }
-        Component title =
-                queue.mode().equals("party_games")
-                        ? I18n.tr("core.menu.party.tournament")
-                        : queue.game().modeTitle(queue.mode());
+        Component title = queue.game().modeTitle(queue.mode());
         ItemStack item = infoIcon(queue.game().icon(queue.mode()), title.color(color), lore);
         item.editMeta(
                 meta -> meta.setEnchantmentGlintOverride(queue.contains(viewer.getUniqueId())));
@@ -1102,7 +1100,7 @@ public final class QueueMenu implements Listener {
 
     private ItemStack gameIcon(Minigame game, Player viewer) {
         ItemStack item = new ItemStack(game.icon());
-        Optional<ActiveSession> running = sessions.sessionOf(game);
+        Optional<ActiveSession> running = sessions.sessionOf(game, game.defaultMode());
         List<QueueService.Queue> gameQueues = queues.queuesOf(game);
         boolean mine = gameQueues.stream().anyMatch(queue -> queue.contains(viewer.getUniqueId()));
         item.editMeta(
@@ -1174,7 +1172,7 @@ public final class QueueMenu implements Listener {
     private ItemStack queueIcon(QueueService.Queue queue, Player viewer, Component title) {
         ItemStack item = new ItemStack(queue.game().icon(queue.mode()));
         if (queue.game().id().equals("duo")) item.setAmount(queue.game().minPlayers(queue.mode()));
-        Optional<ActiveSession> running = sessions.sessionOf(queue.game());
+        Optional<ActiveSession> running = queue.running();
         boolean mine = queue.contains(viewer.getUniqueId());
         item.editMeta(
                 meta -> {

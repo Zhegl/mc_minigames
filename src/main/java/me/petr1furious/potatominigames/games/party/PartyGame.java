@@ -30,6 +30,13 @@ public final class PartyGame implements PresetGame {
             List.of("pvp", "pvp_ffa", "pvp_ffa_plus", "pvp_select");
 
     @Override
+    public String sessionKey(String mode) {
+        if (PVP_MODES.contains(mode)) return id() + ":pvp";
+        if ("magic_battle".equals(mode)) return id() + ":magic_battle";
+        return id();
+    }
+
+    @Override
     public boolean standaloneMode(String mode) {
         return "magic_battle".equals(mode) || PVP_MODES.contains(mode);
     }

@@ -99,11 +99,12 @@ public final class PartyMenuMockCheck {
                 queues.leave(player);
             }
             menu.open(player, game);
-            click(menu, player, 11);
+            click(menu, player, 5);
             var allModes = player.getOpenInventory().getTopInventory();
             for (var mode : game.classicModes()) {
                 boolean separate =
-                        game.modeGroups().getFirst().modes().contains(mode)
+                        mode.equals("party_games")
+                                || game.modeGroups().getFirst().modes().contains(mode)
                                 || java.util.List.of("magic_battle", "gartic_phone", "sumo_ffa")
                                         .contains(mode);
                 check(
@@ -116,7 +117,12 @@ public final class PartyMenuMockCheck {
             check(
                     player.getOpenInventory().getTopInventory().contains(Material.BRUSH),
                     "Back to Arcade");
-            click(menu, player, 11);
+            check(
+                    player.getOpenInventory().getTopInventory().getItem(4).getType()
+                                    == Material.FIREWORK_ROCKET
+                            && player.getOpenInventory().getTopInventory().getItem(5).getType()
+                                    == Material.BOOKSHELF,
+                    "Party Games and the round browser are adjacent in Arcade");
             click(menu, player, 4);
             check(
                     queues.queueOf(player).orElseThrow().mode().equals("party_games"),
@@ -133,7 +139,7 @@ public final class PartyMenuMockCheck {
                             && tournament.decide(length).equals("marathon"),
                     "Marathon click records the vote used by the queue's start decision");
             menu.open(player, game);
-            click(menu, player, 11);
+            click(menu, player, 5);
             queues.leave(player); // The view still contains an old Leave action.
             click(menu, player, 53);
             check(queues.queueOf(player).isEmpty(), "Stale leave actions tolerate lost membership");
@@ -183,6 +189,42 @@ public final class PartyMenuMockCheck {
                                     null);
             @SuppressWarnings("unchecked")
             var running = (Map<String, ActiveSession>) field(sessions, "sessions");
+            var pvp =
+                    (ActiveSession)
+                            ctor.newInstance(
+                                    plugin, sessions, game, "pvp_ffa", Map.of(), states, lobby,
+                                    null, null);
+            running.put(game.sessionKey("pvp_ffa"), pvp);
+            menu.open(player, game);
+            check(
+                    player.getOpenInventory().getTopInventory().getItem(4).getType()
+                            == Material.FIREWORK_ROCKET,
+                    "PvP leaves the tournament available");
+            click(menu, player, 4);
+            check(
+                    queues.queueOf(player).orElseThrow().mode().equals("party_games"),
+                    "Join tournament during PvP");
+            menu.open(player, game);
+            click(menu, player, 5);
+            click(menu, player, 12);
+            check(
+                    queues.queueOf(player).orElseThrow().mode().equals("sumo"),
+                    "Standalone round during PvP");
+            check(
+                    queues.find(game, "pvp_select").orElseThrow().running().orElseThrow() == pvp
+                            && queues.find(game, "magic_battle").orElseThrow().running().isEmpty(),
+                    "PvP variants share only the PvP match");
+            menu.open(player);
+            click(
+                    menu,
+                    player,
+                    player.getOpenInventory().getTopInventory().first(Material.BLAZE_ROD));
+            check(
+                    queues.queueOf(player).orElseThrow().mode().equals("magic_battle"),
+                    "Magic Battle join during PvP");
+            queues.leave(player);
+            menu.open(player, game);
+            click(menu, player, 5);
             running.put("party", active);
             server.getScheduler().performTicks(20);
             check(

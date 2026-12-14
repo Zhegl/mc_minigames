@@ -130,7 +130,7 @@ Native Paper 26.3 #249 and 26.2 #135 each passed **1,065 assertions** and logged
 `PARKOUR_SMOKE_PASS` before clean shutdown. In addition to the historical chest,
 water and rocket checks, these cover:
 
-- The Arcade → Party Games submenu, separate PvP and Magic Battle entries, all four PvP variants and back navigation.
+- Direct Party Games entry in Arcade and its neighboring round browser, separate PvP and Magic Battle entries, all four PvP variants and back navigation.
 - All fifteen native class icons, localization, foreign-player rejection, stale
   click/shift-click cancellation, drag cancellation and the localized reopen star.
 - The complete lower honey patch and native solid caps in both built lanes.

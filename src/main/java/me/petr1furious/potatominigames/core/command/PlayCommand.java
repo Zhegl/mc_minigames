@@ -360,7 +360,8 @@ public final class PlayCommand {
         }
         QueueService.Queue queue;
         if (mode == null) {
-            if (available.size() > 1 && sessions.sessionOf(game).isEmpty()) {
+            if (game.id().equals("party")
+                    || available.size() > 1 && available.getFirst().running().isEmpty()) {
                 menu.open(player, game);
                 return;
             }
@@ -444,7 +445,7 @@ public final class PlayCommand {
     }
 
     private Component line(QueueService.Queue queue) {
-        Optional<ActiveSession> running = sessions.sessionOf(queue.game());
+        Optional<ActiveSession> running = queue.running();
         Component status;
         if (running.isPresent()) {
             status = I18n.tr("core.queue.status_running");

@@ -115,64 +115,35 @@ public final class GameCommands {
         root.then(buildStart("restart", game, true));
         root.then(buildTest(game));
 
-        root.then(
+        var stop =
                 Commands.literal("stop")
                         .requires(GameCommands::isAdmin)
-                        .executes(
-                                ctx ->
-                                        run(
-                                                ctx,
-                                                c -> {
-                                                    ActiveSession session = requireOwnSession(game);
-                                                    session.stopNow(EndReason.ABORTED);
-                                                    messages.broadcast(
-                                                            I18n.tr(
-                                                                            "core.session.stopped",
-                                                                            session.displayName())
-                                                                    .color(NamedTextColor.RED));
-                                                })));
-
-        // Admin-only; players spectate through /play.
-        root.then(
-                Commands.literal("join")
-                        .requires(GameCommands::isAdmin)
-                        .executes(
-                                ctx ->
-                                        run(
-                                                ctx,
-                                                c ->
-                                                        requireOwnSession(game)
-                                                                .join(requirePlayer(c))))
-                        .then(
-                                Commands.argument("players", ArgumentTypes.players())
-                                        .executes(
-                                                ctx ->
-                                                        run(
-                                                                ctx,
-                                                                c -> {
-                                                                    ActiveSession session =
-                                                                            requireOwnSession(game);
-                                                                    for (Player target :
-                                                                            c.getArgument(
-                                                                                            "players",
-                                                                                            PlayerSelectorArgumentResolver
-                                                                                                    .class)
-                                                                                    .resolve(
-                                                                                            c
-                                                                                                    .getSource())) {
-                                                                        session.join(target);
-                                                                    }
-                                                                }))));
+                        .executes(ctx -> run(ctx, c -> stop(game, null)));
+        var join = Commands.literal("join").requires(GameCommands::isAdmin);
+        addJoinTargets(join, game, false);
+        if (game.showModes()) {
+            stop.then(
+                    activeMode(game)
+                            .executes(
+                                    ctx ->
+                                            run(
+                                                    ctx,
+                                                    c ->
+                                                            stop(
+                                                                    game,
+                                                                    c.getArgument(
+                                                                            "mode",
+                                                                            String.class)))));
+            var mode = activeMode(game);
+            addJoinTargets(mode, game, true);
+            join.then(Commands.literal("mode").then(mode));
+        }
+        root.then(stop);
+        root.then(join);
 
         root.then(
                 Commands.literal("leave")
-                        .executes(
-                                ctx ->
-                                        run(
-                                                ctx,
-                                                c ->
-                                                        requireOwnSession(game)
-                                                                .leave(requirePlayer(c))))
+                        .executes(ctx -> run(ctx, c -> leave(game, requirePlayer(c))))
                         .then(
                                 Commands.argument("players", ArgumentTypes.players())
                                         .requires(GameCommands::isAdmin)
@@ -181,8 +152,6 @@ public final class GameCommands {
                                                         run(
                                                                 ctx,
                                                                 c -> {
-                                                                    ActiveSession session =
-                                                                            requireOwnSession(game);
                                                                     for (Player target :
                                                                             c.getArgument(
                                                                                             "players",
@@ -190,9 +159,8 @@ public final class GameCommands {
                                                                                                     .class)
                                                                                     .resolve(
                                                                                             c
-                                                                                                    .getSource())) {
-                                                                        session.leave(target);
-                                                                    }
+                                                                                                    .getSource()))
+                                                                        leave(game, target);
                                                                 }))));
 
         root.then(Commands.literal("list").executes(ctx -> run(ctx, c -> sendList(c, game))));
@@ -341,14 +309,85 @@ public final class GameCommands {
         return root.build();
     }
 
-    private ActiveSession requireOwnSession(Minigame game) throws CommandFailure {
-        return sessions.sessionOf(game)
+    private ArgumentBuilder<CommandSourceStack, ?> activeMode(Minigame game) {
+        return Commands.argument("mode", modeArgument(game))
+                .suggests(
+                        Suggest.dynamic(
+                                () ->
+                                        sessions.sessionsOf(game).stream()
+                                                .map(ActiveSession::mode)
+                                                .toList()));
+    }
+
+    private ActiveSession requireOwnSession(Minigame game, String mode) throws CommandFailure {
+        var match =
+                mode == null
+                        ? sessions.singleSession(game)
+                        : sessions.sessionOf(game, mode).filter(s -> s.mode().equals(mode));
+        return match.orElseThrow(
+                () ->
+                        new CommandFailure(
+                                I18n.tr(
+                                        "core.session.no_active_game",
+                                        mode == null ? game.displayName() : game.modeTitle(mode))));
+    }
+
+    private void stop(Minigame game, String mode) throws CommandFailure {
+        var session = requireOwnSession(game, mode);
+        session.stopNow(EndReason.ABORTED);
+        messages.broadcast(
+                I18n.tr("core.session.stopped", session.displayName()).color(NamedTextColor.RED));
+    }
+
+    private void addJoinTargets(
+            ArgumentBuilder<CommandSourceStack, ?> node, Minigame game, boolean withMode) {
+        node.executes(
+                ctx ->
+                        run(
+                                ctx,
+                                c ->
+                                        requireOwnSession(
+                                                        game,
+                                                        withMode
+                                                                ? c.getArgument(
+                                                                        "mode", String.class)
+                                                                : null)
+                                                .join(requirePlayer(c))));
+        node.then(
+                Commands.argument("players", ArgumentTypes.players())
+                        .executes(
+                                ctx ->
+                                        run(
+                                                ctx,
+                                                c -> {
+                                                    var match =
+                                                            requireOwnSession(
+                                                                    game,
+                                                                    withMode
+                                                                            ? c.getArgument(
+                                                                                    "mode",
+                                                                                    String.class)
+                                                                            : null);
+                                                    for (Player target :
+                                                            c.getArgument(
+                                                                            "players",
+                                                                            PlayerSelectorArgumentResolver
+                                                                                    .class)
+                                                                    .resolve(c.getSource()))
+                                                        match.join(target);
+                                                })));
+    }
+
+    private void leave(Minigame game, Player target) throws CommandFailure {
+        sessions.sessionOf(target)
+                .filter(s -> s.game() == game)
                 .orElseThrow(
                         () ->
                                 new CommandFailure(
                                         I18n.tr(
-                                                "core.session.no_active_game",
-                                                game.displayName())));
+                                                "core.session.player_not_joined",
+                                                target.getName())))
+                .leave(target);
     }
 
     private static java.util.concurrent.CompletableFuture<
@@ -587,18 +626,21 @@ public final class GameCommands {
             StartOption option = game.startOption();
             options.put(option.key(), requireOptionValue(option, optionValue));
         }
-        var running = sessions.sessionOf(game);
-        if (restart && running.isPresent()) {
-            if (roster == null || roster.isEmpty()) {
-                roster = running.get().participants().onlinePlayers();
+        if (restart) {
+            var running =
+                    mode == null ? sessions.singleSession(game) : sessions.sessionOf(game, mode);
+            if (running.isPresent()) {
+                if (roster == null || roster.isEmpty()) {
+                    roster = running.get().participants().onlinePlayers();
+                }
+                if (mode == null) {
+                    mode = running.get().mode();
+                }
+                if (options.isEmpty()) {
+                    options.putAll(running.get().options());
+                }
+                running.get().stopNow(EndReason.ABORTED);
             }
-            if (mode == null) {
-                mode = running.get().mode();
-            }
-            if (options.isEmpty()) {
-                options.putAll(running.get().options());
-            }
-            running.get().stopNow(EndReason.ABORTED);
         }
         start(game, mode != null ? mode : game.defaultMode(), roster, options);
     }
@@ -712,7 +754,7 @@ public final class GameCommands {
 
     private void sendStatus(CommandContext<CommandSourceStack> ctx, Minigame game) {
         var sender = ctx.getSource().getSender();
-        var running = sessions.sessionOf(game);
+        var running = sessions.sessionsOf(game);
         if (running.isEmpty()) {
             sender.sendMessage(
                     I18n.tr(
@@ -736,20 +778,20 @@ public final class GameCommands {
             }
             return;
         }
-        ActiveSession session = running.get();
-        sender.sendMessage(
-                I18n.tr(
-                                "core.command.session_status",
-                                session.displayName(),
-                                session.phase().displayName(),
-                                session.participants().size(),
-                                session.spectatorIds().size())
-                        .color(NamedTextColor.GRAY));
+        for (ActiveSession session : running)
+            sender.sendMessage(
+                    I18n.tr(
+                                    "core.command.session_status",
+                                    session.displayName(),
+                                    session.phase().displayName(),
+                                    session.participants().size(),
+                                    session.spectatorIds().size())
+                            .color(NamedTextColor.GRAY));
     }
 
     private void sendList(CommandContext<CommandSourceStack> ctx, Minigame game)
             throws CommandFailure {
-        var running = sessions.sessionOf(game);
+        var running = sessions.sessionsOf(game);
         // No game running: show saved colours.
         if (running.isEmpty()) {
             if (game.usesTeams()) {
@@ -765,28 +807,34 @@ public final class GameCommands {
             }
             return;
         }
-        List<Component> names = new ArrayList<>();
-        for (Participant participant : running.get().participants().all()) {
-            NamedTextColor color =
-                    participant.team() != null
-                            ? participant.team().textColor()
-                            : NamedTextColor.WHITE;
-            Component name = Component.text(participant.name(), color);
-            if (!participant.isOnline()) {
-                name = I18n.tr("core.command.offline_name", name).color(NamedTextColor.DARK_GRAY);
+        for (ActiveSession match : running) {
+            if (running.size() > 1) ctx.getSource().getSender().sendMessage(match.displayName());
+            List<Component> names = new ArrayList<>();
+            for (Participant participant : match.participants().all()) {
+                NamedTextColor color =
+                        participant.team() != null
+                                ? participant.team().textColor()
+                                : NamedTextColor.WHITE;
+                Component name = Component.text(participant.name(), color);
+                if (!participant.isOnline()) {
+                    name =
+                            I18n.tr("core.command.offline_name", name)
+                                    .color(NamedTextColor.DARK_GRAY);
+                }
+                names.add(name);
             }
-            names.add(name);
+            ctx.getSource()
+                    .getSender()
+                    .sendMessage(
+                            I18n.tr(
+                                            "core.command.players",
+                                            names.size(),
+                                            Component.join(
+                                                    JoinConfiguration.separator(
+                                                            Component.text(", ")),
+                                                    names))
+                                    .color(NamedTextColor.GRAY));
         }
-        ctx.getSource()
-                .getSender()
-                .sendMessage(
-                        I18n.tr(
-                                        "core.command.players",
-                                        names.size(),
-                                        Component.join(
-                                                JoinConfiguration.separator(Component.text(", ")),
-                                                names))
-                                .color(NamedTextColor.GRAY));
     }
 
     private void sendPoints(CommandContext<CommandSourceStack> ctx, Minigame game) {
@@ -1046,7 +1094,7 @@ public final class GameCommands {
     }
 
     private void applyTeamChange(Minigame game, Player player, TeamColor color) {
-        sessions.sessionOf(game)
+        sessions.sessionOf(game, game.defaultMode())
                 .ifPresent(
                         session -> {
                             session.participants()
@@ -1057,7 +1105,7 @@ public final class GameCommands {
     }
 
     private void sendTeamList(CommandContext<CommandSourceStack> ctx, Minigame game) {
-        var running = sessions.sessionOf(game);
+        var running = sessions.sessionOf(game, game.defaultMode());
         if (running.isPresent()) {
             var sender = ctx.getSource().getSender();
             var byTeam = running.get().teams().byTeam();
