@@ -114,6 +114,10 @@ public final class QueueService implements Listener {
             return sessions.sessionOf(game, mode);
         }
 
+        public boolean experimental() {
+            return game.experimental(mode);
+        }
+
         public boolean enabled() {
             return enabled.get();
         }

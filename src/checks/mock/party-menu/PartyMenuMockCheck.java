@@ -2,6 +2,8 @@ package me.petr1furious.potatominigames.core.queue;
 
 import me.petr1furious.potatominigames.core.config.ConfigRegistry;
 import me.petr1furious.potatominigames.core.game.GameSession;
+import me.petr1furious.potatominigames.core.game.Minigame;
+import me.petr1furious.potatominigames.core.game.SessionServices;
 import me.petr1furious.potatominigames.core.lobby.LobbyService;
 import me.petr1furious.potatominigames.core.player.PlayerStateService;
 import me.petr1furious.potatominigames.core.session.ActiveSession;
@@ -9,16 +11,21 @@ import me.petr1furious.potatominigames.core.session.GamePhase;
 import me.petr1furious.potatominigames.core.session.SessionManager;
 import me.petr1furious.potatominigames.games.duo.DuoGame;
 import me.petr1furious.potatominigames.games.party.PartyGame;
+import me.petr1furious.potatominigames.i18n.I18n;
+
+import net.kyori.adventure.text.Component;
 
 import org.bukkit.Material;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryAction;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryType;
+import org.bukkit.inventory.ItemStack;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 
 import java.lang.reflect.Field;
+import java.util.List;
 import java.util.Map;
 
 /** Real queue membership and menu actions, using the optional Paper registry fixture. */
@@ -35,6 +42,8 @@ public final class PartyMenuMockCheck {
             sessions.registerGame(game);
             var duo = new DuoGame(configs);
             sessions.registerGame(duo);
+            var sample = new SampleGame();
+            sessions.registerGame(sample);
             var queues = new QueueService(plugin, sessions, lobby);
             queues.createQueues(configs);
             var menu = new QueueMenu(plugin, sessions, queues);
@@ -48,8 +57,16 @@ public final class PartyMenuMockCheck {
                             && main.contains(Material.IRON_SWORD)
                             && !main.contains(Material.CHERRY_BOAT),
                     "Main navigation");
+            checkBadge(main.getItem(main.first(Material.BLAZE_ROD)), player, true);
+            checkBadge(main.getItem(main.first(Material.IRON_SWORD)), player, false);
+            checkExperimental(menu, player, configs);
+            menu.open(player);
             click(menu, player, main.first(Material.IRON_SWORD));
             for (int i = 0; i < 4; i++) {
+                checkBadge(
+                        player.getOpenInventory().getTopInventory().getItem(10 + 2 * i),
+                        player,
+                        game.modeGroups().getFirst().modes().get(i).equals("pvp_ffa_plus"));
                 click(menu, player, 10 + 2 * i);
                 check(
                         queues.queueOf(player)
@@ -86,8 +103,14 @@ public final class PartyMenuMockCheck {
                     "Leave action disappears");
             for (var group : duo.modeGroups()) {
                 menu.open(player, duo);
+                boolean experimental =
+                        List.of("hotline", "kitchen", "mechanic")
+                                .contains(group.modes().getFirst());
+                checkBadge(arcade.getItem(arcade.first(group.icon())), player, experimental);
                 click(menu, player, arcade.first(group.icon()));
                 var formats = player.getOpenInventory().getTopInventory();
+                checkBadge(formats.getItem(12), player, experimental);
+                checkBadge(formats.getItem(14), player, experimental);
                 check(
                         formats.getItem(12).getAmount() == 2
                                 && formats.getItem(14).getAmount() == 4,
@@ -274,6 +297,77 @@ public final class PartyMenuMockCheck {
         } finally {
             MockBukkit.unmock();
         }
+    }
+
+    private static final class SampleGame implements Minigame {
+        public String id() {
+            return "sample";
+        }
+
+        public Component displayName() {
+            return Component.text("Sample");
+        }
+
+        public Material icon() {
+            return Material.AMETHYST_SHARD;
+        }
+
+        public List<String> modes() {
+            return List.of("preview", "stable");
+        }
+
+        public boolean experimental(String mode) {
+            return mode.equals("preview");
+        }
+
+        public GameSession createSession(SessionServices services, String mode) {
+            throw new AssertionError("Menu check started a match");
+        }
+    }
+
+    private static void checkExperimental(QueueMenu menu, PlayerMock player, ConfigRegistry configs)
+            throws Exception {
+        var main = player.getOpenInventory().getTopInventory();
+        int sample = main.first(Material.AMETHYST_SHARD);
+        var title = I18n.plain(I18n.tr("core.menu.experimental.title"), player.locale());
+        var mixed = lore(main.getItem(sample), player);
+        check(
+                !mixed.contains(title)
+                        && mixed.stream()
+                                .anyMatch(
+                                        line ->
+                                                line.contains(
+                                                        I18n.plain(
+                                                                I18n.tr(
+                                                                        "core.menu.experimental.entry",
+                                                                        "preview"),
+                                                                player.locale()))),
+                "Mixed menu flags only the preview row");
+        click(menu, player, sample);
+        var variants = player.getOpenInventory().getTopInventory();
+        checkBadge(variants.getItem(12), player, true);
+        checkBadge(variants.getItem(14), player, false);
+        configs.set("queues.sample.stable", "enabled", "false");
+        menu.open(player);
+        checkBadge(player.getOpenInventory().getTopInventory().getItem(sample), player, true);
+        configs.set("queues.sample.stable", "enabled", "true");
+    }
+
+    private static void checkBadge(ItemStack item, PlayerMock player, boolean expected) {
+        var title = I18n.plain(I18n.tr("core.menu.experimental.title"), player.locale());
+        var hint = I18n.plain(I18n.tr("core.menu.experimental.hint"), player.locale());
+        var lines = lore(item, player);
+        check(
+                expected
+                        ? lines.size() >= 2 && lines.subList(0, 2).equals(List.of(title, hint))
+                        : !lines.contains(title) && !lines.contains(hint),
+                "Unexpected experimental badge for " + item.getType() + ": " + lines);
+    }
+
+    private static List<String> lore(ItemStack item, PlayerMock player) {
+        return item.getItemMeta().lore().stream()
+                .map(line -> I18n.plain(line, player.locale()))
+                .toList();
     }
 
     private static void click(QueueMenu menu, PlayerMock player, int slot) {

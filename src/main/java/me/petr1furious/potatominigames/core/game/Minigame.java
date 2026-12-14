@@ -82,6 +82,11 @@ public interface Minigame {
         return icon();
     }
 
+    /** Show a warning on this mode's menu card. Does not affect matchmaking or scoring. */
+    default boolean experimental(String mode) {
+        return false;
+    }
+
     /** One line for the lobby menu and {@code /play}. */
     default Component description(String mode) {
         return Component.empty();

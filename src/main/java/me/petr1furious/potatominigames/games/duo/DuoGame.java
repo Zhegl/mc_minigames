@@ -110,6 +110,14 @@ public final class DuoGame implements Minigame {
         return I18n.tr("duo.menu.mode", I18n.tr("duo.menu.title." + base(mode)), minPlayers(mode));
     }
 
+    @Override
+    public boolean experimental(String mode) {
+        return switch (base(mode)) {
+            case "hotline", "kitchen", "mechanic" -> true;
+            default -> false;
+        };
+    }
+
     public Component description(String mode) {
         var hint = I18n.tr("duo.menu.hint." + base(mode));
         return minPlayers(mode) == 4 && COOP.contains(base(mode))

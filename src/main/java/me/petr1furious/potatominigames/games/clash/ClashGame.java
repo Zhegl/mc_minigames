@@ -51,6 +51,11 @@ public final class ClashGame implements Minigame {
     }
 
     @Override
+    public boolean experimental(String mode) {
+        return true;
+    }
+
+    @Override
     public Component description(String mode) {
         return I18n.tr("clash.description." + (MODE_2V2.equals(mode) ? MODE_2V2 : MODE_1V1));
     }

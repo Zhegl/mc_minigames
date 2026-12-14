@@ -33,6 +33,10 @@ Use the lobby compass, a chat **[Join]** link, or `/play <game> [mode]`. You can
 | `/play leave` | Leave a queue, match or spectator view. |
 | `/lobby` | Return to the lobby. |
 
+The lobby menu warns about possible bugs and balance issues in Magic Battle, Group PvP+, Hot Line, Kitchen, Mechanic and Dispatcher, World of Tanks, Clash Royale, PUBG and Rounds. The warning covers both two- and four-player formats where available.
+
+To flag a mode in the lobby menu, override `Minigame.experimental(String mode)` in its game class. For example, `return "example".equals(mode);` marks only the queue named `example`. Return `true` to mark all modes of a game. The default is `false`. The warning is informational and leaves queue rules and scoring unchanged.
+
 By default, the queue counts down from 60 seconds once its minimum is met, shortening to 15 if all free online players queue, or to five when enough players vote (all but one for queues of at least three; everyone otherwise). Dropping below the minimum cancels it. Disconnecting or staying AFK for five minutes leaves the queue. Map/difficulty votes precede team selection; ties use default difficulty or a random map.
 
 PvP, Magic Battle and the Party Games modes in Arcade can run simultaneously. Each player can participate in one match. Overflow players and those queued for another mode sharing the same match slot spectate with access to match chat and HUD. With `spectate.followPlayers` on, sneak to cycle through players' viewpoints; temporary respawn waits do not grant scouting. Play-by-play stays in the match; the server sees start and result announcements.
