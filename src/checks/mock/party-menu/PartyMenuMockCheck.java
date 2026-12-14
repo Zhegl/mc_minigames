@@ -6,9 +6,11 @@ import me.petr1furious.potatominigames.core.game.Minigame;
 import me.petr1furious.potatominigames.core.game.SessionServices;
 import me.petr1furious.potatominigames.core.lobby.LobbyService;
 import me.petr1furious.potatominigames.core.player.PlayerStateService;
+import me.petr1furious.potatominigames.core.score.DuelRatings;
 import me.petr1furious.potatominigames.core.session.ActiveSession;
 import me.petr1furious.potatominigames.core.session.GamePhase;
 import me.petr1furious.potatominigames.core.session.SessionManager;
+import me.petr1furious.potatominigames.games.duels.DuelsGame;
 import me.petr1furious.potatominigames.games.duo.DuoGame;
 import me.petr1furious.potatominigames.games.party.PartyGame;
 import me.petr1furious.potatominigames.i18n.I18n;
@@ -44,6 +46,12 @@ public final class PartyMenuMockCheck {
             sessions.registerGame(duo);
             var sample = new SampleGame();
             sessions.registerGame(sample);
+            var ranked =
+                    new DuelsGame(
+                            sessions,
+                            new DuelRatings(
+                                    plugin.getDataFolder().toPath().resolve("data/duels.yml")));
+            sessions.registerGame(ranked);
             var queues = new QueueService(plugin, sessions, lobby);
             queues.createQueues(configs);
             var menu = new QueueMenu(plugin, sessions, queues);
@@ -60,6 +68,32 @@ public final class PartyMenuMockCheck {
             checkBadge(main.getItem(main.first(Material.BLAZE_ROD)), player, true);
             checkBadge(main.getItem(main.first(Material.IRON_SWORD)), player, false);
             checkExperimental(menu, player, configs);
+            for (String mode : ranked.modes()) {
+                menu.open(player);
+                var root = player.getOpenInventory().getTopInventory();
+                click(menu, player, root.first(ranked.icon()));
+                var duels = player.getOpenInventory().getTopInventory();
+                int slot = duels.first(ranked.icon(mode));
+                check(slot >= 0, "Missing duel " + mode);
+                checkBadge(duels.getItem(slot), player, mode.equals("rounds"));
+                check(
+                        lore(duels.getItem(slot), player)
+                                .contains(
+                                        I18n.plain(
+                                                I18n.tr("core.duels.rating", 1200),
+                                                player.locale())),
+                        "Personal rating " + mode);
+                click(menu, player, slot);
+                var queue = queues.queueOf(player).orElseThrow();
+                check(
+                        queue.game() == ranked
+                                && queue.mode().equals(mode)
+                                && queue.minPlayers() == 2
+                                && queue.maxPlayers() == 2
+                                && queue.teamColors().isEmpty(),
+                        "Fixed ranked roster " + mode);
+                queues.leave(player);
+            }
             menu.open(player);
             click(menu, player, main.first(Material.IRON_SWORD));
             for (int i = 0; i < 4; i++) {

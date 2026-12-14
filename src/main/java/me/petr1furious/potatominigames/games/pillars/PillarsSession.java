@@ -8,6 +8,7 @@ package me.petr1furious.potatominigames.games.pillars;
 import me.petr1furious.potatominigames.core.command.CommandFailure;
 import me.petr1furious.potatominigames.core.game.EndReason;
 import me.petr1furious.potatominigames.core.game.GameSession;
+import me.petr1furious.potatominigames.core.game.RankedGame;
 import me.petr1furious.potatominigames.core.game.SessionServices;
 import me.petr1furious.potatominigames.core.player.Participant;
 import me.petr1furious.potatominigames.core.text.Summary;
@@ -281,7 +282,14 @@ final class PillarsSession implements GameSession {
         } else {
             arena = usable.get(ThreadLocalRandom.current().nextInt(usable.size()));
         }
-        world = services.worlds().cloneSlime(arena.template(), "pillars_game_" + arena.name());
+        boolean ranked = services.session().game() instanceof RankedGame;
+        world =
+                services.worlds()
+                        .cloneSlime(
+                                arena.template(),
+                                "pillars_game_"
+                                        + arena.name()
+                                        + (ranked ? "_" + UUID.randomUUID() : ""));
         applyArenaSettings();
 
         double platformHeight = config.platformHeight.get();
@@ -394,7 +402,7 @@ final class PillarsSession implements GameSession {
             }
         }
         // Set only once nothing else can fail.
-        game.setActiveSession(this);
+        game.setActiveSession(this, ranked);
         setLuckyWorld(mode.luckyBlocks.get());
         if (rules.eventMeanSeconds() > 0 || adhd != null) {
             events = new PillarsEvents(this, services, PillarsEvents.Casino.fromMode(mode.id));
@@ -1820,7 +1828,11 @@ final class PillarsSession implements GameSession {
                                 + cause.name().toLowerCase()
                                 + ")"
                                 + (winners.isEmpty() ? "" : ", winners: " + winnerNames));
-        services.session().endGame(EndReason.FINISHED);
+        services.session()
+                .finishGame(
+                        cause == Ending.LAST_STANDING && winners.size() == 1
+                                ? winners.getFirst().id
+                                : null);
     }
 
     /** NewAmazingLuckyBlocks only acts in worlds on its list (whitelist mode). */

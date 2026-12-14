@@ -350,7 +350,7 @@ abstract class DuoSession implements GameSession, Listener {
         else outcome = I18n.tr("duo.menu.team_win", teamNames(side(winners.getFirst())));
         results = List.of(outcome, scoreLine());
         for (UUID winner : winners) services.award("duo", winner, 3);
-        services.session().endGame(EndReason.FINISHED);
+        services.session().finishGame(winners.size() == 1 ? winners.getFirst() : null);
     }
 
     public final List<Component> summary() {

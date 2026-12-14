@@ -49,6 +49,14 @@ val checks by sourceSets.creating {
     runtimeClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
 }
 
+val checkDuelRatings by
+    tasks.registering(JavaExec::class) {
+        dependsOn(checks.classesTaskName)
+        classpath = checks.runtimeClasspath
+        mainClass.set("me.petr1furious.potatominigames.core.score.DuelRatingsCheck")
+    }
+tasks.check { dependsOn(checkDuelRatings) }
+
 val checkPillarsPresets by
     tasks.registering(JavaExec::class) {
         dependsOn(checks.classesTaskName)

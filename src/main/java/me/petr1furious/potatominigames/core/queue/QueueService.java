@@ -9,6 +9,7 @@ import me.petr1furious.potatominigames.core.config.PropertyBag;
 import me.petr1furious.potatominigames.core.config.PropertyCodec;
 import me.petr1furious.potatominigames.core.game.Ballot;
 import me.petr1furious.potatominigames.core.game.Minigame;
+import me.petr1furious.potatominigames.core.game.RankedGame;
 import me.petr1furious.potatominigames.core.lobby.LobbyService;
 import me.petr1furious.potatominigames.core.session.ActiveSession;
 import me.petr1furious.potatominigames.core.session.SessionManager;
@@ -99,7 +100,7 @@ public final class QueueService implements Listener {
         private Queue(Minigame game, String mode, PropertyBag bag) {
             this.game = game;
             this.mode = mode;
-            this.lineup = game.newLineup(mode);
+            this.lineup = game instanceof RankedGame ? null : game.newLineup(mode);
             this.enabled = bag.define("enabled", PropertyCodec.BOOL, true);
             this.minPlayers = bag.define("minPlayers", PropertyCodec.INT, game.minPlayers(mode));
             this.maxPlayers = bag.define("maxPlayers", PropertyCodec.INT, game.maxPlayers(mode));
@@ -130,12 +131,12 @@ public final class QueueService implements Listener {
         }
 
         public int minPlayers() {
-            return Math.max(1, minPlayers.get());
+            return game instanceof RankedGame ? 2 : Math.max(1, minPlayers.get());
         }
 
         /** 0 means no limit. */
         public int maxPlayers() {
-            return Math.max(0, maxPlayers.get());
+            return game instanceof RankedGame ? 2 : Math.max(0, maxPlayers.get());
         }
 
         public Integer countdown() {
@@ -156,7 +157,7 @@ public final class QueueService implements Listener {
 
         /** "3/16" or "3" for a queue without a maximum. */
         public String countText() {
-            return maxPlayers() > 0
+            return !(game instanceof RankedGame) && maxPlayers() > 0
                     ? members.size() + "/" + maxPlayers()
                     : String.valueOf(members.size());
         }
@@ -177,7 +178,7 @@ public final class QueueService implements Listener {
 
         /** Colours open to picks; empty for a game without teams. */
         public List<TeamColor> teamColors() {
-            return game.teamColors(mode);
+            return game instanceof RankedGame ? List.of() : game.teamColors(mode);
         }
 
         public TeamColor teamPick(UUID playerId) {
@@ -711,6 +712,8 @@ public final class QueueService implements Listener {
             throw new CommandFailure(
                     I18n.tr("core.session.already_running", running.get().displayName()));
         }
+        if (queue.game instanceof RankedGame && online(queue).size() < 2)
+            throw new CommandFailure(I18n.tr("core.duels.queue_only"));
         if (online(queue).isEmpty()) {
             throw new CommandFailure(I18n.tr("core.queue.empty"));
         }
@@ -761,6 +764,7 @@ public final class QueueService implements Listener {
                 continue;
             }
             int allowed = countdownSeconds.get();
+            if (queue.game instanceof RankedGame) allowed = Math.min(allowed, 3);
             if (everyoneFreeIsIn(queue)) {
                 allowed = Math.min(allowed, everyoneQueuedSeconds.get());
             }
@@ -804,6 +808,31 @@ public final class QueueService implements Listener {
     private void startGame(Queue queue) {
         List<Player> members = online(queue);
         int max = queue.maxPlayers();
+        if (queue.game instanceof RankedGame ranked) {
+            queue.countdown = null;
+            if (members.size() < 2) return;
+            UUID opponent =
+                    ranked.ratings()
+                            .opponent(
+                                    queue.mode, members.stream().map(Player::getUniqueId).toList());
+            List<Player> pair =
+                    List.of(
+                            members.getFirst(),
+                            members.stream()
+                                    .filter(p -> p.getUniqueId().equals(opponent))
+                                    .findFirst()
+                                    .orElseThrow());
+            pair.forEach(this::removeQuietly);
+            try {
+                sessions.start(queue.game, queue.mode, pair, Map.of(), true);
+            } catch (CommandFailure failure) {
+                for (Player member : pair) {
+                    member.sendMessage(failure.text());
+                    lobby.leaveQueue(member);
+                }
+            }
+            return;
+        }
         if (queue.lineup != null) {
             // The start listener removes participants and transfers incomplete pairs to spectators.
             // Leave the queue intact on a failed start.
@@ -984,6 +1013,7 @@ public final class QueueService implements Listener {
     }
 
     private void announceCountdown(Queue queue) {
+        if (queue.game instanceof RankedGame) return;
         Component members =
                 I18n.tr(
                                 "core.queue.countdown_members",
@@ -1028,6 +1058,11 @@ public final class QueueService implements Listener {
 
     private void showCountdown(Queue queue) {
         int seconds = queue.countdown;
+        if (queue.game instanceof RankedGame) {
+            Component matching = I18n.tr("core.duels.matching", queue.displayName(), seconds);
+            for (var member : online(queue)) member.sendActionBar(matching);
+            return;
+        }
         Component bar =
                 I18n.tr(
                                 "core.queue.countdown_bar",
@@ -1075,6 +1110,11 @@ public final class QueueService implements Listener {
      * something to pick.
      */
     private static Component memberButtons(Queue queue) {
+        if (queue.game instanceof RankedGame)
+            return button(
+                    I18n.tr("core.button.leave"),
+                    "/duels leave",
+                    I18n.tr("core.button.leave_queue"));
         var buttons =
                 Component.text()
                         .append(

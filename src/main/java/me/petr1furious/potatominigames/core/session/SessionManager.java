@@ -6,6 +6,7 @@ import me.petr1furious.potatominigames.core.config.PropertyBag;
 import me.petr1furious.potatominigames.core.config.PropertyCodec;
 import me.petr1furious.potatominigames.core.game.EndReason;
 import me.petr1furious.potatominigames.core.game.Minigame;
+import me.petr1furious.potatominigames.core.game.RankedGame;
 import me.petr1furious.potatominigames.core.lobby.LobbyService;
 import me.petr1furious.potatominigames.core.player.PlayerStateService;
 import me.petr1furious.potatominigames.core.score.PointsService;
@@ -232,6 +233,15 @@ public final class SessionManager {
             int limit)
             throws CommandFailure {
         String key = game.sessionKey(mode);
+        if (game instanceof RankedGame) {
+            if (!queued
+                    || roster.size() != 2
+                    || roster.getFirst().getUniqueId().equals(roster.getLast().getUniqueId())
+                    || options.containsKey(ActiveSession.TEST_OPTION))
+                throw new CommandFailure(I18n.tr("core.duels.queue_only"));
+            // A ranked pair never occupies the public queue or any other pair's slot.
+            key += "." + UUID.randomUUID();
+        }
         ActiveSession running = sessions.get(key);
         if (running != null) {
             throw new CommandFailure(
@@ -326,7 +336,7 @@ public final class SessionManager {
     }
 
     void onSessionEnded(ActiveSession session, Collection<UUID> involved) {
-        sessions.remove(session.game().sessionKey(session.mode()), session);
+        sessions.values().remove(session);
         for (UUID id : involved) {
             byPlayer.remove(id, session);
         }

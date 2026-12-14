@@ -51,7 +51,7 @@ public record SessionServices(
 
     /** Adds to the standings, except in a test game. */
     public void award(String gameId, java.util.UUID playerId, int delta) {
-        if (!session.isTest()) {
+        if (!session.isTest() && !(session.game() instanceof RankedGame)) {
             points.add(gameId, playerId, delta);
         }
     }

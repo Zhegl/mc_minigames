@@ -4,6 +4,7 @@ import me.petr1furious.potatominigames.core.command.CommandFailure;
 import me.petr1furious.potatominigames.core.game.EndReason;
 import me.petr1furious.potatominigames.core.game.GameSession;
 import me.petr1furious.potatominigames.core.game.Minigame;
+import me.petr1furious.potatominigames.core.game.RankedGame;
 import me.petr1furious.potatominigames.core.game.SessionServices;
 import me.petr1furious.potatominigames.core.hud.BossBarService;
 import me.petr1furious.potatominigames.core.hud.SidebarService;
@@ -274,12 +275,20 @@ public final class ActiveSession {
                                 },
                                 20L,
                                 20L);
-        messages.broadcastGlobal(
-                I18n.tr(
-                                test ? "core.session.started_test" : "core.session.started",
-                                displayName(),
-                                participants.size())
-                        .color(NamedTextColor.GREEN));
+        if (game instanceof RankedGame ranked) {
+            for (var player : participants.all())
+                messages.broadcast(
+                        I18n.tr(
+                                "core.duels.player",
+                                player.name(),
+                                ranked.ratings().get(mode, player.id()).elo()));
+        } else
+            messages.broadcastGlobal(
+                    I18n.tr(
+                                    test ? "core.session.started_test" : "core.session.started",
+                                    displayName(),
+                                    participants.size())
+                            .color(NamedTextColor.GREEN));
         messages.playSound(participants.onlinePlayers(), Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.5f);
     }
 
@@ -297,7 +306,7 @@ public final class ActiveSession {
             throw new CommandFailure(
                     I18n.tr("core.session.player_already_joined", player.getName()));
         }
-        if (!session.allowLateJoin()) {
+        if (game instanceof RankedGame || !session.allowLateJoin()) {
             throw new CommandFailure(I18n.tr("core.session.late_join_denied", player.getName()));
         }
         if (previous != null && previous != this) previous.stopSpectating(player, false);
@@ -329,6 +338,10 @@ public final class ActiveSession {
         }
         if (!participants.isParticipant(player)) {
             throw new CommandFailure(I18n.tr("core.session.player_not_joined", player.getName()));
+        }
+        if (game instanceof RankedGame) {
+            forfeit(player);
+            return;
         }
         if (phase == GamePhase.RUNNING && !session.allowLeave() && session.isInGame(player)) {
             throw new CommandFailure(I18n.tr("core.session.leave_denied", game.displayName()));
@@ -418,7 +431,26 @@ public final class ActiveSession {
         return Bukkit.getWorlds().getFirst().getSpawnLocation();
     }
 
+    private void forfeit(Player player) {
+        if (!isRunning()) return;
+        var opponent =
+                participants.all().stream()
+                        .filter(p -> !p.id().equals(player.getUniqueId()))
+                        .findFirst()
+                        .orElseThrow();
+        endGame(EndReason.ABORTED, opponent.id(), player.getName());
+    }
+
+    /** A completed match. Null is an explicit draw, distinct from a cancelled match. */
+    public void finishGame(UUID winner) {
+        endGame(EndReason.FINISHED, winner, null);
+    }
+
     public void endGame(EndReason reason) {
+        endGame(reason, null, null);
+    }
+
+    private void endGame(EndReason reason, UUID winner, String forfeited) {
         if (phase != GamePhase.RUNNING) {
             return;
         }
@@ -426,9 +458,52 @@ public final class ActiveSession {
         cancelTicker();
         session.onEnd(reason);
         summaryLines = session.summary();
-        announceResult();
+        if (game instanceof RankedGame ranked
+                && (reason == EndReason.FINISHED || forfeited != null)) {
+            duelSummary(ranked, winner, forfeited);
+        } else announceResult();
         // Next tick: restoring inside a death handler conflicts with the respawn screen.
         endingTask = plugin.getServer().getScheduler().runTask(plugin, () -> cleanup(true, false));
+    }
+
+    private void duelSummary(RankedGame ranked, UUID winner, String forfeited) {
+        var pair = List.copyOf(participants.all());
+        var first = pair.getFirst();
+        var second = pair.getLast();
+        var lines = new ArrayList<Component>();
+        if (forfeited != null) lines.add(I18n.tr("core.duels.forfeit", forfeited));
+        lines.add(
+                winner == null
+                        ? I18n.tr("core.duels.draw")
+                        : I18n.tr(
+                                "core.duels.winner",
+                                participants.find(winner).orElseThrow().name()));
+
+        try {
+            int delta = ranked.ratings().record(mode, first.id(), second.id(), winner);
+            for (var participant : pair) {
+                int change = participant == first ? delta : -delta;
+                int rating = ranked.ratings().get(mode, participant.id()).elo();
+                Component signed =
+                        Component.text(
+                                (change > 0 ? "+" : "") + change,
+                                change > 0
+                                        ? NamedTextColor.GREEN
+                                        : change < 0 ? NamedTextColor.RED : NamedTextColor.GRAY);
+                lines.add(
+                        I18n.tr(
+                                "core.duels.change",
+                                participant.name(),
+                                rating - change,
+                                rating,
+                                signed));
+            }
+        } catch (java.io.IOException | RuntimeException error) {
+            plugin.getLogger()
+                    .log(java.util.logging.Level.SEVERE, "Could not save duel ratings", error);
+            lines.add(I18n.tr("core.duels.unsaved"));
+        }
+        summaryLines = lines;
     }
 
     /** Immediate teardown from any phase. */
@@ -581,7 +656,7 @@ public final class ActiveSession {
         bossBars.hideAll();
         arena.restoreAllBorders();
         // Read before the worlds, and with them their seeds, are gone.
-        List<Long> seeds = worlds.seeds();
+        List<Long> seeds = game instanceof RankedGame ? List.of() : worlds.seeds();
         // Only after players have left them.
         worlds.destroyOwn();
         teams.detach();
@@ -607,7 +682,9 @@ public final class ActiveSession {
         participants
                 .find(player.getUniqueId())
                 .ifPresent(participant -> participant.setOnline(false));
-        if (phase != GamePhase.IDLE) {
+        if (game instanceof RankedGame) {
+            if (!Bukkit.isStopping()) forfeit(player);
+        } else if (phase != GamePhase.IDLE) {
             session.onParticipantQuit(player);
         }
     }
