@@ -1,6 +1,6 @@
 # Arcade, PvP and Magic Battle
 
-The lobby compass opens **Arcade**, **PvP** and **Magic Battle** separately. PvP contains Classic, Group PvP, Group PvP+ and Choose Kits. Arcade contains Group Sumo, Gartic Phone, [five games for two or four](../duo/README.md) and **Party Games**. At the top of Arcade, **Party Games** joins the tournament queue and opens the length vote. The bookshelf beside it opens **Individual Party Games** for single rounds and presets. The bottom row has Back, your current queue and Leave Queue. During a match the top row offers spectating.
+The lobby compass opens **Arcade**, **PvP** and **Magic Battle** separately. PvP contains Classic, Group PvP, Group PvP+ and Choose Kits. Arcade contains Group Sumo, Gartic Phone, [five team games](../duo/README.md) and **Party Games**. At the top of Arcade, **Party Games** joins the tournament queue and opens the length vote. The bookshelf beside it opens **Individual Party Games** for single rounds and presets. The bottom row has Back, your current queue and Leave Queue. During a match the top row offers spectating.
 
 The original command and queue IDs still work, including `/play party <mode>`. PvP, Magic Battle and Arcade can each host a match at the same time. All four PvP variants share one match slot. The tournament, presets, individual rounds, Group Sumo and Gartic Phone share the Arcade slot. The games under `/play duo` keep their separate slot. Starting a match sends only players waiting in that slot to spectate.
 

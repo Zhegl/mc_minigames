@@ -168,7 +168,14 @@ public final class MechanicCheck {
         for (int seed = 0; seed < 100; seed++) {
             var game = new MechanicRound(new Random(seed));
             var rival = new MechanicRound(new Random(seed));
-            check(game.raceLeader(rival) == -1, "equal scores draw");
+            var rounds = new ArrayList<MechanicRound>();
+            for (int i = 0; i < seed % 15; i++) rounds.add(new MechanicRound(new Random(seed)));
+            rounds.add(game);
+            rounds.add(rival);
+            var tied = MechanicRound.raceScores(rounds);
+            check(
+                    tied.length == rounds.size() && Arrays.stream(tied).distinct().count() == 1,
+                    "equal scores draw");
             int first = game.mechanic();
             var types = new LinkedHashSet<MechanicPanel.Kind>();
             long tick = 0;
@@ -198,8 +205,11 @@ public final class MechanicCheck {
                 check(
                         game.press(side, SUBMIT, tick + 99) == IGNORED && game.panel() == p,
                         "retain puzzle during lock");
+                int[] scores = MechanicRound.raceScores(rounds);
                 check(
-                        !rival.locked(tick) && rival.misses() == 0 && game.raceLeader(rival) == 1,
+                        !rival.locked(tick)
+                                && rival.misses() == 0
+                                && scores[scores.length - 1] > scores[scores.length - 2],
                         "errors only break panel ties, lock only applies to one pair");
                 tick += 100;
                 var manual = MechanicSession.view(game, 1 - side, Component.empty());
@@ -238,12 +248,16 @@ public final class MechanicCheck {
                 check(
                         game.press(side, SUBMIT, tick) == (panel == PANELS - 1 ? WIN : SWAP),
                         "solve " + p.kind + " " + p.display());
-                check(
-                        copy.display().equals(old)
-                                && rival.solved() == panel
-                                && game.raceLeader(rival) == 0
-                                && rival.raceLeader(game) == 1,
-                        "progress outranks mistakes, edits stay local");
+                scores = MechanicRound.raceScores(rounds);
+                check(copy.display().equals(old) && rival.solved() == panel, "edits stay local");
+                for (int i = 0; i < scores.length; i++) {
+                    if (i != scores.length - 2)
+                        check(scores[scores.length - 2] > scores[i], "progress outranks mistakes");
+                    if (i < scores.length - 2)
+                        check(
+                                rounds.get(i).solved() == 0 && rounds.get(i).misses() == 0,
+                                "idle pairs keep independent states");
+                }
                 for (int k = 0; k < keys.size(); k++)
                     check(
                             rival.press(side, keys.get(k), times.get(k)) == EDIT,
@@ -263,6 +277,6 @@ public final class MechanicCheck {
                         I18n.has("duo.mechanic." + prefix + kind.name().toLowerCase(Locale.ROOT)),
                         "panel translation " + kind);
         System.out.println(
-                "Mechanic: 100 paired matches, all 12 panel types solved from role data");
+                "Mechanic: 100 races with 2–16 pairs, all 12 panel types solved from role data");
     }
 }

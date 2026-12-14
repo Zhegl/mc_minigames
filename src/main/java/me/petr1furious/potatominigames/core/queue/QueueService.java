@@ -13,6 +13,7 @@ import me.petr1furious.potatominigames.core.lobby.LobbyService;
 import me.petr1furious.potatominigames.core.session.ActiveSession;
 import me.petr1furious.potatominigames.core.session.SessionManager;
 import me.petr1furious.potatominigames.core.team.TeamColor;
+import me.petr1furious.potatominigames.core.team.TeamLineup;
 import me.petr1furious.potatominigames.core.text.Messages;
 import me.petr1furious.potatominigames.i18n.I18n;
 
@@ -87,6 +88,7 @@ public final class QueueService implements Listener {
         private final Set<UUID> members = new LinkedHashSet<>();
         private final Set<UUID> votes = new LinkedHashSet<>();
         private final Map<UUID, TeamColor> teamPicks = new LinkedHashMap<>();
+        final TeamLineup lineup;
 
         /** Ballot key to votes; no entry means any. */
         private final Map<String, Map<UUID, String>> ballotVotes = new LinkedHashMap<>();
@@ -97,6 +99,7 @@ public final class QueueService implements Listener {
         private Queue(Minigame game, String mode, PropertyBag bag) {
             this.game = game;
             this.mode = mode;
+            this.lineup = game.newLineup(mode);
             this.enabled = bag.define("enabled", PropertyCodec.BOOL, true);
             this.minPlayers = bag.define("minPlayers", PropertyCodec.INT, game.minPlayers(mode));
             this.maxPlayers = bag.define("maxPlayers", PropertyCodec.INT, game.maxPlayers(mode));
@@ -178,12 +181,19 @@ public final class QueueService implements Listener {
         }
 
         public TeamColor teamPick(UUID playerId) {
+            if (lineup != null)
+                return lineup.slot(playerId) < 0 ? null : lineup.color(lineup.slot(playerId));
             return teamPicks.get(playerId);
         }
 
         /** Online members who picked this colour, in pick order. */
         public List<Player> pickedBy(TeamColor color) {
             List<Player> result = new ArrayList<>();
+            if (lineup != null)
+                return lineup.members(teamColors().indexOf(color)).stream()
+                        .map(Bukkit::getPlayer)
+                        .filter(Objects::nonNull)
+                        .toList();
             teamPicks.forEach(
                     (id, pick) -> {
                         Player player = Bukkit.getPlayer(id);
@@ -406,7 +416,7 @@ public final class QueueService implements Listener {
     }
 
     public Optional<Queue> find(Minigame game, String mode) {
-        return Optional.ofNullable(queues.get(game.id() + "." + mode));
+        return Optional.ofNullable(queues.get(game.id() + "." + game.canonicalMode(mode)));
     }
 
     public Optional<Queue> queueOf(Player player) {
@@ -454,6 +464,7 @@ public final class QueueService implements Listener {
         lobby.enterQueue(player);
         queue.members.add(player.getUniqueId());
         byPlayer.put(player.getUniqueId(), queue);
+        if (queue.lineup != null) queue.lineup.auto(player.getUniqueId());
 
         QUEUE.send(
                 player,
@@ -463,6 +474,7 @@ public final class QueueService implements Listener {
                                 queue.countText(),
                                 memberButtons(queue))
                         .color(NamedTextColor.GREEN));
+        if (queue.lineup != null) showSelection(queue, player);
         announce(queue, player, true);
     }
 
@@ -552,6 +564,10 @@ public final class QueueService implements Listener {
                             color.displayNameComponent(),
                             queue.displayName()));
         }
+        if (queue.lineup != null) {
+            pickSlot(player, queue.teamColors().indexOf(color));
+            return;
+        }
         if (queue.teamPicks.get(player.getUniqueId()) == color) {
             throw new CommandFailure(I18n.tr("core.queue.already_team_picked"));
         }
@@ -569,9 +585,40 @@ public final class QueueService implements Listener {
                         .color(NamedTextColor.GRAY));
     }
 
+    private void showSelection(Queue queue, Player player) {
+        QUEUE.send(
+                player,
+                I18n.tr(
+                        "core.menu.your_team",
+                        queue.lineup.label(queue.lineup.slot(player.getUniqueId()))));
+    }
+
+    void pickSlot(Player player, int slot) throws CommandFailure {
+        Queue queue = requireTeamQueue(player);
+        var lineup = queue.lineup;
+        if (lineup == null || slot < 0 || slot >= lineup.slots()) return;
+        if (lineup.slot(player.getUniqueId()) == slot) return;
+        if (!lineup.pick(player.getUniqueId(), slot))
+            throw new CommandFailure(I18n.tr("core.queue.team_full", lineup.label(slot)));
+        touch(player);
+        announcePick(
+                queue,
+                I18n.tr(
+                                "core.queue.team_picked",
+                                Component.text(player.getName(), NamedTextColor.AQUA),
+                                lineup.label(slot))
+                        .color(NamedTextColor.GRAY));
+    }
+
     /** Back to auto-balancing. */
     public void clearTeamPick(Player player) throws CommandFailure {
         Queue queue = requireTeamQueue(player);
+        if (queue.lineup != null) {
+            queue.lineup.auto(player.getUniqueId());
+            touch(player);
+            showSelection(queue, player);
+            return;
+        }
         if (queue.teamPicks.remove(player.getUniqueId()) == null) {
             throw new CommandFailure(I18n.tr("core.queue.no_team_picked"));
         }
@@ -667,7 +714,13 @@ public final class QueueService implements Listener {
         if (online(queue).isEmpty()) {
             throw new CommandFailure(I18n.tr("core.queue.empty"));
         }
+        if (queue.lineup != null && !queue.lineup.ready())
+            throw new CommandFailure(waitingForTeams(queue));
         startGame(queue);
+    }
+
+    private static Component waitingForTeams(Queue queue) {
+        return I18n.tr(queue.lineup.pairs() ? "core.queue.need_pair" : "core.queue.need_sides");
     }
 
     private void tick() {
@@ -701,6 +754,12 @@ public final class QueueService implements Listener {
                 continue;
             }
 
+            if (queue.lineup != null && !queue.lineup.ready()) {
+                queue.countdown = null;
+                var waiting = waitingForTeams(queue);
+                for (Player member : online(queue)) member.sendActionBar(waiting);
+                continue;
+            }
             int allowed = countdownSeconds.get();
             if (everyoneFreeIsIn(queue)) {
                 allowed = Math.min(allowed, everyoneQueuedSeconds.get());
@@ -745,6 +804,25 @@ public final class QueueService implements Listener {
     private void startGame(Queue queue) {
         List<Player> members = online(queue);
         int max = queue.maxPlayers();
+        if (queue.lineup != null) {
+            // The start listener removes participants and transfers incomplete pairs to spectators.
+            // Leave the queue intact on a failed start.
+            try {
+                sessions.start(
+                        queue.game,
+                        queue.mode,
+                        members,
+                        Map.of(),
+                        true,
+                        Map.of(),
+                        queue.lineup,
+                        max);
+            } catch (CommandFailure failure) {
+                for (Player member : members) member.sendMessage(failure.text());
+                queue.countdown = countdownSeconds.get();
+            }
+            return;
+        }
         List<Player> roster = max > 0 && members.size() > max ? members.subList(0, max) : members;
         roster = List.copyOf(roster);
         Map<UUID, TeamColor> picks = new LinkedHashMap<>();
@@ -813,7 +891,13 @@ public final class QueueService implements Listener {
     }
 
     private void moveToSpectators(Queue queue, ActiveSession session) {
-        for (Player player : online(queue)) {
+        var waiting = online(queue);
+        if (queue.lineup != null && queue.lineup.pairs()) {
+            for (Player player : waiting)
+                if (queue.lineup.members(queue.lineup.slot(player.getUniqueId())).size() == 1)
+                    QUEUE.send(player, I18n.tr("core.queue.unpaired"));
+        }
+        for (Player player : waiting) {
             removeQuietly(player);
             try {
                 session.spectate(player);
@@ -837,6 +921,7 @@ public final class QueueService implements Listener {
         queue.members.remove(player.getUniqueId());
         queue.votes.remove(player.getUniqueId());
         queue.teamPicks.remove(player.getUniqueId());
+        if (queue.lineup != null) queue.lineup.remove(player.getUniqueId());
         for (Map<UUID, String> votes : queue.ballotVotes.values()) {
             votes.remove(player.getUniqueId());
         }

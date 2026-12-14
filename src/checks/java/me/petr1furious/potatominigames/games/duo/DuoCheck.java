@@ -15,46 +15,48 @@ public final class DuoCheck {
 
     public static void main(String[] args) {
         var game = new DuoGame();
-        var groups = game.modeGroups();
-        require(game.id().equals("duo") && game.showModes(), "Main menu category");
-        require(groups.size() == 5, "Five Arcade games");
-        var ordered = DuoSession.balanced(List.of(1, 2, 3, 4), n -> n >= 3, n -> 0);
-        require(
-                ordered.equals(List.of(3, 1, 4, 2)),
-                "Both explicit picks reserved even when auto players join first");
-        for (int mask = 0; mask < 16; mask++) {
-            int bits = mask;
-            var seats = DuoSession.balanced(List.of(0, 1, 2, 3), n -> false, n -> (bits >> n) & 1);
-            require(new HashSet<>(seats).size() == 4, "No overlapping participants");
-            if (Integer.bitCount(bits) == 2)
-                for (int i = 0; i < 4; i++)
-                    require(((bits >> seats.get(i)) & 1) == i % 2, "Valid team selections honored");
-        }
-        require(
-                game.modes().equals(groups.stream().flatMap(g -> g.modes().stream()).toList()),
-                "Every queue has a menu entry");
+        require(game.modes().size() == 5 && game.modeGroups().isEmpty(), "Five direct queues");
+        var players =
+                java.util.stream.IntStream.range(0, 41)
+                        .mapToObj(n -> new java.util.UUID(0, n))
+                        .toList();
         var icons = new HashSet<Material>();
         for (String mode : game.modes()) {
-            int size = mode.endsWith("_4") ? 4 : 2;
+            boolean coop = List.of("kitchen", "mechanic").contains(mode);
+            boolean bridges = mode.equals("bridges");
+            var teams = game.newLineup(mode);
             require(
-                    game.minPlayers(mode) == size
-                            && game.maxPlayers(mode) == size
-                            && game.teamColors(mode).size() == size - 2,
-                    "Fixed match size " + mode);
-            require(game.icon(mode) == game.icon(DuoGame.base(mode)), "Matching icons");
-            if (size == 2)
+                    game.canonicalMode(mode + "_4").equals(mode) && game.maxPlayers(mode) == 0,
+                    "Merged queues");
+            for (int i = 0; i < players.size(); i++)
                 require(
-                        icons.add(game.icon(mode)) && game.icon(mode) != game.icon(),
-                        "Distinct icon " + mode);
+                        teams.auto(players.get(i)) == (coop ? i / 2 : bridges ? i % 2 : i),
+                        "Automatic teams");
+            require(teams.ready(), "Ready");
+            if (coop) {
+                require(
+                        teams.roster(players, 0).size() == 40
+                                && teams.roster(players, 5).size() == 4,
+                        "Exclude singles");
+                require(!teams.pick(players.getLast(), 0), "Third player refused");
+                teams.remove(players.get(1));
+                require(teams.auto(players.getLast()) == 0, "Fill gap");
+            } else {
+                for (var id : players) require(teams.pick(id, 0), "No team size limit");
+                require(!teams.ready(), "One team must wait");
+            }
+            require(
+                    icons.add(game.icon(mode)) && game.icon(mode) != game.icon(),
+                    "Distinct icon " + mode);
             var round = (DuoSession) game.createSession(null, mode);
             require(
                     round.title.equals(
-                            I18n.tr("duo.menu.title." + DuoGame.base(mode))
+                            I18n.tr("duo.menu.title." + mode)
                                     .color(net.kyori.adventure.text.format.NamedTextColor.AQUA)),
                     "Mode routing " + mode);
             require(
                     round.arePlayersFriendly(null, null)
-                            == List.of("mechanic", "kitchen").contains(DuoGame.base(mode)),
+                            == List.of("mechanic", "kitchen").contains(mode),
                     "Co-op only " + mode);
             for (var locale : List.of(Locale.ENGLISH, Locale.forLanguageTag("ru"))) {
                 for (var label :

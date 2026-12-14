@@ -15,6 +15,7 @@ public final class KitchenCheck {
         iconClearance();
         cuttingBoard();
         matchingOrders();
+        multiplePairs();
         privateOrders();
         blindCooking();
         timedService();
@@ -49,11 +50,13 @@ public final class KitchenCheck {
                     "two text lines below rotating icon");
         }
         var first = new KitchenArena(null, 0);
-        var second = new KitchenArena(null, 1);
-        for (int chef = 0; chef < 2; chef++) {
-            check(
-                    second.spawn(chef).getX() - first.spawn(chef).getX() == 48,
-                    "independent kitchen origins");
+        for (int pair = 1; pair < 16; pair++) {
+            var arena = new KitchenArena(null, pair);
+            for (int chef = 0; chef < 2; chef++)
+                check(
+                        arena.spawn(chef).getX() - first.spawn(chef).getX()
+                                == pair * KitchenArena.SPACING,
+                        "independent kitchen origins");
         }
     }
 
@@ -80,7 +83,7 @@ public final class KitchenCheck {
 
     private static void matchingOrders() {
         for (int seed = 0; seed < 50; seed++) {
-            var race = KitchenRound.race(seed);
+            var race = KitchenRound.forPairs(seed, 2);
             var fast = race[0];
             var slow = race[1];
             check(fast.compareScore(slow) == 0, "tied at start");
@@ -119,6 +122,48 @@ public final class KitchenCheck {
             check(fast.compareScore(slow) > 0, "fewer losses break a tie");
             slow.missed = fast.missed;
             check(fast.compareScore(slow) == 0, "exact draw");
+        }
+    }
+
+    private static void multiplePairs() {
+        var solo = KitchenRound.forPairs(5, 1);
+        check(KitchenRound.winner(solo) == -1, "single pair must reach quota");
+        solo[0].served = KitchenRound.TARGET;
+        check(KitchenRound.winner(solo) == 0, "single pair completes the cooperative goal");
+
+        for (int count = 3; count <= 16; count++) {
+            var race = KitchenRound.forPairs(17, count);
+            check(race.length == count && KitchenRound.winner(race) == -1, "initial tie");
+            var last = race[count - 1];
+            fill(last, 0, 0);
+            last.advance(KitchenRound.COOK);
+            check(
+                    last.stove(1, 0, false, 80) == PICKED_UP && last.serve(1, 0, 80) == SERVED,
+                    "last pair can serve");
+            check(KitchenRound.winner(race) == count - 1, "late leader after tied pairs");
+            for (int i = 0; i < count - 1; i++) {
+                var other = race[i];
+                check(
+                        other.phase(0) == PREP && other.phase(1) == CLOSED && other.served == 0,
+                        "unrelated kitchens remain independent");
+                fill(other, 0, 0);
+                other.advance(KitchenRound.COOK);
+                other.stove(0, 0, false, 80);
+                other.serve(0, 0, 80);
+                for (int viewer = 0; viewer < 2; viewer++)
+                    for (int lane = 0; lane < 2; lane++)
+                        check(
+                                other.slip(viewer, lane).equals(last.slip(viewer, lane)),
+                                "matching orders on both lanes");
+            }
+            check(KitchenRound.winner(race) == -1, "simultaneous tie");
+            for (var kitchen : race) kitchen.missed = 1;
+            race[1].missed = 0;
+            check(KitchenRound.winner(race) == 1, "fewest lost orders");
+            last.missed = 0;
+            check(KitchenRound.winner(race) == -1, "tied leaders above remaining pairs");
+            last.served = KitchenRound.TARGET;
+            check(KitchenRound.winner(race) == count - 1, "first to target wins");
         }
     }
 

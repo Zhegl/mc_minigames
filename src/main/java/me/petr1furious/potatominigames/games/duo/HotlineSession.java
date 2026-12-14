@@ -15,10 +15,13 @@ import org.bukkit.Material;
 import org.bukkit.Sound;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.MultipleFacing;
+import org.bukkit.entity.BlockDisplay;
+import org.bukkit.entity.Display;
 import org.bukkit.entity.Interaction;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.entity.EntityDismountEvent;
+import org.joml.Matrix4f;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -26,26 +29,15 @@ import java.util.UUID;
 
 final class HotlineSession extends DuoSession {
     private static final int FLOOR = 80;
-    private static final Material[] HEADS = {
-        Material.DIAMOND_BLOCK, Material.SHROOMLIGHT, Material.BLUE_ICE, Material.REDSTONE_BLOCK
-    };
-    private static final Material[] TRACKS = {
-        Material.CYAN_CONCRETE,
-        Material.ORANGE_CONCRETE,
-        Material.BLUE_CONCRETE,
-        Material.RED_CONCRETE
-    };
-    private static final Material[] PANES = {
-        Material.CYAN_STAINED_GLASS_PANE, Material.ORANGE_STAINED_GLASS_PANE,
-        Material.BLUE_STAINED_GLASS_PANE, Material.RED_STAINED_GLASS_PANE
-    };
-    private final int[] scores = new int[2];
-    private final Interaction[] seats = new Interaction[4];
-    private final Cell[] from = new Cell[4];
-    private final BlockFace[] back = new BlockFace[4];
+    private int edge;
+    private int[] scores;
+    private int[] teams;
+    private Interaction[] seats = new Interaction[0];
+    private final List<BlockDisplay> displays = new ArrayList<>();
+    private Trail[] trails;
     private List<UUID> riders;
     private HotlineRound heat;
-    private long start, nextStep, stepStart, redrawAt = -1;
+    private long start, redrawAt = -1;
     private boolean releasing;
 
     HotlineSession(SessionServices s, DuoConfig c) {
@@ -55,18 +47,19 @@ final class HotlineSession extends DuoSession {
     @Override
     void buildArena() {
         riders = List.copyOf(names.keySet());
-        for (int x = -EDGE - 1; x <= EDGE + 1; x++)
-            for (int z = -EDGE - 1; z <= EDGE + 1; z++) {
-                boolean edge = Math.abs(x) > EDGE || Math.abs(z) > EDGE;
+        teams = sides();
+        edge = edge(riders.size());
+        scores = new int[teamCount()];
+        seats = new Interaction[riders.size()];
+        trails = new Trail[riders.size()];
+        for (int x = -edge - 1; x <= edge + 1; x++)
+            for (int z = -edge - 1; z <= edge + 1; z++) {
+                boolean border = Math.abs(x) > edge || Math.abs(z) > edge;
                 world.getBlockAt(x, FLOOR, z)
                         .setType(
-                                edge
-                                        ? Material.POLISHED_BLACKSTONE
-                                        : ((x + z) & 1) == 0
-                                                ? Material.BLACK_CONCRETE
-                                                : Material.GRAY_CONCRETE,
+                                border ? Material.POLISHED_BLACKSTONE : Material.BLACK_CONCRETE,
                                 false);
-                if (edge)
+                if (border)
                     world.getBlockAt(x, FLOOR + 1, z)
                             .setType(
                                     (x + z) % 4 == 0
@@ -83,85 +76,131 @@ final class HotlineSession extends DuoSession {
     }
 
     private void reset(long firstTick) {
-        heat = new HotlineRound(random, four());
-        start = nextStep = firstTick;
-        for (int x = -EDGE; x <= EDGE; x++)
-            for (int z = -EDGE; z <= EDGE; z++) {
-                Cell cell = new Cell(x, z);
-                world.getBlockAt(x, FLOOR, z)
-                        .setType(
-                                ((x + z) & 1) == 0
-                                        ? Material.BLACK_CONCRETE
-                                        : Material.GRAY_CONCRETE,
-                                false);
-                boolean obstacle = heat.blocked(cell);
-                for (int i = 0; i < riders.size(); i++)
-                    if (cell.equals(heat.head(i))) obstacle = false;
-                world.getBlockAt(x, FLOOR + 1, z)
-                        .setType(obstacle ? Material.LIGHT_GRAY_CONCRETE : Material.AIR, false);
-                world.getBlockAt(x, FLOOR + 2, z)
-                        .setType(obstacle ? Material.SEA_LANTERN : Material.AIR, false);
-            }
-        for (int rider = 0; rider < riders.size(); rider++) {
-            from[rider] = null;
-            back[rider] = null;
-            Cell c = heat.head(rider);
-            world.getBlockAt(c.x(), FLOOR, c.z()).setType(HEADS[rider], false);
+        clearDisplays();
+        if (heat != null) paintObstacles(false);
+        heat = new HotlineRound(random, teams);
+        start = firstTick;
+        paintObstacles(true);
+        for (int i = 0; i < riders.size(); i++) trails[i] = new Trail(i);
+    }
+
+    private void paintObstacles(boolean visible) {
+        for (var block : heat.obstacles()) {
+            world.getBlockAt(block.x(), FLOOR + 1, block.z())
+                    .setType(visible ? Material.LIGHT_GRAY_CONCRETE : Material.AIR, false);
+            world.getBlockAt(block.x(), FLOOR + 2, block.z())
+                    .setType(visible ? Material.SEA_LANTERN : Material.AIR, false);
         }
     }
 
-    // Connect only consecutive segments. Parallel trails and nearby obstacles stay separate.
-    private void pane(int rider, Cell cell, BlockFace forward) {
-        var data = (MultipleFacing) PANES[rider].createBlockData();
-        if (back[rider] != null) data.setFace(back[rider], true);
-        if (forward != null) data.setFace(forward, true);
-        world.getBlockAt(cell.x(), FLOOR, cell.z()).setType(TRACKS[rider], false);
-        for (int y = 1; y <= 2; y++)
-            world.getBlockAt(cell.x(), FLOOR + y, cell.z()).setBlockData(data, false);
-        if (forward != null) back[rider] = forward.getOppositeFace();
+    private void clearDisplays() {
+        displays.forEach(BlockDisplay::remove);
+        displays.clear();
     }
 
-    // A rider occupies the head itself. Lay the panes only once the camera clears each cell.
-    private void ride(int rider, long elapsed) {
-        Cell a = from[rider], b = heat.head(rider);
-        if (a == null) return;
-        double progress = (double) (elapsed - stepStart) / (nextStep - stepStart);
-        int dx = b.x() - a.x(), dz = b.z() - a.z();
-        var at =
-                new Location(
-                        world, a.x() + .5 + dx * progress, FLOOR + 1.6, a.z() + .5 + dz * progress);
-        seats[rider].teleport(at, TeleportFlag.EntityState.RETAIN_PASSENGERS);
-        if (elapsed != nextStep) return;
-        BlockFace face =
-                dx > 0
-                        ? BlockFace.EAST
-                        : dx < 0 ? BlockFace.WEST : dz > 0 ? BlockFace.SOUTH : BlockFace.NORTH;
-        pane(rider, a, face);
-        if (Math.abs(dx) + Math.abs(dz) == 2)
-            pane(rider, new Cell((a.x() + b.x()) / 2, (a.z() + b.z()) / 2), face);
-        world.getBlockAt(b.x(), FLOOR, b.z()).setType(HEADS[rider], false);
-        from[rider] = null;
+    private Location at(Point point, double height) {
+        return new Location(world, point.x() + .5, FLOOR + height, point.z() + .5);
+    }
+
+    private BlockDisplay display(Point point, Material type) {
+        var data = type.createBlockData();
+        if (data instanceof MultipleFacing pane) {
+            pane.setFace(BlockFace.WEST, true);
+            pane.setFace(BlockFace.EAST, true);
+        }
+        var display =
+                world.spawn(
+                        at(point, 1),
+                        BlockDisplay.class,
+                        entity -> {
+                            entity.setBlock(data);
+                            entity.setBrightness(new Display.Brightness(15, 15));
+                            entity.setPersistent(false);
+                        });
+        displays.add(display);
+        return display;
+    }
+
+    // A pane's local X axis runs along the line. Centre its thickness on the collision segment.
+    static Matrix4f paneTransform(Point a, Point b) {
+        return new Matrix4f()
+                .rotateY((float) Math.atan2(a.z() - b.z(), b.x() - a.x()))
+                .scale((float) a.distance(b), 2, 1)
+                .translate(0, 0, -.5f);
+    }
+
+    private final class Trail {
+        private final int rider;
+        private final BlockDisplay marker;
+        private final Material paneType;
+        private final List<Point> span = new ArrayList<>();
+        private BlockDisplay pane;
+
+        Trail(int rider) {
+            this.rider = rider;
+            var head = heat.head(rider);
+            String dye = colorOf(teams[rider]).name();
+            marker = display(head, Material.valueOf(dye + "_CONCRETE"));
+            paneType = Material.valueOf(dye + "_STAINED_GLASS_PANE");
+            marker.setTransformationMatrix(
+                    new Matrix4f().translate(-.25f, .01f, -.25f).scale(.5f, .04f, .5f));
+            span.add(head);
+        }
+
+        void ride(Point previous) {
+            var head = heat.head(rider);
+            seats[rider].teleport(at(head, 1.6), TeleportFlag.EntityState.RETAIN_PASSENGERS);
+            marker.teleport(at(head, 1));
+            // Keep the newest tick under the rider clear of glass in first person.
+            extend(previous);
+        }
+
+        void stop() {
+            extend(heat.head(rider));
+            marker.remove();
+        }
+
+        void extend(Point point) {
+            if (span.getLast().equals(point)) return;
+            // Merge straight runs and tiny camera jitter, never cutting a visible corner.
+            if (span.getFirst().distance(point) > 2
+                    || span.stream()
+                            .anyMatch(p -> p.distanceSqTo(span.getFirst(), point) > .02 * .02)) {
+                Point end = span.getLast();
+                span.clear();
+                span.add(end);
+                pane = null;
+            }
+            Point anchor = span.getFirst();
+            if (pane == null) pane = display(anchor, paneType);
+            pane.setTransformationMatrix(paneTransform(anchor, point));
+            span.add(point);
+        }
     }
 
     @Override
     Location spawn(int index, int count) {
-        Cell c = heat.head(index);
-        return new Location(world, c.x() + .5, FLOOR + 1, c.z() + .5, index % 2 == 0 ? 180 : 0, 6);
+        Location spawn = at(heat.head(index), 1);
+        spawn.setYaw(heat.yaw(index));
+        spawn.setPitch(6);
+        return spawn;
     }
 
     private Location ledge(int rider) {
+        double angle = 2 * Math.PI * rider / riders.size();
+        double radius = edge * Math.sqrt(2) + 2;
         return new Location(
                 world,
-                (rider < 2 ? -4 : 4) + .5,
-                FLOOR + 7,
-                rider % 2 == 0 ? 14.5 : -13.5,
-                rider % 2 == 0 ? 180 : 0,
-                30);
+                Math.round(Math.sin(angle) * radius) + .5,
+                FLOOR + Math.ceil(edge * .65),
+                Math.round(Math.cos(angle) * radius) + .5,
+                (float) (180 - Math.toDegrees(angle)),
+                25);
     }
 
     @Override
     Location viewpoint() {
-        return new Location(world, .5, FLOOR + 10, 15.5, 180, 35);
+        return new Location(world, .5, FLOOR + edge, edge + 3.5, 180, 35);
     }
 
     @Override
@@ -221,6 +260,7 @@ final class HotlineSession extends DuoSession {
     @Override
     void cleanup() {
         for (int i = 0; i < seats.length; i++) unmount(i);
+        clearDisplays();
     }
 
     @Override
@@ -230,7 +270,7 @@ final class HotlineSession extends DuoSession {
 
     @Override
     Component instructions() {
-        return I18n.tr(four() ? "duo.hotline.teams" : "duo.hotline.instructions", TARGET, DASHES);
+        return I18n.tr("duo.hotline.instructions", TARGET, DASHES);
     }
 
     @Override
@@ -243,7 +283,6 @@ final class HotlineSession extends DuoSession {
         for (Player p : players) {
             int rider = riders.indexOf(p.getUniqueId());
             if (elapsed >= start && !heat.out(rider)) {
-                ride(rider, elapsed);
                 var eye = p.getLocation();
                 if (heat.aim(rider, eye.getYaw(), eye.getPitch()))
                     p.playSound(eye, Sound.ENTITY_FIREWORK_ROCKET_LAUNCH, .45f, 1.7f);
@@ -266,68 +305,55 @@ final class HotlineSession extends DuoSession {
                         .7f,
                         elapsed == start ? 1 : 1.7f);
         }
-        if (elapsed < nextStep) return;
-        for (int i = 0; i < riders.size(); i++) from[i] = heat.out(i) ? null : heat.head(i);
+        if (elapsed < start) return;
+        Point[] previous = new Point[riders.size()];
+        for (int i = 0; i < riders.size(); i++) if (!heat.out(i)) previous[i] = heat.head(i);
         Result result = heat.step();
         for (Player p : players) {
             int i = riders.indexOf(p.getUniqueId());
-            if (from[i] == null || !heat.out(i)) continue;
+            if (previous[i] == null) continue;
+            if (!heat.out(i)) {
+                trails[i].ride(previous[i]);
+                continue;
+            }
             unmount(i);
             teleport(p, ledge(i));
             freezeMovement(p);
-            Cell last = heat.head(i);
-            if (!last.equals(from[i])) {
-                int dx = last.x() - from[i].x(), dz = last.z() - from[i].z();
-                pane(
-                        i,
-                        from[i],
-                        dx > 0
-                                ? BlockFace.EAST
-                                : dx < 0
-                                        ? BlockFace.WEST
-                                        : dz > 0 ? BlockFace.SOUTH : BlockFace.NORTH);
-            }
-            pane(i, last, null);
+            trails[i].stop();
             if (result == Result.RUNNING)
                 say(I18n.tr("duo.hotline.crash", names.get(riders.get(i)), label(i)));
         }
-        if (result == Result.RUNNING) {
-            stepStart = elapsed;
-            nextStep = elapsed + stepTicks(elapsed - start);
-            return;
-        }
-        int winner = result == Result.DRAW ? -1 : result == Result.CYAN ? 0 : 1;
+        if (result == Result.RUNNING) return;
+        int winner = heat.winner();
         if (winner >= 0) scores[winner]++;
         Component outcome =
                 winner < 0
                         ? I18n.tr("duo.hotline.draw")
-                        : four()
-                                ? I18n.tr("duo.hotline.team_point", color(winner))
-                                : I18n.tr(
-                                        "duo.hotline.point",
-                                        color(winner),
-                                        names.get(riders.get(winner)));
+                        : I18n.tr("duo.hotline.point", teamLabel(winner));
         say(outcome);
         for (Player p : alivePlayers())
             p.playSound(p.getLocation(), Sound.BLOCK_GLASS_BREAK, .7f, .9f);
-        if (scores[0] >= TARGET || scores[1] >= TARGET || remainingRoundTicks() == 0) {
+        if ((winner >= 0 && scores[winner] >= TARGET) || remainingRoundTicks() == 0) {
             finish(winners());
             return;
         }
-        announceTitle(outcome, scoreLine(), 1);
+        announceTitle(
+                outcome,
+                winner < 0
+                        ? Component.empty()
+                        : I18n.tr("duo.hotline.progress", scores[winner], TARGET),
+                1);
         // Leave the crash visible before drawing the next board.
         start = elapsed + 50;
         redrawAt = elapsed + 20;
-        nextStep = start;
-    }
-
-    private static Component color(int side) {
-        return I18n.tr(side == 0 ? "duo.hotline.cyan" : "duo.hotline.orange");
     }
 
     private Component label(int rider) {
-        if (rider < 2) return color(rider);
-        return I18n.tr(rider == 2 ? "duo.hotline.blue" : "duo.hotline.red");
+        return teamLabel(teams[rider]);
+    }
+
+    private Component teamLabel(int index) {
+        return I18n.tr("duo.hotline.label", index + 1, colorOf(index).displayNameComponent());
     }
 
     @Override
@@ -335,48 +361,49 @@ final class HotlineSession extends DuoSession {
         int rider = riders.indexOf(player.getUniqueId());
         var lines = new ArrayList<Component>();
         lines.add(line);
-        if (four()) {
-            for (int i : new int[] {0, 2, 1, 3})
-                lines.add(
-                        I18n.tr(
-                                heat.out(i) ? "duo.hotline.inactive" : "duo.hotline.active",
-                                label(i),
-                                names.get(riders.get(i))));
-        } else {
-            for (int i = 0; i < 2; i++)
-                lines.add(
-                        I18n.tr(
-                                "duo.hotline.rider",
-                                color(i),
-                                names.get(riders.get(i)),
-                                scores[i]));
-        }
         lines.add(I18n.tr("duo.hotline.target", TARGET));
-        lines.add(I18n.tr("duo.hotline.pace", 5 - stepTicks(elapsed() - start) / 2));
+        lines.add(I18n.tr("duo.hotline.pace", 5 - ticksPerBlock(elapsed() - start) / 2));
         if (rider >= 0) {
-            lines.add(I18n.tr("duo.hotline.mine", label(rider)));
+            lines.add(I18n.tr("duo.hotline.mine", label(rider), scores[teams[rider]]));
             lines.add(I18n.tr("duo.hotline.steer"));
             lines.add(I18n.tr("duo.hotline.boost"));
         }
+        int[] alive = new int[scores.length];
+        for (int i = 0; i < teams.length; i++) if (!heat.out(i)) alive[teams[i]]++;
+        // Keep the leading teams visible within the vanilla sidebar's 15 lines.
+        java.util.stream.IntStream.range(0, scores.length)
+                .boxed()
+                .sorted(java.util.Comparator.comparingInt((Integer i) -> scores[i]).reversed())
+                .limit(15 - lines.size())
+                .forEach(
+                        i ->
+                                lines.add(
+                                        I18n.tr(
+                                                "duo.hotline.team",
+                                                teamLabel(i),
+                                                scores[i],
+                                                alive[i])));
         return lines;
     }
 
     @Override
     Component status() {
+        int active = 0;
+        for (int i = 0; i < teams.length; i++) if (!heat.out(i)) active++;
         return I18n.tr(
                 "duo.hotline.status",
-                scores[0],
-                scores[1],
+                active,
+                teams.length,
                 TimeFormat.clock((remainingRoundTicks() + 19) / 20));
     }
 
     @Override
     List<UUID> winners() {
-        return scores[0] == scores[1] ? List.of() : team(scores[0] > scores[1] ? 0 : 1);
+        return leaders(scores);
     }
 
     @Override
     Component scoreLine() {
-        return I18n.tr("duo.hotline.score", scores[0], scores[1]);
+        return standings(scores);
     }
 }

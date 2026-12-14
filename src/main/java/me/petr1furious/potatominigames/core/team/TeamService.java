@@ -26,8 +26,19 @@ public final class TeamService {
     /** Colours this game and mode can use; picks and saved colours outside it are ignored. */
     private List<TeamColor> allowed = List.of(TeamColor.values());
 
+    private final Map<UUID, Integer> slots;
+
     public TeamService(TeamRegistry registry) {
+        this(registry, Map.of());
+    }
+
+    public TeamService(TeamRegistry registry, Map<UUID, Integer> slots) {
         this.registry = registry;
+        this.slots = Map.copyOf(slots);
+    }
+
+    public int slot(UUID id) {
+        return slots.getOrDefault(id, -1);
     }
 
     public void reload() {

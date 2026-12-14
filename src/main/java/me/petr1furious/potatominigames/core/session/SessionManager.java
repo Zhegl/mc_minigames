@@ -10,6 +10,7 @@ import me.petr1furious.potatominigames.core.lobby.LobbyService;
 import me.petr1furious.potatominigames.core.player.PlayerStateService;
 import me.petr1furious.potatominigames.core.score.PointsService;
 import me.petr1furious.potatominigames.core.team.TeamColor;
+import me.petr1furious.potatominigames.core.team.TeamLineup;
 import me.petr1furious.potatominigames.core.team.TeamRegistry;
 import me.petr1furious.potatominigames.core.team.TeamService;
 import me.petr1furious.potatominigames.core.world.SessionWorlds;
@@ -217,6 +218,19 @@ public final class SessionManager {
             boolean queued,
             Map<String, String> options)
             throws CommandFailure {
+        return start(game, mode, roster, teamPicks, queued, options, null, 0);
+    }
+
+    public ActiveSession start(
+            Minigame game,
+            String mode,
+            List<Player> roster,
+            Map<UUID, TeamColor> teamPicks,
+            boolean queued,
+            Map<String, String> options,
+            TeamLineup lineup,
+            int limit)
+            throws CommandFailure {
         String key = game.sessionKey(mode);
         ActiveSession running = sessions.get(key);
         if (running != null) {
@@ -236,6 +250,40 @@ public final class SessionManager {
                         I18n.tr("core.session.player_busy", player.getName(), other.displayName()));
             }
         }
+        Map<UUID, Integer> slots = Map.of();
+        List<Player> observers = new ArrayList<>();
+        if (lineup == null) {
+            lineup = game.newLineup(mode);
+            if (lineup != null) {
+                for (Player player : roster) {
+                    UUID id = player.getUniqueId();
+                    TeamColor pick = teamPicks.get(id);
+                    if (pick == null && !queued) pick = teamRegistry.get(game.id(), id);
+                    if (pick != null) lineup.pick(id, game.teamColors(mode).indexOf(pick));
+                }
+                for (Player player : roster)
+                    if (lineup.slot(player.getUniqueId()) < 0) lineup.auto(player.getUniqueId());
+            }
+        }
+        if (lineup != null) {
+            slots = lineup.roster(roster.stream().map(Player::getUniqueId).toList(), limit);
+            if (slots.isEmpty()
+                    || (!lineup.pairs() && new java.util.HashSet<>(slots.values()).size() < 2))
+                throw new CommandFailure(
+                        I18n.tr(lineup.pairs() ? "core.queue.need_pair" : "core.queue.need_sides"));
+            teamPicks = new LinkedHashMap<>();
+            var playing = new ArrayList<Player>();
+            for (Player player : roster) {
+                var slot = slots.get(player.getUniqueId());
+                if (slot == null) {
+                    if (!queued) observers.add(player);
+                    continue;
+                }
+                teamPicks.put(player.getUniqueId(), lineup.color(slot));
+                playing.add(player);
+            }
+            roster = playing;
+        }
         // Spectators of another game stop watching.
         for (Player player : roster) {
             ActiveSession other = byPlayer.get(player.getUniqueId());
@@ -253,7 +301,7 @@ public final class SessionManager {
                         options,
                         playerState,
                         lobby,
-                        new TeamService(teamRegistry),
+                        new TeamService(teamRegistry, slots),
                         new SessionWorlds(throwawayWorlds, slimeWorlds));
         sessions.put(key, session);
         try {
@@ -264,6 +312,15 @@ public final class SessionManager {
         }
         for (Consumer<ActiveSession> listener : startListeners) {
             listener.accept(session);
+        }
+        for (Player viewer : observers) {
+            try {
+                ActiveSession previous = byPlayer.get(viewer.getUniqueId());
+                if (previous != null && previous != session) previous.stopSpectating(viewer, false);
+                session.spectate(viewer);
+            } catch (CommandFailure failure) {
+                viewer.sendMessage(failure.text());
+            }
         }
         return session;
     }

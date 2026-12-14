@@ -48,7 +48,11 @@ final class BridgesSession extends DuoSession {
 
     @Override
     Location spawn(int index, int count) {
-        return arena.spawn(index % 2).add(0, 0, count == 4 ? (index < 2 ? -2 : 2) : 0);
+        var id = runners.get(index);
+        int side = side(id);
+        int place = team(side).indexOf(id);
+        int lane = (place + 1) / 2 * (place % 2 == 0 ? -1 : 1);
+        return arena.spawn(side).add(0, 0, Math.floorMod(lane + 5, 11) - 5);
     }
 
     @Override

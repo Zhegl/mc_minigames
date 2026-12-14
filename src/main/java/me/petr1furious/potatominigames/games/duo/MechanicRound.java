@@ -28,11 +28,12 @@ final class MechanicRound {
         }
     }
 
-    // Compare submitted panels only. Partial edits never leak solution feedback.
-    int raceLeader(MechanicRound opponent) {
-        int comparison = Integer.compare(solved, opponent.solved);
-        if (comparison == 0) comparison = Integer.compare(opponent.misses, misses);
-        return comparison > 0 ? 0 : comparison < 0 ? 1 : -1;
+    /** Only completed panels count. One panel outweighs every possible mistake gap. */
+    static int[] raceScores(List<MechanicRound> rounds) {
+        int maxMisses = rounds.stream().mapToInt(MechanicRound::misses).max().orElse(0);
+        return rounds.stream()
+                .mapToInt(round -> round.solved * (maxMisses + 1) + maxMisses - round.misses)
+                .toArray();
     }
 
     int solved() {
