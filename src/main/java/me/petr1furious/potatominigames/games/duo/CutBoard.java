@@ -1,22 +1,29 @@
 package me.petr1furious.potatominigames.games.duo;
 
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Random;
 
-/** Resolve both runners together so simultaneous cuts do not depend on join order. */
+/** Even runners are blue, odd runners red. Land is shared, open trails are personal. */
 final class CutBoard {
     static final int SIZE = 35;
     static final int AREA = SIZE * SIZE;
     static final int BONUS = 15;
     private final BitSet[] land = {new BitSet(), new BitSet()};
-    private final BitSet[] trail = {new BitSet(), new BitSet()};
+    private final BitSet[] trail;
     private final BitSet[] home = {new BitSet(), new BitSet()};
     private final BitSet gold = new BitSet();
-    private final int[] head = {start(0), start(1)};
+    private final int[] head;
     private final BitSet dirty = new BitSet();
     private final int[] queue = new int[AREA];
 
-    CutBoard(Random random) {
+    CutBoard(Random random, boolean four) {
+        head = new int[four ? 4 : 2];
+        trail = new BitSet[head.length];
+        for (int i = 0; i < head.length; i++) {
+            head[i] = spawn(i);
+            trail[i] = new BitSet();
+        }
         for (int side = 0; side < 2; side++) {
             for (int x = -2; x <= 2; x++)
                 for (int z = -2; z <= 2; z++) {
@@ -39,6 +46,12 @@ final class CutBoard {
         return cell(side == 0 ? 4 : SIZE - 5, SIZE / 2);
     }
 
+    int spawn(int runner) {
+        int side = runner % 2;
+        int offset = head.length == 2 ? 0 : (runner < 2 ? -1 : 1) * (side == 0 ? 1 : -1);
+        return start(side) + offset * SIZE;
+    }
+
     static int cell(int x, int z) {
         return z * SIZE + x;
     }
@@ -51,16 +64,16 @@ final class CutBoard {
         return land[side].get(tile);
     }
 
-    boolean trail(int side, int tile) {
-        return trail[side].get(tile);
+    boolean trail(int runner, int tile) {
+        return trail[runner].get(tile);
     }
 
-    int length(int side) {
-        return trail[side].cardinality();
+    int length(int runner) {
+        return trail[runner].cardinality();
     }
 
-    int head(int side) {
-        return head[side];
+    int head(int runner) {
+        return head[runner];
     }
 
     int score(int side) {
@@ -75,56 +88,61 @@ final class CutBoard {
         dirty.clear();
     }
 
-    record Turn(boolean blueCut, boolean redCut, boolean blueClosed, boolean redClosed) {
-        boolean cut(int side) {
-            return side == 0 ? blueCut : redCut;
-        }
+    record Turn(BitSet cuts, BitSet closures, BitSet cutters) {}
 
-        boolean closed(int side) {
-            return side == 0 ? blueClosed : redClosed;
+    Turn move(int... positions) {
+        if (positions.length != head.length)
+            throw new IllegalArgumentException("Wrong runner count");
+        int[] targets = positions.clone();
+        int[] tiles = new int[head.length];
+        var turn = new Turn(new BitSet(), new BitSet(), new BitSet());
+        while (!Arrays.equals(head, targets)) {
+            for (int i = 0; i < head.length; i++) tiles[i] = next(head[i], targets[i]);
+            // Read every trail before clearing any of them. A player may cut both
+            // opponents on an overlapping trail, even when also cut this tick.
+            for (int i = 0; i < head.length; i++) {
+                for (int j = 1 - i % 2; j < head.length; j += 2) {
+                    if (trail(j, tiles[i])) {
+                        turn.cuts.set(j);
+                        turn.cutters.set(i);
+                    } else if (tiles[i] == tiles[j]
+                            && !trail(i, tiles[i])
+                            && !owns(i % 2, tiles[i])) {
+                        turn.cuts.set(i);
+                    }
+                }
+            }
+            BitSet[] paths = new BitSet[2];
+            for (int i = 0; i < head.length; i++) {
+                int side = i % 2;
+                head[i] = tiles[i];
+                if (turn.cuts.get(i)) {
+                    head[i] = targets[i] = spawn(i);
+                } else if (!owns(side, tiles[i])) {
+                    trail[i].set(tiles[i]);
+                    dirty.set(tiles[i]);
+                    continue;
+                } else if (!trail[i].isEmpty()) {
+                    if (paths[side] == null) paths[side] = new BitSet();
+                    paths[side].or(trail[i]);
+                    turn.closures.set(i);
+                }
+                dirty.or(trail[i]);
+                trail[i].clear();
+            }
+            // Two allies can complete a pocket together. Opposing simultaneous
+            // claims on the same tile leave its previous owner in control.
+            for (int side = 0; side < 2; side++)
+                if (paths[side] != null) paths[side] = enclose(side, paths[side]);
+            if (paths[0] != null && paths[1] != null) {
+                BitSet contested = (BitSet) paths[0].clone();
+                contested.and(paths[1]);
+                paths[0].andNot(contested);
+                paths[1].andNot(contested);
+            }
+            for (int side = 0; side < 2; side++) if (paths[side] != null) claim(side, paths[side]);
         }
-    }
-
-    Turn move(int blue, int red) {
-        boolean[] cut = new boolean[2];
-        boolean[] closed = new boolean[2];
-        while (head[0] != blue || head[1] != red) {
-            int a = next(head[0], blue);
-            int b = next(head[1], red);
-            boolean hitBlue = trail(0, b);
-            boolean hitRed = trail(1, a);
-            // When both arrive on fresh ground neither gets first dibs.
-            if (a == b && !hitBlue && !hitRed) {
-                hitBlue = !owns(0, a);
-                hitRed = !owns(1, a);
-            }
-            if (hitBlue) {
-                cut[0] = true;
-                blue = start(0);
-            }
-            if (hitRed) {
-                cut[1] = true;
-                red = start(1);
-            }
-            BitSet left = step(0, a, hitBlue);
-            BitSet right = step(1, b, hitRed);
-            if (left != null && right != null) {
-                // Contested cells keep their previous owner.
-                BitSet contested = (BitSet) left.clone();
-                contested.and(right);
-                left.andNot(contested);
-                right.andNot(contested);
-            }
-            if (left != null) {
-                closed[0] = true;
-                claim(0, left);
-            }
-            if (right != null) {
-                closed[1] = true;
-                claim(1, right);
-            }
-        }
-        return new Turn(cut[0], cut[1], closed[0], closed[1]);
+        return turn;
     }
 
     // Include the skipped corner on a diagonal step, even when sprint-jumping.
@@ -134,29 +152,14 @@ final class CutBoard {
                 + (Math.abs(dx) >= Math.abs(dz) ? Integer.signum(dx) : SIZE * Integer.signum(dz));
     }
 
-    private BitSet step(int side, int tile, boolean cut) {
-        if (cut) {
-            dirty.or(trail[side]);
-            trail[side].clear();
-            head[side] = start(side);
-            return null;
-        }
-        head[side] = tile;
-        if (!owns(side, tile)) {
-            trail[side].set(tile);
-            dirty.set(tile);
-            return null;
-        }
-        if (trail[side].isEmpty()) return null;
+    private BitSet enclose(int side, BitSet path) {
         // Only newly enclosed pockets change hands. Already surrounded territory
         // must still be defensible from inside.
         BitSet claim = outside(land[side]);
         BitSet wall = (BitSet) land[side].clone();
-        wall.or(trail[side]);
+        wall.or(path);
         claim.andNot(outside(wall));
-        claim.or(trail[side]);
-        dirty.or(trail[side]);
-        trail[side].clear();
+        claim.or(path);
         claim.andNot(home[1 - side]);
         return claim;
     }
@@ -164,6 +167,8 @@ final class CutBoard {
     private void claim(int side, BitSet cells) {
         land[side].or(cells);
         land[1 - side].andNot(cells);
+        // Once a teammate banks a section, it is safe for everyone on this side.
+        for (int i = side; i < head.length; i += 2) trail[i].andNot(cells);
         dirty.or(cells);
     }
 

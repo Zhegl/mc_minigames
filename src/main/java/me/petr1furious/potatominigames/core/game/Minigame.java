@@ -29,6 +29,11 @@ public interface Minigame {
 
     Component displayName();
 
+    /** Top-level modes use their own name in queue messages and match announcements. */
+    default boolean standaloneMode(String mode) {
+        return false;
+    }
+
     /** One queue per mode. Single modes are hidden unless showModes() is overridden. */
     default List<String> modes() {
         return List.of("default");
@@ -84,6 +89,11 @@ public interface Minigame {
 
     /** 0 for no limit; configurable per queue. */
     default int maxPlayers(String mode) {
+        return 0;
+    }
+
+    /** Zero allows unrestricted team picks. */
+    default int maxTeamSize(String mode) {
         return 0;
     }
 

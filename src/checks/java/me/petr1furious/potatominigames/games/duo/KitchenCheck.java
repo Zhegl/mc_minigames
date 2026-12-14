@@ -13,6 +13,8 @@ import java.util.Random;
 public final class KitchenCheck {
     public static void main(String[] args) {
         iconClearance();
+        cuttingBoard();
+        matchingOrders();
         privateOrders();
         blindCooking();
         timedService();
@@ -34,6 +36,89 @@ public final class KitchenCheck {
             check(
                     .5 + forward > radius && forward < .5,
                     "billboard clears wall and stays above station");
+            Location label = KitchenArena.labelLocation(station, front);
+            double distance =
+                    (label.getX() + 7.5) * front.getModX() + (label.getZ() - 2.5) * front.getModZ();
+            check(
+                    distance > .5
+                            && distance < .6
+                            && label.getDirection().dot(front.getDirection()) > .99,
+                    "fixed label faces the aisle, just in front of the barrel");
+            check(
+                    label.getY() > 82 && label.getY() + .7 < icon.getY() - radius,
+                    "two text lines below rotating icon");
+        }
+        var first = new KitchenArena(null, 0);
+        var second = new KitchenArena(null, 1);
+        for (int chef = 0; chef < 2; chef++) {
+            check(
+                    second.spawn(chef).getX() - first.spawn(chef).getX() == 48,
+                    "independent kitchen origins");
+        }
+    }
+
+    private static void prepare(KitchenRound game, int side, KitchenRound.Ingredient food) {
+        check(
+                game.take(side, food.index()) == TOOK && !game.hand(side).chopped(),
+                "barrels always give whole items");
+        if (food.chopped()) check(game.chop(side) == CHOPPED, "use cutting board");
+        check(game.hand(side).equals(food), "requested preparation");
+    }
+
+    private static void cuttingBoard() {
+        var game = kitchen(10);
+        check(game.chop(0) == IGNORED, "empty hands");
+        prepare(game, 0, new KitchenRound.Ingredient(3, true));
+        check(game.chop(0) == IGNORED && game.hand(0).chopped(), "no accidental toggle");
+        check(
+                game.stove(0, 0, false, 10) == ADDED
+                        && game.stove(0, 0, true, 20) == UNDONE
+                        && game.hand(0).chopped(),
+                "undo keeps the cut");
+        prepare(game, 0, new KitchenRound.Ingredient(3, false));
+    }
+
+    private static void matchingOrders() {
+        for (int seed = 0; seed < 50; seed++) {
+            var race = KitchenRound.race(seed);
+            var fast = race[0];
+            var slow = race[1];
+            check(fast.compareScore(slow) == 0, "tied at start");
+            fast.advance(500);
+            slow.advance(500);
+            for (int i = 0; i < KitchenRound.TARGET; i++) {
+                int lane = i % 2;
+                long now = 500 + 100L * i;
+                fast.advance(now);
+                long due = slow.slip(0, lane).expires();
+                for (int chef = 0; chef < 2; chef++) {
+                    var a = fast.slip(chef, lane);
+                    var b = slow.slip(chef, lane);
+                    check(
+                            a.number() == i + 1
+                                    && b.number() == a.number()
+                                    && a.forPartner().equals(b.forPartner()),
+                            "same recipe at the same serial despite missed orders");
+                }
+                int count = relay(fast, 0, lane).size() + relay(fast, 1, lane).size();
+                check(count == (i < 4 ? 2 : i < 7 ? 3 : 4), "race tiers follow ticket numbers");
+                fill(fast, lane, now);
+                fast.advance(now + KitchenRound.COOK);
+                check(
+                        fast.stove(1, lane, false, now + 80) == PICKED_UP
+                                && fast.chop(1) == IGNORED,
+                        "boards never affect plates");
+                check(fast.serve(1, lane, now + 80) == SERVED, "first pair scores");
+                slow.advance(due);
+                check(
+                        slow.served == 0 && fast.missed == 0 && slow.missed >= i + 1,
+                        "timers and kitchens isolated");
+            }
+            check(fast.compareScore(slow) > 0 && slow.compareScore(fast) < 0, "higher score wins");
+            slow.served = fast.served;
+            check(fast.compareScore(slow) > 0, "fewer losses break a tie");
+            slow.missed = fast.missed;
+            check(fast.compareScore(slow) == 0, "exact draw");
         }
     }
 
@@ -61,7 +146,7 @@ public final class KitchenCheck {
                 var original = game.slip(viewer, 0);
                 var otherView = game.slip(1 - viewer, 0);
                 for (int n = 0; n < KitchenRound.PANTRY_SIZE; n++) {
-                    game.take(viewer, n, false);
+                    game.take(viewer, n);
                     check(game.slip(viewer, 0).equals(original), "no hand-dependent hint");
                     check(
                             game.stove(viewer, 0, false, 0) == ADDED,
@@ -107,7 +192,7 @@ public final class KitchenCheck {
                                 item = new KitchenRound.Ingredient(item.index(), !item.chopped());
                             if (mistake == 2) item = list.get(1 - i);
                         }
-                        game.take(side, item.index(), item.chopped());
+                        prepare(game, side, item);
                         check(
                                 game.stove(side, 1, false, 500)
                                         == (side == 1 && i == 1 ? STARTED : ADDED),
@@ -166,7 +251,7 @@ public final class KitchenCheck {
                         game.stove(lane, lane, false, now + 380) == PICKED_UP,
                         "either cook can carry");
                 check(game.stove(1 - lane, lane, false, now + 380) == IGNORED, "one plate only");
-                check(game.take(lane, 1, false) == IGNORED, "carried dish protected");
+                check(game.take(lane, 1) == IGNORED, "carried dish protected");
                 check(
                         game.serve(1 - lane, lane, now + 380) == IGNORED,
                         "other player cannot serve");
@@ -209,7 +294,7 @@ public final class KitchenCheck {
     private static void fill(KitchenRound game, int lane, long tick) {
         for (int side = 0; side < 2; side++) {
             for (var item : relay(game, side, lane)) {
-                check(game.take(side, item.index(), item.chopped()) == TOOK, "take ingredient");
+                prepare(game, side, item);
                 game.stove(side, lane, false, tick);
             }
             if (side == 0) check(game.phase(lane) == PREP, "requires partner");

@@ -15,13 +15,18 @@ import org.bukkit.inventory.EquipmentSlot;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import java.util.UUID;
 
 final class MechanicSession extends DuoSession {
-    private final MechanicRound round = new MechanicRound(random);
-    private final long[] nextPress = new long[2];
-    private MechanicArena arena;
-    private List<UUID> pair;
+    private record Station(
+            List<UUID> pair, MechanicArena arena, MechanicRound round, long[] nextPress) {
+        int seat(Player player) {
+            return pair.indexOf(player.getUniqueId());
+        }
+    }
+
+    private final List<Station> stations = new ArrayList<>();
 
     MechanicSession(SessionServices s, DuoConfig c) {
         super(s, c, "mechanic", true);
@@ -29,20 +34,32 @@ final class MechanicSession extends DuoSession {
 
     @Override
     void buildArena() {
-        pair = List.copyOf(names.keySet());
-        arena = new MechanicArena(world);
-        arena.build();
-        arena.update(round, 0);
+        long seed = random.nextLong();
+        for (int i = 0; i < (four() ? 2 : 1); i++) {
+            var pair = four() ? team(i) : List.copyOf(names.keySet());
+            int offset = i * 48;
+            keepDisplaysLoaded(offset, 8, 4);
+            var arena = new MechanicArena(world, offset);
+            var round = new MechanicRound(new Random(seed));
+            stations.add(new Station(pair, arena, round, new long[2]));
+            arena.build();
+            arena.update(round, 0);
+        }
+    }
+
+    private Station station(Player player) {
+        return stations.get(four() ? side(player.getUniqueId()) : 0);
     }
 
     @Override
     Location spawn(int index, int count) {
-        return arena.spawn(index);
+        return stations.get(index % stations.size()).arena.spawn(index / stations.size());
     }
 
     @Override
     Location viewpoint() {
-        return arena.spawn(round.mechanic()).add(0, 1, 1);
+        var first = stations.getFirst();
+        return first.arena.spawn(first.round.mechanic()).add(0, 1, 1);
     }
 
     @Override
@@ -66,12 +83,30 @@ final class MechanicSession extends DuoSession {
 
     @Override
     Component status() {
+        var round = stations.getFirst().round;
+        if (four())
+            return tr(
+                    "race.status",
+                    round.solved(),
+                    stations.getLast().round.solved(),
+                    (remainingRoundTicks() + 19) / 20);
         return tr(
                 "status", round.solved(), MechanicRound.PANELS, (remainingRoundTicks() + 19) / 20);
     }
 
     @Override
     Component scoreLine() {
+        var round = stations.getFirst().round;
+        if (four()) {
+            var rival = stations.getLast().round;
+            return tr(
+                    "race.score",
+                    round.solved(),
+                    round.misses(),
+                    rival.solved(),
+                    rival.misses(),
+                    (elapsed() + 19) / 20);
+        }
         return tr(
                 "result",
                 round.solved(),
@@ -82,18 +117,24 @@ final class MechanicSession extends DuoSession {
 
     @Override
     List<UUID> winners() {
-        return round.won() ? pair : List.of();
+        Station first = stations.getFirst();
+        if (!four()) return first.round.won() ? first.pair : List.of();
+        int leader = first.round.raceLeader(stations.getLast().round);
+        return leader < 0 ? List.of() : stations.get(leader).pair;
     }
 
     @Override
     void beginPlay() {
-        brief();
+        if (four()) say(tr("race.instructions"));
+        for (Station station : stations) brief(station);
     }
 
     @Override
     void playTick(long elapsed) {
-        if (round.panel().kind == MechanicPanel.Kind.CLOCK && elapsed % 20 == 0)
-            arena.clock(round, elapsed);
+        if (elapsed % 20 != 0) return;
+        for (Station station : stations)
+            if (station.round.panel().kind == MechanicPanel.Kind.CLOCK)
+                station.arena.clock(station.round, elapsed);
     }
 
     private static Component role(boolean mechanic) {
@@ -102,10 +143,15 @@ final class MechanicSession extends DuoSession {
                 : tr("dispatcher").color(NamedTextColor.YELLOW);
     }
 
-    private void brief() {
+    private List<Player> partners(Station station) {
+        return alivePlayers().stream().filter(p -> station.seat(p) >= 0).toList();
+    }
+
+    private void brief(Station station) {
+        var round = station.round;
         String id = round.panel().kind.name().toLowerCase(java.util.Locale.ROOT);
-        for (Player p : alivePlayers()) {
-            boolean mechanic = pair.get(round.mechanic()).equals(p.getUniqueId());
+        for (Player p : partners(station)) {
+            boolean mechanic = station.seat(p) == round.mechanic();
             p.sendActionBar(role(mechanic));
             p.sendMessage(role(mechanic).append(Component.space()).append(tr("title." + id)));
             p.sendMessage(tr((mechanic ? "control." : "manual.") + id));
@@ -133,7 +179,16 @@ final class MechanicSession extends DuoSession {
 
     @Override
     List<Component> sidebarLines(Player p, Component line) {
-        return view(round, pair.indexOf(p.getUniqueId()), line);
+        if (!names.containsKey(p.getUniqueId())) return List.of(line);
+        var station = station(p);
+        if (four() && playing())
+            line =
+                    tr(
+                            "status",
+                            station.round.solved(),
+                            MechanicRound.PANELS,
+                            (remainingRoundTicks() + 19) / 20);
+        return view(station.round, station.seat(p), line);
     }
 
     @Override
@@ -145,8 +200,11 @@ final class MechanicSession extends DuoSession {
                 || event.getHand() != EquipmentSlot.HAND
                 || event.getAction() != Action.RIGHT_CLICK_BLOCK
                 || event.getClickedBlock() == null) return;
-        int side = pair.indexOf(player.getUniqueId());
-        if (side != round.mechanic() || elapsed() < nextPress[side]) return;
+        var station = station(player);
+        var round = station.round;
+        var arena = station.arena;
+        int side = station.seat(player);
+        if (side != round.mechanic() || elapsed() < station.nextPress[side]) return;
         int key = arena.key(side, event.getClickedBlock());
         if (key < 0) return;
         if (round.locked(elapsed())) {
@@ -154,33 +212,36 @@ final class MechanicSession extends DuoSession {
             return;
         }
         var action = round.press(side, key, elapsed());
-        nextPress[side] = elapsed() + 5;
+        station.nextPress[side] = elapsed() + 5;
         switch (action) {
             case IGNORED -> {
                 return;
             }
             case EDIT ->
                     player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_HAT, .55f, 1);
-            case RESET -> cue(tr("reset"), Sound.BLOCK_NOTE_BLOCK_BASS);
+            case RESET -> cue(station, tr("reset"), Sound.BLOCK_NOTE_BLOCK_BASS);
             case SWAP -> {
-                say(tr("swap", round.solved(), MechanicRound.PANELS));
-                for (Player p : alivePlayers())
+                Component swap = tr("swap", round.solved(), MechanicRound.PANELS);
+                if (!four()) say(swap);
+                for (Player p : partners(station)) {
+                    if (four()) p.sendMessage(swap.color(NamedTextColor.GOLD));
                     p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, .7f, 1.5f);
-                brief();
+                }
+                brief(station);
             }
             case WIN -> {
-                cue(tr("win"), Sound.ENTITY_PLAYER_LEVELUP);
+                cue(station, tr("win"), Sound.ENTITY_PLAYER_LEVELUP);
                 finish(winners());
                 return;
             }
         }
         arena.update(round, elapsed());
-        for (Player p : alivePlayers())
+        for (Player p : partners(station))
             services.sidebar().update(p, title, sidebarLines(p, status()));
     }
 
-    private void cue(Component message, Sound sound) {
-        for (Player p : alivePlayers()) {
+    private void cue(Station station, Component message, Sound sound) {
+        for (Player p : partners(station)) {
             p.sendActionBar(message);
             p.playSound(p.getLocation(), sound, .8f, 1);
         }
@@ -188,6 +249,6 @@ final class MechanicSession extends DuoSession {
 
     @Override
     void cleanup() {
-        if (arena != null) arena.close();
+        for (Station station : stations) station.arena.close();
     }
 }

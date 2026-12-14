@@ -304,16 +304,18 @@ public final class MagicBattleCheck {
                         List.of("pvp", "magic_battle", "sumo"),
                         new Random(1));
         check(
-                legacyMatch.schedule().size() == 2
-                        && legacyMatch.schedule().containsAll(List.of("pvp", "sumo")),
-                "Saved pools skip Magic Battle and keep the other rounds");
+                legacyMatch.schedule().equals(List.of("sumo")),
+                "Saved pools skip Magic Battle and PvP but keep Sumo");
         var context =
                 new PartyRoundContext(
                         null, List.of(), PartyRoundOptions.party(), (reason, result) -> {});
-        try {
-            PartyRoundFactory.create("magic_battle", null, null, context);
-            throw new AssertionError("Party Games can still create a Magic Battle round");
-        } catch (IllegalArgumentException expected) {
+        for (String standalone : List.of("magic_battle", "pvp")) {
+            check(game.standaloneMode(standalone), "Standalone queue " + standalone);
+            try {
+                PartyRoundFactory.create(standalone, null, null, context);
+                throw new AssertionError("Party Games can still create " + standalone);
+            } catch (IllegalArgumentException expected) {
+            }
         }
         try (var stream = MagicBattleCheck.class.getResourceAsStream("/config.yml")) {
             check(stream != null, "Default queue configuration is bundled");

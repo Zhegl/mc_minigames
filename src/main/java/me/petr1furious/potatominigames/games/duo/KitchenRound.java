@@ -23,6 +23,7 @@ final class KitchenRound {
 
     enum Action {
         TOOK,
+        CHOPPED,
         ADDED,
         UNDONE,
         STARTED,
@@ -75,6 +76,7 @@ final class KitchenRound {
     }
 
     private final Random random;
+    private final boolean race;
     private final Ticket[] tickets = new Ticket[2];
     private final Ingredient[] hands = new Ingredient[2];
     private int serial;
@@ -84,27 +86,47 @@ final class KitchenRound {
     int missed;
 
     KitchenRound(Random random) {
+        this(random, false);
+    }
+
+    private KitchenRound(Random random, boolean race) {
         this.random = random;
+        this.race = race;
         open(0, 0);
     }
 
-    private Portion portion(boolean doublePortion) {
+    static KitchenRound[] race(long seed) {
+        return new KitchenRound[] {
+            new KitchenRound(new Random(seed), true), new KitchenRound(new Random(seed), true)
+        };
+    }
+
+    // Compare both kitchens together, once per tick. A double finish uses the same tiebreak.
+    int compareScore(KitchenRound other) {
+        int dishes = Integer.compare(served, other.served);
+        return dishes == 0 ? Integer.compare(other.missed, missed) : dishes;
+    }
+
+    private Portion portion(boolean doublePortion, boolean allowChopping) {
         int first = random.nextInt(PANTRY_SIZE);
-        Ingredient a = new Ingredient(first, served >= 6 && random.nextBoolean());
+        Ingredient a = new Ingredient(first, allowChopping && random.nextBoolean());
         if (!doublePortion) return new Portion(List.of(a));
         int second = (first + 1 + random.nextInt(PANTRY_SIZE - 1)) % PANTRY_SIZE;
-        return new Portion(List.of(a, new Ingredient(second, served >= 6 && random.nextBoolean())));
+        return new Portion(
+                List.of(a, new Ingredient(second, allowChopping && random.nextBoolean())));
     }
 
     private void open(int lane, long tick) {
-        int seconds = served < 3 ? 60 : served < 6 ? 55 : 50;
+        // A lost ticket must not change the random draw or tier of a pair's next race ticket.
+        int progress = race ? Math.max(0, serial - 1) : served;
+        int seconds = progress < 3 ? 60 : progress < 6 ? 55 : 50;
         boolean extraVeg = random.nextBoolean();
         tickets[lane] =
                 new Ticket(
                         ++serial,
                         tick + seconds * 20L,
-                        portion(served >= 6 || (served >= 3 && extraVeg)),
-                        portion(served >= 6 || (served >= 3 && !extraVeg)));
+                        portion(progress >= 6 || (progress >= 3 && extraVeg), progress >= 6),
+                        portion(progress >= 6 || (progress >= 3 && !extraVeg), progress >= 6));
     }
 
     Phase phase(int lane) {
@@ -155,10 +177,17 @@ final class KitchenRound {
         open(lane, tick);
     }
 
-    Action take(int side, int index, boolean chopped) {
+    Action take(int side, int index) {
         if (plate(side) >= 0) return Action.IGNORED;
-        hands[side] = new Ingredient(index, chopped);
+        hands[side] = new Ingredient(index, false);
         return Action.TOOK;
+    }
+
+    Action chop(int side) {
+        var item = hands[side];
+        if (item == null || item.chopped()) return Action.IGNORED;
+        hands[side] = new Ingredient(item.index(), true);
+        return Action.CHOPPED;
     }
 
     Action stove(int side, int lane, boolean sneak, long tick) {
@@ -187,7 +216,7 @@ final class KitchenRound {
     }
 
     Action serve(int side, int lane, long tick) {
-        if (plate(side) != lane) return Action.IGNORED;
+        if (plate(side) != lane || (race && served >= TARGET)) return Action.IGNORED;
         served++;
         best = Math.max(best, ++streak);
         open(lane, tick);

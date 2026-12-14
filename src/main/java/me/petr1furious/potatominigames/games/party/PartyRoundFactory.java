@@ -11,7 +11,7 @@ final class PartyRoundFactory {
         return switch (mode) {
             case "parkour_race" -> new ParkourRaceSession(services, config, context);
             case "hole_in_the_wall" -> new HoleWallSession(services, config, context);
-            case "pvp", "sumo" -> new DuelSession(services, config, mode.equals("sumo"), context);
+            case "sumo" -> new DuelSession(services, config, true, context);
             case "one_shot" -> new OneShotSession(services, config, context);
             case "arms_race" -> new ArmsRaceSession(services, config, context);
             case "tnt_run" -> new TntRunSession(services, config, context);

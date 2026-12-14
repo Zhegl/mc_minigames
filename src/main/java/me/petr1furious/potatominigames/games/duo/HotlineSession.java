@@ -2,27 +2,51 @@ package me.petr1furious.potatominigames.games.duo;
 
 import static me.petr1furious.potatominigames.games.duo.HotlineRound.*;
 
+import io.papermc.paper.entity.TeleportFlag;
+
 import me.petr1furious.potatominigames.core.game.SessionServices;
 import me.petr1furious.potatominigames.core.text.TimeFormat;
 import me.petr1furious.potatominigames.i18n.I18n;
 
 import net.kyori.adventure.text.Component;
 
-import org.bukkit.Input;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Sound;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.MultipleFacing;
+import org.bukkit.entity.Interaction;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.entity.EntityDismountEvent;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
 final class HotlineSession extends DuoSession {
     private static final int FLOOR = 80;
-    private final int[] scores = new int[2], keys = new int[2];
+    private static final Material[] HEADS = {
+        Material.DIAMOND_BLOCK, Material.SHROOMLIGHT, Material.BLUE_ICE, Material.REDSTONE_BLOCK
+    };
+    private static final Material[] TRACKS = {
+        Material.CYAN_CONCRETE,
+        Material.ORANGE_CONCRETE,
+        Material.BLUE_CONCRETE,
+        Material.RED_CONCRETE
+    };
+    private static final Material[] PANES = {
+        Material.CYAN_STAINED_GLASS_PANE, Material.ORANGE_STAINED_GLASS_PANE,
+        Material.BLUE_STAINED_GLASS_PANE, Material.RED_STAINED_GLASS_PANE
+    };
+    private final int[] scores = new int[2];
+    private final Interaction[] seats = new Interaction[4];
+    private final Cell[] from = new Cell[4];
+    private final BlockFace[] back = new BlockFace[4];
     private List<UUID> riders;
     private HotlineRound heat;
-    private long start, nextStep, redrawAt = -1;
+    private long start, nextStep, stepStart, redrawAt = -1;
+    private boolean releasing;
 
     HotlineSession(SessionServices s, DuoConfig c) {
         super(s, c, "hotline", false);
@@ -50,59 +74,153 @@ final class HotlineSession extends DuoSession {
                                             : Material.LIGHT_GRAY_CONCRETE,
                                     false);
             }
-        // Invisible booths keep both keyboards active, with identical views rotated by 180°.
-        for (int x = -1; x <= 1; x++)
-            for (int z = -2; z <= 2; z++)
-                for (int y = 102; y <= 105; y++) {
-                    if (x == 0 && Math.abs(z) == 1 && (y == 103 || y == 104)) continue;
-                    world.getBlockAt(x, y, z).setType(Material.BARRIER, false);
-                }
+        for (int i = 0; i < riders.size(); i++) {
+            Location ledge = ledge(i);
+            world.getBlockAt(ledge.getBlockX(), ledge.getBlockY() - 1, ledge.getBlockZ())
+                    .setType(Material.SEA_LANTERN, false);
+        }
         reset(0);
     }
 
     private void reset(long firstTick) {
-        heat = new HotlineRound(random);
-        start = firstTick;
-        nextStep = start + stepTicks(0);
+        heat = new HotlineRound(random, four());
+        start = nextStep = firstTick;
         for (int x = -EDGE; x <= EDGE; x++)
             for (int z = -EDGE; z <= EDGE; z++) {
-                Cell c = new Cell(x, z);
-                paint(c, heat.blocked(c) ? Material.LIGHT_GRAY_CONCRETE : Material.AIR);
+                Cell cell = new Cell(x, z);
+                world.getBlockAt(x, FLOOR, z)
+                        .setType(
+                                ((x + z) & 1) == 0
+                                        ? Material.BLACK_CONCRETE
+                                        : Material.GRAY_CONCRETE,
+                                false);
+                boolean obstacle = heat.blocked(cell);
+                for (int i = 0; i < riders.size(); i++)
+                    if (cell.equals(heat.head(i))) obstacle = false;
+                world.getBlockAt(x, FLOOR + 1, z)
+                        .setType(obstacle ? Material.LIGHT_GRAY_CONCRETE : Material.AIR, false);
+                world.getBlockAt(x, FLOOR + 2, z)
+                        .setType(obstacle ? Material.SEA_LANTERN : Material.AIR, false);
             }
-        for (int i = 0; i < 2; i++) paintHead(i);
+        for (int rider = 0; rider < riders.size(); rider++) {
+            from[rider] = null;
+            back[rider] = null;
+            Cell c = heat.head(rider);
+            world.getBlockAt(c.x(), FLOOR, c.z()).setType(HEADS[rider], false);
+        }
     }
 
-    private void paint(Cell c, Material material) {
-        world.getBlockAt(c.x(), FLOOR + 1, c.z()).setType(material, false);
+    // Connect only consecutive segments. Parallel trails and nearby obstacles stay separate.
+    private void pane(int rider, Cell cell, BlockFace forward) {
+        var data = (MultipleFacing) PANES[rider].createBlockData();
+        if (back[rider] != null) data.setFace(back[rider], true);
+        if (forward != null) data.setFace(forward, true);
+        world.getBlockAt(cell.x(), FLOOR, cell.z()).setType(TRACKS[rider], false);
+        for (int y = 1; y <= 2; y++)
+            world.getBlockAt(cell.x(), FLOOR + y, cell.z()).setBlockData(data, false);
+        if (forward != null) back[rider] = forward.getOppositeFace();
     }
 
-    private void paintHead(int side) {
-        paint(heat.head(side), side == 0 ? Material.DIAMOND_BLOCK : Material.SHROOMLIGHT);
-    }
-
-    private void trail(int side, Cell from) {
-        Cell to = heat.head(side);
-        if (from.equals(to)) return;
-        Material wall = side == 0 ? Material.CYAN_CONCRETE : Material.ORANGE_CONCRETE;
-        paint(from, wall);
-        if (Math.abs(from.x() - to.x()) + Math.abs(from.z() - to.z()) == 2)
-            paint(new Cell((from.x() + to.x()) / 2, (from.z() + to.z()) / 2), wall);
-        paintHead(side);
+    // A rider occupies the head itself. Lay the panes only once the camera clears each cell.
+    private void ride(int rider, long elapsed) {
+        Cell a = from[rider], b = heat.head(rider);
+        if (a == null) return;
+        double progress = (double) (elapsed - stepStart) / (nextStep - stepStart);
+        int dx = b.x() - a.x(), dz = b.z() - a.z();
+        var at =
+                new Location(
+                        world, a.x() + .5 + dx * progress, FLOOR + 1.6, a.z() + .5 + dz * progress);
+        seats[rider].teleport(at, TeleportFlag.EntityState.RETAIN_PASSENGERS);
+        if (elapsed != nextStep) return;
+        BlockFace face =
+                dx > 0
+                        ? BlockFace.EAST
+                        : dx < 0 ? BlockFace.WEST : dz > 0 ? BlockFace.SOUTH : BlockFace.NORTH;
+        pane(rider, a, face);
+        if (Math.abs(dx) + Math.abs(dz) == 2)
+            pane(rider, new Cell((a.x() + b.x()) / 2, (a.z() + b.z()) / 2), face);
+        world.getBlockAt(b.x(), FLOOR, b.z()).setType(HEADS[rider], false);
+        from[rider] = null;
     }
 
     @Override
     Location spawn(int index, int count) {
-        return new Location(world, .5, 103, index == 0 ? 1.5 : -.5, index == 0 ? 180 : 0, 90);
+        Cell c = heat.head(index);
+        return new Location(world, c.x() + .5, FLOOR + 1, c.z() + .5, index % 2 == 0 ? 180 : 0, 6);
+    }
+
+    private Location ledge(int rider) {
+        return new Location(
+                world,
+                (rider < 2 ? -4 : 4) + .5,
+                FLOOR + 7,
+                rider % 2 == 0 ? 14.5 : -13.5,
+                rider % 2 == 0 ? 180 : 0,
+                30);
     }
 
     @Override
     Location viewpoint() {
-        return new Location(world, .5, 108, .5, 180, 90);
+        return new Location(world, .5, FLOOR + 10, 15.5, 180, 35);
     }
 
     @Override
     double outHeight() {
-        return 99;
+        return FLOOR - 4;
+    }
+
+    @Override
+    void beginPlay() {
+        mountAll(false);
+    }
+
+    private void mountAll(boolean restart) {
+        releaseMovement();
+        for (Player player : alivePlayers()) {
+            int i = riders.indexOf(player.getUniqueId());
+            unmount(i);
+            Location at = spawn(i, riders.size());
+            if (restart) teleport(player, at);
+            seats[i] =
+                    world.spawn(
+                            at.add(0, .6, 0),
+                            Interaction.class,
+                            seat -> {
+                                seat.setInteractionWidth(0);
+                                seat.setInteractionHeight(0);
+                                seat.setResponsive(false);
+                                seat.setInvulnerable(true);
+                                seat.setGravity(false);
+                                seat.setPersistent(false);
+                            });
+            if (!seats[i].addPassenger(player))
+                throw new IllegalStateException("Cannot attach rider");
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void dismount(EntityDismountEvent event) {
+        if (releasing || !(event.getEntity() instanceof Player p)) return;
+        int rider = riders.indexOf(p.getUniqueId());
+        if (rider >= 0 && event.getDismounted().equals(seats[rider])) event.setCancelled(true);
+    }
+
+    private void unmount(int rider) {
+        var seat = seats[rider];
+        if (seat == null) return;
+        releasing = true;
+        try {
+            seat.eject();
+            seat.remove();
+            seats[rider] = null;
+        } finally {
+            releasing = false;
+        }
+    }
+
+    @Override
+    void cleanup() {
+        for (int i = 0; i < seats.length; i++) unmount(i);
     }
 
     @Override
@@ -112,45 +230,34 @@ final class HotlineSession extends DuoSession {
 
     @Override
     Component instructions() {
-        return I18n.tr("duo.hotline.instructions", TARGET, DASHES);
-    }
-
-    private void steer(Player p, int side, long elapsed) {
-        Location eye = p.getLocation();
-        Location anchor = spawn(side, 2);
-        if (!world.equals(eye.getWorld())
-                || Math.abs(Location.normalizeYaw(eye.getYaw() - anchor.getYaw())) > 2
-                || eye.getPitch() < 88) teleport(p, anchor);
-        Input in = p.getCurrentInput();
-        int held =
-                (in.isForward() ? 1 : 0)
-                        | (in.isRight() ? 2 : 0)
-                        | (in.isBackward() ? 4 : 0)
-                        | (in.isLeft() ? 8 : 0)
-                        | (in.isSneak() ? 16 : 0);
-        int pressed = held & ~keys[side];
-        keys[side] = held;
-        if (elapsed < start) return;
-        // Trigger once per press. An old held direction must not undo a new turn.
-        for (Direction d : Direction.values())
-            if ((pressed & (1 << d.ordinal())) != 0) heat.input(side, d, false);
-        if ((pressed & 16) != 0 && heat.fuel(side) > 0) {
-            heat.input(side, null, true);
-            p.playSound(p.getLocation(), Sound.ENTITY_FIREWORK_ROCKET_LAUNCH, .45f, 1.7f);
-        }
+        return I18n.tr(four() ? "duo.hotline.teams" : "duo.hotline.instructions", TARGET, DASHES);
     }
 
     @Override
     void playTick(long elapsed) {
-        if (elapsed == redrawAt) reset(start);
-        for (Player p : alivePlayers()) {
-            int side = riders.indexOf(p.getUniqueId());
-            steer(p, side, elapsed);
+        if (elapsed == redrawAt) {
+            reset(start);
+            mountAll(true);
+        }
+        var players = alivePlayers();
+        for (Player p : players) {
+            int rider = riders.indexOf(p.getUniqueId());
+            if (elapsed >= start && !heat.out(rider)) {
+                ride(rider, elapsed);
+                var eye = p.getLocation();
+                if (heat.aim(rider, eye.getYaw(), eye.getPitch()))
+                    p.playSound(eye, Sound.ENTITY_FIREWORK_ROCKET_LAUNCH, .45f, 1.7f);
+            }
             if (elapsed % 10 == 0) {
                 p.sendActionBar(
                         elapsed < start
                                 ? I18n.tr("duo.hotline.restart", (start - elapsed + 19) / 20)
-                                : I18n.tr("duo.hotline.help", color(side), heat.fuel(side)));
+                                : heat.out(rider)
+                                        ? I18n.tr("duo.hotline.out")
+                                        : I18n.tr(
+                                                "duo.hotline.help",
+                                                label(rider),
+                                                heat.fuel(rider)));
             }
             if (elapsed == start || elapsed == start + 200 || elapsed == start + 400)
                 p.playSound(
@@ -160,11 +267,32 @@ final class HotlineSession extends DuoSession {
                         elapsed == start ? 1 : 1.7f);
         }
         if (elapsed < nextStep) return;
-        Cell a = heat.head(0), b = heat.head(1);
+        for (int i = 0; i < riders.size(); i++) from[i] = heat.out(i) ? null : heat.head(i);
         Result result = heat.step();
-        trail(0, a);
-        trail(1, b);
+        for (Player p : players) {
+            int i = riders.indexOf(p.getUniqueId());
+            if (from[i] == null || !heat.out(i)) continue;
+            unmount(i);
+            teleport(p, ledge(i));
+            freezeMovement(p);
+            Cell last = heat.head(i);
+            if (!last.equals(from[i])) {
+                int dx = last.x() - from[i].x(), dz = last.z() - from[i].z();
+                pane(
+                        i,
+                        from[i],
+                        dx > 0
+                                ? BlockFace.EAST
+                                : dx < 0
+                                        ? BlockFace.WEST
+                                        : dz > 0 ? BlockFace.SOUTH : BlockFace.NORTH);
+            }
+            pane(i, last, null);
+            if (result == Result.RUNNING)
+                say(I18n.tr("duo.hotline.crash", names.get(riders.get(i)), label(i)));
+        }
         if (result == Result.RUNNING) {
+            stepStart = elapsed;
             nextStep = elapsed + stepTicks(elapsed - start);
             return;
         }
@@ -173,8 +301,12 @@ final class HotlineSession extends DuoSession {
         Component outcome =
                 winner < 0
                         ? I18n.tr("duo.hotline.draw")
-                        : I18n.tr(
-                                "duo.hotline.point", color(winner), names.get(riders.get(winner)));
+                        : four()
+                                ? I18n.tr("duo.hotline.team_point", color(winner))
+                                : I18n.tr(
+                                        "duo.hotline.point",
+                                        color(winner),
+                                        names.get(riders.get(winner)));
         say(outcome);
         for (Player p : alivePlayers())
             p.playSound(p.getLocation(), Sound.BLOCK_GLASS_BREAK, .7f, .9f);
@@ -186,25 +318,47 @@ final class HotlineSession extends DuoSession {
         // Leave the crash visible before drawing the next board.
         start = elapsed + 50;
         redrawAt = elapsed + 20;
-        nextStep = start + stepTicks(0);
+        nextStep = start;
     }
 
     private static Component color(int side) {
         return I18n.tr(side == 0 ? "duo.hotline.cyan" : "duo.hotline.orange");
     }
 
+    private Component label(int rider) {
+        if (rider < 2) return color(rider);
+        return I18n.tr(rider == 2 ? "duo.hotline.blue" : "duo.hotline.red");
+    }
+
     @Override
     List<Component> sidebarLines(Player player, Component line) {
-        int side = riders.indexOf(player.getUniqueId());
-        return List.of(
-                line,
-                I18n.tr("duo.hotline.rider", color(0), names.get(riders.get(0)), scores[0]),
-                I18n.tr("duo.hotline.rider", color(1), names.get(riders.get(1)), scores[1]),
-                I18n.tr("duo.hotline.target", TARGET),
-                I18n.tr("duo.hotline.pace", 5 - stepTicks(elapsed() - start) / 2),
-                side < 0 ? scoreLine() : I18n.tr("duo.hotline.mine", color(side)),
-                I18n.tr("duo.hotline.steer"),
-                I18n.tr("duo.hotline.boost"));
+        int rider = riders.indexOf(player.getUniqueId());
+        var lines = new ArrayList<Component>();
+        lines.add(line);
+        if (four()) {
+            for (int i : new int[] {0, 2, 1, 3})
+                lines.add(
+                        I18n.tr(
+                                heat.out(i) ? "duo.hotline.inactive" : "duo.hotline.active",
+                                label(i),
+                                names.get(riders.get(i))));
+        } else {
+            for (int i = 0; i < 2; i++)
+                lines.add(
+                        I18n.tr(
+                                "duo.hotline.rider",
+                                color(i),
+                                names.get(riders.get(i)),
+                                scores[i]));
+        }
+        lines.add(I18n.tr("duo.hotline.target", TARGET));
+        lines.add(I18n.tr("duo.hotline.pace", 5 - stepTicks(elapsed() - start) / 2));
+        if (rider >= 0) {
+            lines.add(I18n.tr("duo.hotline.mine", label(rider)));
+            lines.add(I18n.tr("duo.hotline.steer"));
+            lines.add(I18n.tr("duo.hotline.boost"));
+        }
+        return lines;
     }
 
     @Override
@@ -218,9 +372,7 @@ final class HotlineSession extends DuoSession {
 
     @Override
     List<UUID> winners() {
-        return scores[0] == scores[1]
-                ? List.of()
-                : List.of(riders.get(scores[0] > scores[1] ? 0 : 1));
+        return scores[0] == scores[1] ? List.of() : team(scores[0] > scores[1] ? 0 : 1);
     }
 
     @Override

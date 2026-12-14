@@ -26,6 +26,14 @@ import java.util.List;
 import java.util.logging.Level;
 
 public final class PartyGame implements PresetGame {
+    private static final List<String> PVP_MODES =
+            List.of("pvp", "pvp_ffa", "pvp_ffa_plus", "pvp_select");
+
+    @Override
+    public boolean standaloneMode(String mode) {
+        return "magic_battle".equals(mode) || PVP_MODES.contains(mode);
+    }
+
     private static final List<String> CLASSIC_MODES =
             List.of(
                     "pvp",
@@ -96,7 +104,10 @@ public final class PartyGame implements PresetGame {
                     new PresetStore.Codec<List<String>>() {
                         @Override
                         public List<String> read(ConfigurationSection entry) {
-                            return PartyGamesState.checkedSequence(entry.getList("rounds"));
+                            List<?> source = entry.getList("rounds");
+                            PartyGamesState.savedRounds(
+                                    source); // Validate without rewriting the stored sequence.
+                            return source.stream().map(String.class::cast).toList();
                         }
 
                         @Override
@@ -117,7 +128,8 @@ public final class PartyGame implements PresetGame {
 
     private void refreshPresetModes() {
         var modes = new ArrayList<>(CLASSIC_MODES);
-        modes.addAll(presets.names());
+        for (var preset : presets())
+            if (!PartyGamesState.savedRounds(preset.settings()).isEmpty()) modes.add(preset.id());
         modeIds = List.copyOf(modes);
         if (queues != null) queues.refreshQueues(this, configs);
     }
@@ -209,15 +221,12 @@ public final class PartyGame implements PresetGame {
     @Override
     public List<ModeGroup> modeGroups() {
         return List.of(
-                new ModeGroup(
-                        I18n.tr("party.rounds.mode.pvp"),
-                        Material.IRON_SWORD,
-                        List.of("pvp", "pvp_ffa", "pvp_ffa_plus", "pvp_select")));
+                new ModeGroup(I18n.tr("party.rounds.mode.pvp"), Material.IRON_SWORD, PVP_MODES));
     }
 
     @Override
     public Component groupedModeTitle(String mode) {
-        return List.of("pvp", "pvp_ffa", "pvp_ffa_plus", "pvp_select").contains(mode)
+        return PVP_MODES.contains(mode)
                 ? I18n.tr("party.rounds.pvp_variant." + mode)
                 : modeTitle(mode);
     }
@@ -240,7 +249,7 @@ public final class PartyGame implements PresetGame {
 
     @Override
     public Material icon() {
-        return Material.FIREWORK_ROCKET;
+        return Material.JUKEBOX;
     }
 
     @Override
@@ -322,14 +331,16 @@ public final class PartyGame implements PresetGame {
             return I18n.tr(
                     "party.rounds.preset.description",
                     preset.ownerName(),
-                    preset.settings().size());
+                    PartyGamesState.savedRounds(preset.settings()).size());
         return I18n.tr("party.rounds.description." + (CLASSIC_MODES.contains(mode) ? mode : "pvp"));
     }
 
     @Override
     public GameSession createSession(SessionServices services, String mode) {
         var preset = preset(mode);
-        if (preset != null) return new PartyGamesSession(services, config, preset.settings());
+        if (preset != null)
+            return new PartyGamesSession(
+                    services, config, PartyGamesState.savedRounds(preset.settings()));
         if (PartyGamesState.QUICK_MODES.contains(mode))
             return PartyRoundFactory.create(
                     mode, services, config, PartyRoundContext.standalone(services));

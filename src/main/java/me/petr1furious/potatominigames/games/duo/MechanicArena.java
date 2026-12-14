@@ -19,14 +19,16 @@ final class MechanicArena {
     private final TextDisplay[][] keys = new TextDisplay[2][CONTROLS];
     private static final String[] OPERATIONS = {"↶", "×", "✓"};
     private final World world;
+    private final int offset;
     private final List<TextDisplay> labels = new ArrayList<>();
 
-    MechanicArena(World world) {
+    MechanicArena(World world, int offset) {
         this.world = world;
+        this.offset = offset;
     }
 
-    private static int center(int side) {
-        return side == 0 ? -4 : 4;
+    private int center(int side) {
+        return offset + (side == 0 ? -4 : 4);
     }
 
     Location spawn(int side) {

@@ -2,8 +2,11 @@ package me.petr1furious.potatominigames.games.duo;
 
 import com.destroystokyo.paper.event.player.PlayerJumpEvent;
 
+import io.papermc.paper.event.player.AsyncChatEvent;
+
 import me.petr1furious.potatominigames.core.command.CommandFailure;
 import me.petr1furious.potatominigames.core.game.*;
+import me.petr1furious.potatominigames.core.team.TeamColor;
 import me.petr1furious.potatominigames.games.party.CountdownFreeze;
 import me.petr1furious.potatominigames.i18n.I18n;
 
@@ -14,18 +17,72 @@ import net.kyori.adventure.title.Title;
 
 import org.bukkit.*;
 import org.bukkit.entity.Player;
+import org.bukkit.event.*;
 import org.bukkit.event.block.*;
 import org.bukkit.event.entity.*;
 import org.bukkit.event.inventory.*;
 import org.bukkit.event.player.*;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.LeatherArmorMeta;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.time.Duration;
 import java.util.*;
 import java.util.logging.Level;
 
-/** One fixed pair per disposable world. Only completed games award points. */
-abstract class DuoSession implements GameSession {
+/** Alternating sides in roster order: A1, B1, A2, B2. */
+abstract class DuoSession implements GameSession, Listener {
+    private List<UUID> roster = List.of();
+    private volatile Map<UUID, UUID> partners = Map.of();
+
+    final boolean four() {
+        return roster.size() == 4;
+    }
+
+    final int side(UUID id) {
+        return roster.indexOf(id) % 2;
+    }
+
+    final List<UUID> team(int side) {
+        return four() ? List.of(roster.get(side), roster.get(side + 2)) : List.of(roster.get(side));
+    }
+
+    final String teamNames(int side) {
+        return String.join(" + ", team(side).stream().map(names::get).toList());
+    }
+
+    // Reserve explicit queue picks before distributing the remaining players.
+    static <T> List<T> balanced(
+            List<T> players,
+            java.util.function.Predicate<T> picked,
+            java.util.function.ToIntFunction<T> preferred) {
+        List<T> ordered = new ArrayList<>(players);
+        ordered.sort(Comparator.comparing(picked::test).reversed());
+        var teams = List.of(new ArrayList<T>(), new ArrayList<T>());
+        for (T player : ordered) {
+            int side = preferred.applyAsInt(player);
+            teams.get(teams.get(side).size() == 2 ? 1 - side : side).add(player);
+        }
+        return List.of(
+                teams.get(0).getFirst(),
+                teams.get(1).getFirst(),
+                teams.get(0).getLast(),
+                teams.get(1).getLast());
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void teamChat(AsyncChatEvent event) {
+        UUID sender = event.getPlayer().getUniqueId();
+        UUID other = partners.get(sender);
+        if (other != null)
+            event.viewers()
+                    .removeIf(
+                            viewer ->
+                                    viewer instanceof Player p
+                                            && !sender.equals(p.getUniqueId())
+                                            && !other.equals(p.getUniqueId()));
+    }
+
     final SessionServices services;
     final Random random = new Random();
     final Map<UUID, String> names = new LinkedHashMap<>();
@@ -47,6 +104,13 @@ abstract class DuoSession implements GameSession {
         this.coop = coop;
         title = I18n.tr("duo.menu.title." + mode).color(NamedTextColor.AQUA);
         countdown = c.countdownSeconds.get() * 20;
+    }
+
+    // Non-persistent displays are lost if an arena chunk unloads between building and arrival.
+    final void keepDisplaysLoaded(int centerX, int radiusX, int radiusZ) {
+        for (int x = (centerX - radiusX) >> 4; x <= (centerX + radiusX) >> 4; x++)
+            for (int z = (-radiusZ) >> 4; z <= radiusZ >> 4; z++)
+                world.addPluginChunkTicket(x, z, services.plugin());
     }
 
     abstract void buildArena();
@@ -138,9 +202,29 @@ abstract class DuoSession implements GameSession {
 
     public final void onStart() throws CommandFailure {
         var players = services.participants().onlinePlayers();
-        if (players.size() != 2 || services.participants().size() != 2)
-            throw new CommandFailure(I18n.tr("duo.menu.pair"));
+        int size = services.session().game().minPlayers(services.session().mode());
+        if (players.size() != size || services.participants().size() != size)
+            throw new CommandFailure(I18n.tr("duo.menu.pair", size));
+        var colors = services.session().game().teamColors(services.session().mode());
+        if (size == 4) {
+            players =
+                    balanced(
+                            players,
+                            p -> services.teams().hasQueuePick(p.getUniqueId()),
+                            p ->
+                                    colors.indexOf(
+                                            services.participants()
+                                                    .find(p.getUniqueId())
+                                                    .orElseThrow()
+                                                    .team()));
+            for (int i = 0; i < size; i++)
+                services.participants()
+                        .find(players.get(i).getUniqueId())
+                        .orElseThrow()
+                        .setTeam(colors.get(i % 2));
+        }
         for (Player p : players) names.put(p.getUniqueId(), p.getName());
+        roster = List.copyOf(names.keySet());
         world =
                 services.worlds()
                         .createVoid(
@@ -169,10 +253,30 @@ abstract class DuoSession implements GameSession {
                 services.playerState().resetForRound(p, GameMode.SURVIVAL);
                 p.setAbsorptionAmount(0);
                 preparePlayer(p);
-                teleport(p, spawn(index++, 2));
+                if (four() && !coop) {
+                    var shirt = new ItemStack(Material.LEATHER_CHESTPLATE);
+                    Color color = colors.get(index % 2) == TeamColor.RED ? Color.RED : Color.BLUE;
+                    shirt.editMeta(LeatherArmorMeta.class, meta -> meta.setColor(color));
+                    p.getInventory().setChestplate(shirt);
+                }
+                teleport(p, spawn(index++, size));
                 freezeMovement(p);
             }
             services.bossBars().showAll(bar);
+            if (four()) {
+                var peers = new HashMap<UUID, UUID>();
+                for (int i = 0; i < 2; i++) {
+                    say(
+                            I18n.tr("duo.menu.roster", i + 1, teamNames(i))
+                                    .color(colors.get(i).textColor()));
+                    var ids = team(i);
+                    peers.put(ids.getFirst(), ids.getLast());
+                    peers.put(ids.getLast(), ids.getFirst());
+                }
+                partners = Map.copyOf(peers);
+                say(I18n.tr("duo.menu.chat"));
+            }
+            Bukkit.getPluginManager().registerEvents(this, services.plugin());
             say(instructions());
             hud();
             ticker = Bukkit.getScheduler().runTaskTimer(services.plugin(), this::tick, 1L, 1L);
@@ -204,7 +308,7 @@ abstract class DuoSession implements GameSession {
             }
             for (Player p : alivePlayers()) {
                 if (!world.equals(p.getWorld()) || p.getLocation().getY() < outHeight())
-                    teleport(p, spawn(new ArrayList<>(names.keySet()).indexOf(p.getUniqueId()), 2));
+                    teleport(p, spawn(roster.indexOf(p.getUniqueId()), roster.size()));
             }
             if (clock % 20 == 0) hud();
         } catch (RuntimeException failure) {
@@ -228,11 +332,16 @@ abstract class DuoSession implements GameSession {
     final void finish(List<UUID> winners) {
         if (!playing()) return;
         Component outcome =
-                coop
-                        ? I18n.tr(winners.isEmpty() ? "duo.menu.failure" : "duo.menu.success")
-                        : winners.isEmpty()
+                four()
+                        ? winners.isEmpty()
                                 ? I18n.tr("duo.menu.draw")
-                                : I18n.tr("duo.menu.winner", names.get(winners.getFirst()));
+                                : I18n.tr("duo.menu.team_win", teamNames(side(winners.getFirst())))
+                        : coop
+                                ? I18n.tr(
+                                        winners.isEmpty() ? "duo.menu.failure" : "duo.menu.success")
+                                : winners.isEmpty()
+                                        ? I18n.tr("duo.menu.draw")
+                                        : I18n.tr("duo.menu.winner", names.get(winners.getFirst()));
         results = List.of(outcome, scoreLine());
         for (UUID winner : winners) services.award("duo", winner, 3);
         services.session().endGame(EndReason.FINISHED);
@@ -257,16 +366,24 @@ abstract class DuoSession implements GameSession {
     }
 
     public final boolean arePlayersFriendly(Player a, Player b) {
-        return coop;
+        if (!four()) return coop;
+        int first = side(a.getUniqueId());
+        return first >= 0 && first == side(b.getUniqueId());
     }
 
     public final void onEnd(EndReason reason) {
         if (stopped) return;
         stopped = true;
+        partners = Map.of();
+        HandlerList.unregisterAll(this);
         if (ticker != null) ticker.cancel();
         releaseMovement();
         services.bossBars().hideAll();
-        cleanup();
+        try {
+            cleanup();
+        } finally {
+            if (world != null && coop) world.removePluginChunkTickets(services.plugin());
+        }
     }
 
     private void interrupt() {

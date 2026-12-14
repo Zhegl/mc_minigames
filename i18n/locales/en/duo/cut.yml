@@ -1,4 +1,7 @@
 instructions: "Run out of your color and back to claim the trail and everything inside it. Cross a rival trail to send them home. Your own trail is safe. Hold the most points after 120 seconds. Each tile scores 1, gold adds 15. The central 3×3 of each base is protected."
+team_instructions: "Return to your team's color to claim your trail and everything inside it. Crossing a teammate's trail is safe. Step on an opponent's trail to send them home. Outscore the other team in 120 seconds. Each tile scores 1, gold adds 15. The central 3×3 of each base is protected."
+blue_team: "<aqua>Blue · <arg:0> + <arg:1></aqua>"
+red_team: "<red>Red · <arg:0> + <arg:1></red>"
 blue: "<aqua>You are blue. Draw a loop and return to blue!</aqua>"
 red: "<red>You are red. Draw a loop and return to red!</red>"
 exposed: "<yellow>Open trail • <arg:0> tiles • Get back to your color!</yellow>"

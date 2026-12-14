@@ -1,5 +1,9 @@
 package me.petr1furious.potatominigames.games.duo;
 
+import me.petr1furious.potatominigames.i18n.I18n;
+
+import net.kyori.adventure.text.Component;
+
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -7,6 +11,8 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.ItemDisplay;
+import org.bukkit.entity.Player;
+import org.bukkit.entity.TextDisplay;
 import org.bukkit.inventory.ItemStack;
 
 import java.util.ArrayList;
@@ -17,12 +23,14 @@ import java.util.Map;
 final class KitchenArena {
     enum Kind {
         SUPPLY,
+        BOARD,
         STOVE,
         COUNTER
     }
 
     record Station(Kind kind, int side, int index) {}
 
+    static final int SPACING = 48;
     private static final int Y = 80;
     private static final Material[] COLORS = {
         Material.LIGHT_BLUE_CONCRETE, Material.ORANGE_CONCRETE
@@ -32,12 +40,15 @@ final class KitchenArena {
         {Material.CHICKEN, Material.COD, Material.BEEF, Material.PORKCHOP}
     };
     private final World world;
+    private final int origin;
     private final Map<Block, Station> stations = new HashMap<>();
-    private final List<ItemDisplay> displays = new ArrayList<>();
+    private final List<Display> displays = new ArrayList<>();
+    private final TextDisplay[] boards = new TextDisplay[2];
     private final ItemDisplay[][] icons = new ItemDisplay[2][2];
 
-    KitchenArena(World world) {
+    KitchenArena(World world, int pair) {
         this.world = world;
+        origin = pair * SPACING;
     }
 
     static Material ingredient(int side, int index) {
@@ -45,15 +56,16 @@ final class KitchenArena {
     }
 
     Location spawn(int side) {
-        return new Location(world, side == 0 ? -3.5 : 4.5, Y + 1, .5, side == 0 ? 90 : -90, 5);
+        return new Location(
+                world, origin + (side == 0 ? -3.5 : 4.5), Y + 1, .5, side == 0 ? 90 : -90, 5);
     }
 
     Location viewpoint() {
-        return new Location(world, .5, Y + 13, 10, 180, 55);
+        return new Location(world, origin + .5, Y + 13, 10, 180, 55);
     }
 
     private Block put(int x, int y, int z, Material material) {
-        Block b = world.getBlockAt(x, Y + y, z);
+        Block b = world.getBlockAt(origin + x, Y + y, z);
         b.setType(material, false);
         return b;
     }
@@ -61,6 +73,34 @@ final class KitchenArena {
     // Keep the rotating item clear of both the station top and the wall behind it.
     static Location iconLocation(Location station, BlockFace front) {
         return station.clone().add(.5 + .35 * front.getModX(), 1 + .85, .5 + .35 * front.getModZ());
+    }
+
+    // Mount labels parallel to the face, clear of the block and below the rotating icon.
+    static Location labelLocation(Location station, BlockFace front) {
+        return station.clone()
+                .add(.5 + .55 * front.getModX(), .12, .5 + .55 * front.getModZ())
+                .setDirection(front.getDirection());
+    }
+
+    private TextDisplay label(Block station, BlockFace front, Component title) {
+        TextDisplay display =
+                world.spawn(
+                        labelLocation(station.getLocation(), front),
+                        TextDisplay.class,
+                        d -> {
+                            d.setPersistent(false);
+                            d.setBillboard(Display.Billboard.FIXED);
+                            d.setShadowed(true);
+                            d.setBrightness(new Display.Brightness(15, 15));
+                            d.setLineWidth(108);
+                            d.text(title);
+                        });
+        displays.add(display);
+        return display;
+    }
+
+    void localizeBoard(int side, Player chef) {
+        boards[side].text(I18n.render(I18n.tr("duo.kitchen.board"), chef));
     }
 
     private ItemDisplay icon(Block station, BlockFace front, Material material) {
@@ -108,6 +148,12 @@ final class KitchenArena {
         for (int side = 0; side < 2; side++) {
             int dir = side == 0 ? -1 : 1;
             BlockFace towardPantry = dir < 0 ? BlockFace.WEST : BlockFace.EAST;
+            Station board = new Station(Kind.BOARD, side, 0);
+            stations.put(put(dir, 1, 0, Material.STRIPPED_OAK_WOOD), board);
+            Block surface = put(dir, 2, 0, Material.BIRCH_SLAB);
+            stations.put(surface, board);
+            icon(surface, towardPantry, Material.SHEARS);
+            boards[side] = label(surface, towardPantry, Component.empty());
             for (int n = 0; n < KitchenRound.PANTRY_SIZE; n++) {
                 int z = n * 4 - 6;
                 Station supply = new Station(Kind.SUPPLY, side, n);
@@ -115,6 +161,10 @@ final class KitchenArena {
                 Block barrel = put(dir * 8, 2, z, Material.BARREL);
                 stations.put(barrel, supply);
                 icon(barrel, towardPantry.getOppositeFace(), ingredient(side, n));
+                label(
+                        barrel,
+                        towardPantry.getOppositeFace(),
+                        Component.translatable(ingredient(side, n).translationKey()));
             }
             for (int lane = 0; lane < 2; lane++) {
                 int end = lane == 0 ? -1 : 1;
@@ -158,7 +208,7 @@ final class KitchenArena {
     }
 
     void close() {
-        displays.forEach(ItemDisplay::remove);
+        displays.forEach(Display::remove);
         displays.clear();
     }
 }

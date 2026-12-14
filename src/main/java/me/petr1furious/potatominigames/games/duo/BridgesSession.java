@@ -48,7 +48,7 @@ final class BridgesSession extends DuoSession {
 
     @Override
     Location spawn(int index, int count) {
-        return arena.spawn(index);
+        return arena.spawn(index % 2).add(0, 0, count == 4 ? (index < 2 ? -2 : 2) : 0);
     }
 
     @Override
@@ -72,7 +72,7 @@ final class BridgesSession extends DuoSession {
     }
 
     private int side(Player player) {
-        return runners.indexOf(player.getUniqueId());
+        return side(player.getUniqueId());
     }
 
     private Material wool(Player player) {
@@ -91,7 +91,7 @@ final class BridgesSession extends DuoSession {
     }
 
     private void returnHome(Player player) {
-        teleport(player, arena.spawn(side(player)));
+        teleport(player, spawn(runners.indexOf(player.getUniqueId()), runners.size()));
         player.getInventory().setItem(0, new ItemStack(wool(player), STOCK));
     }
 
@@ -106,6 +106,7 @@ final class BridgesSession extends DuoSession {
         }
 
         boolean red = false, blue = false;
+        String scorer = "";
         for (Player runner : alivePlayers()) {
             Location at = runner.getLocation();
             if (!world.equals(at.getWorld()) || at.getY() < BridgesRound.FLOOR - 5) {
@@ -114,6 +115,7 @@ final class BridgesSession extends DuoSession {
                 continue;
             }
             if (BridgesRound.inGoal(side(runner), at.getBlockX(), at.getY(), at.getBlockZ())) {
+                scorer = runner.getName();
                 if (side(runner) == 0) red = true;
                 else blue = true;
             }
@@ -123,7 +125,7 @@ final class BridgesSession extends DuoSession {
         Component goal =
                 red && blue
                         ? I18n.tr("duo.bridges.simultaneous")
-                        : I18n.tr("duo.bridges.goal", names.get(runners.get(red ? 0 : 1)));
+                        : I18n.tr("duo.bridges.goal", scorer);
         say(goal);
         if (match.won() || remainingRoundTicks() == 0) {
             finish(winners());
@@ -154,6 +156,7 @@ final class BridgesSession extends DuoSession {
                 || !(hit.getDamager() instanceof Player attacker)
                 || !(hit.getEntity() instanceof Player victim)
                 || attacker == victim
+                || arePlayersFriendly(attacker, victim)
                 || !active(attacker)
                 || !active(victim)) return;
         var away = victim.getLocation().toVector().subtract(attacker.getLocation().toVector());
@@ -192,17 +195,13 @@ final class BridgesSession extends DuoSession {
 
     @Override
     List<UUID> winners() {
-        return match.leader() < 0 ? List.of() : List.of(runners.get(match.leader()));
+        return match.leader() < 0 ? List.of() : team(match.leader());
     }
 
     @Override
     Component scoreLine() {
         return I18n.tr(
-                "duo.bridges.score",
-                names.get(runners.get(0)),
-                match.goals(0),
-                match.goals(1),
-                names.get(runners.get(1)));
+                "duo.bridges.score", teamNames(0), match.goals(0), match.goals(1), teamNames(1));
     }
 
     @Override

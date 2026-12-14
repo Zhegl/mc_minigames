@@ -8,7 +8,6 @@ import java.util.stream.Stream;
 final class PartyGamesState {
     private static final List<String> PREVIOUS_DEFAULT =
             List.of(
-                    "pvp",
                     "sumo",
                     "arms_race",
                     "one_shot",
@@ -34,7 +33,8 @@ final class PartyGamesState {
             Stream.concat(PREVIOUS_DEFAULT.stream(), QUICK_MODES.stream()).toList();
     static final List<String> MODES =
             Stream.concat(QUICK_GAMES_DEFAULT.stream(), Stream.of(FurryQuestSession.ID)).toList();
-    static final int MAX_CUSTOM_ROUNDS = MODES.size();
+    // Saved sequences may repeat rounds, including old 21-round presets.
+    static final int MAX_CUSTOM_ROUNDS = 21;
     private final List<String> schedule;
     private final Set<UUID> roster,
             connected,
@@ -61,6 +61,13 @@ final class PartyGamesState {
         score = new PartyMatchScore(roster);
     }
 
+    static List<String> savedRounds(List<?> rounds) {
+        if (rounds == null || rounds.isEmpty() || rounds.size() > MAX_CUSTOM_ROUNDS)
+            return checkedSequence(rounds);
+        var eligible = rounds.stream().filter(mode -> !"pvp".equals(mode)).toList();
+        return eligible.isEmpty() ? List.of() : checkedSequence(eligible);
+    }
+
     static List<String> checkedSequence(List<?> rounds) {
         if (rounds == null || rounds.isEmpty() || rounds.size() > MAX_CUSTOM_ROUNDS)
             throw I18n.exception("party.rounds.preset.error.length", MAX_CUSTOM_ROUNDS);
@@ -75,8 +82,8 @@ final class PartyGamesState {
 
     private static List<String> shuffledSchedule(List<String> modes, Random random) {
         List<String> shuffled = new ArrayList<>(modes);
-        // Older configs may still list Magic Battle alongside eligible rounds.
-        shuffled.removeIf("magic_battle"::equals);
+        // Standalone queues may still be present in an older tournament configuration.
+        shuffled.removeIf(mode -> "magic_battle".equals(mode) || "pvp".equals(mode));
         if (shuffled.isEmpty()
                 || !MODES.containsAll(shuffled)
                 || new HashSet<>(shuffled).size() != shuffled.size())

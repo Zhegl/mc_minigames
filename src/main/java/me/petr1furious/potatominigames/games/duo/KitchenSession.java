@@ -23,10 +23,12 @@ import java.util.Map;
 import java.util.UUID;
 
 final class KitchenSession extends DuoSession {
-    private final Map<UUID, Integer> sides = new HashMap<>();
-    private final long[] nextClick = new long[2];
-    private KitchenArena arena;
-    private KitchenRound round;
+    private record Chef(int pair, int pantry) {}
+
+    private final Map<UUID, Chef> chefs = new HashMap<>();
+    private final Map<UUID, Long> nextClick = new HashMap<>();
+    private final List<KitchenArena> arenas = new ArrayList<>();
+    private KitchenRound[] rounds;
 
     KitchenSession(SessionServices s, DuoConfig c) {
         super(s, c, "kitchen", true);
@@ -34,25 +36,39 @@ final class KitchenSession extends DuoSession {
 
     @Override
     void buildArena() {
-        round = new KitchenRound(random);
-        arena = new KitchenArena(world);
-        arena.build();
-        for (int lane = 0; lane < 2; lane++) arena.refresh(lane, round.phase(lane));
+        rounds =
+                four()
+                        ? KitchenRound.race(random.nextLong())
+                        : new KitchenRound[] {new KitchenRound(random)};
+        for (int pair = 0; pair < rounds.length; pair++) {
+            keepDisplaysLoaded(pair * KitchenArena.SPACING, 9, 11);
+            var arena = new KitchenArena(world, pair);
+            arenas.add(arena);
+            arena.build();
+            for (int lane = 0; lane < 2; lane++) arena.refresh(lane, rounds[pair].phase(lane));
+        }
+        for (UUID id : names.keySet()) {
+            int pair = four() ? side(id) : 0;
+            int pantry = four() ? team(pair).indexOf(id) : chefs.size();
+            chefs.put(id, new Chef(pair, pantry));
+        }
     }
 
     @Override
     void preparePlayer(Player player) {
-        sides.put(player.getUniqueId(), sides.size());
+        var chef = chefs.get(player.getUniqueId());
+        arenas.get(chef.pair()).localizeBoard(chef.pantry(), player);
     }
 
     @Override
     Location spawn(int index, int count) {
-        return arena.spawn(index);
+        var chef = chefs.get(List.copyOf(names.keySet()).get(index));
+        return arenas.get(chef.pair()).spawn(chef.pantry());
     }
 
     @Override
     Location viewpoint() {
-        return arena.viewpoint();
+        return arenas.getFirst().viewpoint();
     }
 
     @Override
@@ -81,7 +97,7 @@ final class KitchenSession extends DuoSession {
 
     @Override
     Component instructions() {
-        return tr("instructions", KitchenRound.TARGET);
+        return tr("instructions", tr(four() ? "race" : "quota", KitchenRound.TARGET));
     }
 
     @Override
@@ -91,6 +107,18 @@ final class KitchenSession extends DuoSession {
 
     @Override
     void playTick(long elapsed) {
+        if (four()
+                && (rounds[0].served >= KitchenRound.TARGET
+                        || rounds[1].served >= KitchenRound.TARGET)) {
+            finish(winners());
+            return;
+        }
+        for (int pair = 0; pair < rounds.length; pair++) advance(pair, elapsed);
+    }
+
+    private void advance(int pair, long elapsed) {
+        var round = rounds[pair];
+        var arena = arenas.get(pair);
         var a = round.phase(0);
         var b = round.phase(1);
         int missed = round.missed;
@@ -100,18 +128,21 @@ final class KitchenSession extends DuoSession {
             var phase = round.phase(lane);
             if (phase != (lane == 0 ? a : b)) {
                 arena.refresh(lane, phase);
-                if (phase == KitchenRound.Phase.READY) sound(Sound.BLOCK_NOTE_BLOCK_BELL);
+                if (phase == KitchenRound.Phase.READY) sound(pair, Sound.BLOCK_NOTE_BLOCK_BELL);
             }
         }
-        if (missed != round.missed) sound(Sound.BLOCK_NOTE_BLOCK_BASS);
+        if (missed != round.missed) sound(pair, Sound.BLOCK_NOTE_BLOCK_BASS);
         for (var p : alivePlayers()) {
+            if (chefs.get(p.getUniqueId()).pair() != pair) continue;
             if (missed != round.missed) showHand(p);
             services.sidebar().update(p, title, sidebarLines(p, status()));
         }
     }
 
-    private void sound(Sound sound) {
-        for (var player : alivePlayers()) player.playSound(player.getLocation(), sound, .65f, 1.1f);
+    private void sound(int pair, Sound sound) {
+        for (var player : alivePlayers())
+            if (chefs.get(player.getUniqueId()).pair() == pair)
+                player.playSound(player.getLocation(), sound, .65f, 1.1f);
     }
 
     @Override
@@ -128,31 +159,43 @@ final class KitchenSession extends DuoSession {
                 || event.getHand() != EquipmentSlot.HAND
                 || event.getAction() != Action.RIGHT_CLICK_BLOCK
                 || event.getClickedBlock() == null) return;
+        UUID id = p.getUniqueId();
+        var chef = chefs.get(id);
+        var round = rounds[chef.pair()];
+        var arena = arenas.get(chef.pair());
         var station = arena.station(event.getClickedBlock());
-        int side = sides.get(p.getUniqueId());
-        if (station == null || station.side() != side || elapsed() < nextClick[side]) return;
+        int side = chef.pantry();
+        if (station == null || station.side() != side || elapsed() < nextClick.getOrDefault(id, 0L))
+            return;
         int index = station.index();
         var result =
                 switch (station.kind()) {
-                    case SUPPLY -> round.take(side, index, p.isSneaking());
+                    case SUPPLY -> round.take(side, index);
+                    case BOARD -> round.chop(side);
                     case STOVE -> round.stove(side, index, p.isSneaking(), elapsed());
                     case COUNTER -> round.serve(side, index, elapsed());
                 };
         if (result == KitchenRound.Action.IGNORED) return;
-        nextClick[side] = elapsed() + 5;
+        nextClick.put(id, elapsed() + 5);
         showHand(p);
         switch (result) {
             case SERVED, STARTED, PICKED_UP -> {
                 if (result == KitchenRound.Action.SERVED) {
-                    sound(Sound.ENTITY_PLAYER_LEVELUP);
-                    arena.refresh(1, round.phase(1));
+                    sound(chef.pair(), Sound.ENTITY_PLAYER_LEVELUP);
+                    if (index == 0) arena.refresh(1, round.phase(1));
                 }
                 arena.refresh(index, round.phase(index));
                 for (var viewer : alivePlayers())
                     services.sidebar().update(viewer, title, sidebarLines(viewer, status()));
             }
             default -> {
-                p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_HAT, .6f, 1.3f);
+                p.playSound(
+                        p.getLocation(),
+                        result == KitchenRound.Action.CHOPPED
+                                ? Sound.BLOCK_WOOD_BREAK
+                                : Sound.BLOCK_NOTE_BLOCK_HAT,
+                        .6f,
+                        1.3f);
                 services.sidebar().update(p, title, sidebarLines(p, status()));
             }
         }
@@ -166,7 +209,9 @@ final class KitchenSession extends DuoSession {
     }
 
     private void showHand(Player player) {
-        int side = sides.get(player.getUniqueId());
+        var chef = chefs.get(player.getUniqueId());
+        var round = rounds[chef.pair()];
+        int side = chef.pantry();
         int plate = round.plate(side);
         var hand = round.hand(side);
         if (plate < 0 && hand == null) {
@@ -187,10 +232,16 @@ final class KitchenSession extends DuoSession {
 
     @Override
     List<Component> sidebarLines(Player player, Component line) {
-        Integer side = sides.get(player.getUniqueId());
-        if (side == null) return List.of(line);
+        var chef = chefs.get(player.getUniqueId());
+        if (chef == null) return List.of(line);
+        var round = rounds[chef.pair()];
+        int side = chef.pantry();
         var lines = new ArrayList<Component>();
         lines.add(line);
+        if (four())
+            lines.add(
+                    tr("your_pair", chef.pair() + 1)
+                            .color(DuoGame.COLORS.get(chef.pair()).textColor()));
         lines.add(tr("partner").color(NamedTextColor.YELLOW));
         for (int lane = 0; lane < 2; lane++) {
             var slip = round.slip(side, lane);
@@ -218,21 +269,37 @@ final class KitchenSession extends DuoSession {
 
     @Override
     Component status() {
-        return tr("status", round.served, KitchenRound.TARGET, (remainingRoundTicks() + 19) / 20);
+        long seconds = (remainingRoundTicks() + 19) / 20;
+        return four()
+                ? tr("race_status", rounds[0].served, rounds[1].served, seconds)
+                : tr("status", rounds[0].served, KitchenRound.TARGET, seconds);
     }
 
     @Override
     Component scoreLine() {
+        if (four())
+            return tr(
+                    "race_result",
+                    rounds[0].served,
+                    rounds[0].missed,
+                    rounds[1].served,
+                    rounds[1].missed);
+        var round = rounds[0];
         return tr("result", round.served, KitchenRound.TARGET, round.best, round.missed);
     }
 
     @Override
     List<UUID> winners() {
-        return round.served >= KitchenRound.TARGET ? List.copyOf(names.keySet()) : List.of();
+        if (!four())
+            return rounds[0].served >= KitchenRound.TARGET
+                    ? List.copyOf(names.keySet())
+                    : List.of();
+        int comparison = rounds[0].compareScore(rounds[1]);
+        return comparison == 0 ? List.of() : team(comparison > 0 ? 0 : 1);
     }
 
     @Override
     void cleanup() {
-        if (arena != null) arena.close();
+        arenas.forEach(KitchenArena::close);
     }
 }
