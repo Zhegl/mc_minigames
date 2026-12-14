@@ -1509,12 +1509,13 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             return;
         }
 
-        if (elementalStance.onEnvironmentalDamage(victim, event)) return;
-
         if (event.getCause() == EntityDamageEvent.DamageCause.FALL) {
-            airPhysics.onFallDamage(victim, event);
-            if (event.isCancelled()) return;
+            event.setCancelled(true);
+            airPhysics.onFallDamage(victim);
+            return;
         }
+
+        if (elementalStance.onEnvironmentalDamage(victim, event)) return;
 
         EntityDamageEvent.DamageCause cause = event.getCause();
         double mult = bloodMeta.incomingDamageMultiplier(victim, causeTag(cause));
