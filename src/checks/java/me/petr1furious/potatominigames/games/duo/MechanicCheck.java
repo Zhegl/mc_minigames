@@ -167,6 +167,8 @@ public final class MechanicCheck {
         var played = EnumSet.noneOf(MechanicPanel.Kind.class);
         for (int seed = 0; seed < 100; seed++) {
             var game = new MechanicRound(new Random(seed));
+            var rival = new MechanicRound(new Random(seed));
+            check(game.raceLeader(rival) == -1, "equal scores draw");
             int first = game.mechanic();
             var types = new LinkedHashSet<MechanicPanel.Kind>();
             long tick = 0;
@@ -177,6 +179,16 @@ public final class MechanicCheck {
                         "distinct staged panels");
                 played.add(p.kind);
                 int side = game.mechanic();
+                var copy = rival.panel();
+                check(
+                        p != copy
+                                && copy.kind == p.kind
+                                && copy.manual.equals(p.manual)
+                                && copy.instruments.equals(p.instruments)
+                                && rival.mechanic() == side,
+                        "same puzzle, independent state");
+                for (int i = 0; i < 9; i++)
+                    check(copy.key(i, tick).equals(p.key(i, tick)), "same control layout");
                 check(side == (first + panel) % 2, "role swap");
                 for (int key = 0; key <= SUBMIT; key++)
                     check(game.press(1 - side, key, tick) == IGNORED, "dispatcher cannot transmit");
@@ -186,6 +198,9 @@ public final class MechanicCheck {
                 check(
                         game.press(side, SUBMIT, tick + 99) == IGNORED && game.panel() == p,
                         "retain puzzle during lock");
+                check(
+                        !rival.locked(tick) && rival.misses() == 0 && game.raceLeader(rival) == 1,
+                        "errors only break panel ties, lock only applies to one pair");
                 tick += 100;
                 var manual = MechanicSession.view(game, 1 - side, Component.empty());
                 check(
@@ -204,6 +219,7 @@ public final class MechanicCheck {
                                 && p.display().equals(old),
                         "undo");
                 tick += 10;
+                var times = new ArrayList<Long>();
                 int index = 0;
                 for (int key : keys) {
                     if (p.kind == MechanicPanel.Kind.CLOCK) {
@@ -212,6 +228,7 @@ public final class MechanicCheck {
                         while (!p.key(4, tick).equals(phase)) tick++;
                     }
                     check(game.press(side, key, tick) == EDIT, "no per-step verdict " + p.kind);
+                    times.add(tick);
                     tick += 6;
                     index++;
                 }
@@ -221,6 +238,19 @@ public final class MechanicCheck {
                 check(
                         game.press(side, SUBMIT, tick) == (panel == PANELS - 1 ? WIN : SWAP),
                         "solve " + p.kind + " " + p.display());
+                check(
+                        copy.display().equals(old)
+                                && rival.solved() == panel
+                                && game.raceLeader(rival) == 0
+                                && rival.raceLeader(game) == 1,
+                        "progress outranks mistakes, edits stay local");
+                for (int k = 0; k < keys.size(); k++)
+                    check(
+                            rival.press(side, keys.get(k), times.get(k)) == EDIT,
+                            "other pair can edit");
+                check(
+                        rival.press(side, SUBMIT, tick) == (panel == PANELS - 1 ? WIN : SWAP),
+                        "same solution works for both pairs");
                 tick += 20;
             }
             check(game.won() && game.press(first, SUBMIT, tick) == IGNORED, "terminal");
@@ -232,6 +262,7 @@ public final class MechanicCheck {
                 check(
                         I18n.has("duo.mechanic." + prefix + kind.name().toLowerCase(Locale.ROOT)),
                         "panel translation " + kind);
-        System.out.println("Mechanic: 100 matches, all 12 panel types solved from role data");
+        System.out.println(
+                "Mechanic: 100 paired matches, all 12 panel types solved from role data");
     }
 }

@@ -1,4 +1,4 @@
-name: "Party"
+name: "Arcade"
 mode.gartic_phone: "Gartic Phone"
 description.gartic_phone: "Write, build, guess • reveal how each story changed • standalone only"
 gartic_phone.instructions: "Write a prompt in chat, build someone else's prompt, then guess a build. Chat answers are private and lock on submission. Open the Creative inventory (E) to pick any block. Press sneak + swap hands (Shift+F by default) when your build is done. Each player adds to every chain before the reveal. No points are awarded."

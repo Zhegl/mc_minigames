@@ -49,6 +49,12 @@ public final class QueueMenu implements Listener {
     private final SessionManager sessions;
     private final QueueService queues;
 
+    private enum Board {
+        ARCADE,
+        TOURNAMENT,
+        PVP
+    }
+
     private record PartyGroup(
             int markerSlot,
             int firstModeSlot,
@@ -63,11 +69,11 @@ public final class QueueMenu implements Listener {
             List.of(
                     new PartyGroup(
                             9,
-                            11,
+                            12,
                             "duels",
                             Material.ORANGE_STAINED_GLASS_PANE,
                             NamedTextColor.GOLD,
-                            List.of("pvp", "sumo")),
+                            List.of("sumo")),
                     new PartyGroup(
                             13,
                             14,
@@ -81,15 +87,7 @@ public final class QueueMenu implements Listener {
                             "combat",
                             Material.RED_STAINED_GLASS_PANE,
                             NamedTextColor.RED,
-                            List.of(
-                                    "pvp_ffa",
-                                    "pvp_ffa_plus",
-                                    "sumo_ffa",
-                                    "arms_race",
-                                    "one_shot",
-                                    "miners",
-                                    "magic_battle",
-                                    "pvp_select")),
+                            List.of("arms_race", "one_shot", "miners")),
                     new PartyGroup(
                             27,
                             29,
@@ -110,7 +108,7 @@ public final class QueueMenu implements Listener {
                             "creative",
                             Material.PURPLE_STAINED_GLASS_PANE,
                             NamedTextColor.LIGHT_PURPLE,
-                            List.of("mob_count", "build_memory", "gartic_phone", "less_is_better")),
+                            List.of("mob_count", "build_memory", "less_is_better")),
                     new PartyGroup(
                             42,
                             43,
@@ -132,7 +130,7 @@ public final class QueueMenu implements Listener {
         private QueueService.Queue queue;
 
         /** Party browsing remains open across queue and session changes. */
-        private Minigame partyGame;
+        private Board board;
 
         private Inventory inventory;
 
@@ -158,7 +156,13 @@ public final class QueueMenu implements Listener {
             }
         }
         List<Entry> entries = new ArrayList<>();
+        boolean arcadeShown = false;
         for (Minigame game : games) {
+            if (game.id().equals("party") || game.id().equals("duo")) {
+                if (!arcadeShown) addArcadeTabs(entries);
+                arcadeShown = true;
+                continue;
+            }
             entries.add(
                     new Entry(
                             viewer -> gameIcon(game, viewer), clicker -> pickGame(clicker, game)));
@@ -168,8 +172,8 @@ public final class QueueMenu implements Listener {
 
     /** The mode menu of one game. */
     public void open(Player player, Minigame game) {
-        if (game.id().equals("party")) {
-            openParty(player, game);
+        if (game.id().equals("party") || game.id().equals("duo")) {
+            openBoard(player, Board.ARCADE);
             return;
         }
         List<Entry> entries = new ArrayList<>();
@@ -200,6 +204,11 @@ public final class QueueMenu implements Listener {
                 null);
     }
 
+    private void backFromPresets(Player player, PresetGame game) {
+        if (game.id().equals("party")) openBoard(player, Board.TOURNAMENT);
+        else open(player, game);
+    }
+
     private Entry presetEditorEntry(PresetGame game) {
         return new Entry(
                 viewer ->
@@ -209,7 +218,9 @@ public final class QueueMenu implements Listener {
                                 player,
                                 () ->
                                         game.openPresetEditor(
-                                                player, sessions, () -> open(player, game))));
+                                                player,
+                                                sessions,
+                                                () -> backFromPresets(player, game))));
     }
 
     private Entry presetBrowserEntry(PresetGame game, boolean mine) {
@@ -244,7 +255,8 @@ public final class QueueMenu implements Listener {
         List<Entry> entries = new ArrayList<>();
         Runnable back = () -> openPresets(player, game, mine, query);
         for (GamePreset<?> preset : game.presets()) {
-            if (preset.owner().equals(player.getUniqueId()) != mine
+            if ((!mine && queues.find(game, preset.id()).isEmpty())
+                    || preset.owner().equals(player.getUniqueId()) != mine
                     || !preset.id().contains(filter)) continue;
             ItemStack[] icon = {null};
             entries.add(
@@ -347,7 +359,7 @@ public final class QueueMenu implements Listener {
                 entries,
                 new Entry(
                         viewer -> backIcon(),
-                        clicker -> fromInventory(clicker, () -> open(clicker, game))),
+                        clicker -> fromInventory(clicker, () -> backFromPresets(clicker, game))),
                 search);
     }
 
@@ -363,20 +375,23 @@ public final class QueueMenu implements Listener {
             return;
         }
         List<PresetDialog.Button> buttons = new ArrayList<>();
-        buttons.add(
-                new PresetDialog.Button(
-                        I18n.tr("core.preset.join"),
-                        (viewer, form) -> {
-                            var queue =
-                                    queues.find(game, id)
-                                            .filter(QueueService.Queue::enabled)
-                                            .orElseThrow(
-                                                    () ->
-                                                            new CommandFailure(
-                                                                    I18n.tr("core.queue.closed")));
-                            if (!queue.contains(viewer.getUniqueId())) queues.join(viewer, queue);
-                            openPicks(viewer, queue);
-                        }));
+        if (queues.find(game, id).isPresent())
+            buttons.add(
+                    new PresetDialog.Button(
+                            I18n.tr("core.preset.join"),
+                            (viewer, form) -> {
+                                var queue =
+                                        queues.find(game, id)
+                                                .filter(QueueService.Queue::enabled)
+                                                .orElseThrow(
+                                                        () ->
+                                                                new CommandFailure(
+                                                                        I18n.tr(
+                                                                                "core.queue.closed")));
+                                if (!queue.contains(viewer.getUniqueId()))
+                                    queues.join(viewer, queue);
+                                openPicks(viewer, queue);
+                            }));
         if (preset.owner().equals(player.getUniqueId())) {
             buttons.add(
                     new PresetDialog.Button(
@@ -409,11 +424,58 @@ public final class QueueMenu implements Listener {
                 back);
     }
 
-    private void openParty(Player player, Minigame game) {
+    private void addArcadeTabs(List<Entry> entries) {
+        var party = sessions.game("party");
+        var pvp = party.modeGroups().getFirst();
+        var available = queues.queuesOf(party);
+        if (queues.visibleQueues().stream().anyMatch(this::inArcade))
+            entries.add(new Entry(this::arcadeIcon, clicker -> openBoard(clicker, Board.ARCADE)));
+        if (available.stream().anyMatch(q -> pvp.modes().contains(q.mode())))
+            entries.add(
+                    new Entry(
+                            viewer -> groupIcon(party, pvp, viewer),
+                            clicker -> openBoard(clicker, Board.PVP)));
+        queues.find(party, "magic_battle")
+                .filter(QueueService.Queue::enabled)
+                .ifPresent(queue -> entries.add(queueEntry(queue, false)));
+    }
+
+    private boolean inArcade(QueueService.Queue queue) {
+        return queue.game().id().equals("duo")
+                || queue.game().id().equals("party") && !queue.game().standaloneMode(queue.mode());
+    }
+
+    private ItemStack arcadeIcon(Player viewer) {
+        var game = sessions.game("party");
+        var item =
+                infoIcon(
+                        game.icon(),
+                        game.displayName(),
+                        List.of(
+                                I18n.tr("core.menu.party.description").color(NamedTextColor.GRAY),
+                                I18n.tr("core.menu.click_mode").color(NamedTextColor.AQUA)));
+        boolean queued = queues.queueOf(viewer).filter(this::inArcade).isPresent();
+        item.editMeta(meta -> meta.setEnchantmentGlintOverride(queued));
+        return item;
+    }
+
+    private void openBoard(Player player, Board board) {
+        var party = sessions.game("party");
         Holder holder = new Holder();
-        holder.partyGame = game;
-        holder.inventory =
-                Bukkit.createInventory(holder, 54, I18n.render(game.displayName(), player));
+        holder.board = board;
+        Component title =
+                switch (board) {
+                    case ARCADE -> party.displayName();
+                    case PVP -> party.modeGroups().getFirst().title();
+                    case TOURNAMENT -> party.modeTitle("party_games");
+                };
+        int size =
+                switch (board) {
+                    case ARCADE -> 45;
+                    case PVP -> 27;
+                    case TOURNAMENT -> 54;
+                };
+        holder.inventory = Bukkit.createInventory(holder, size, I18n.render(title, player));
         render(holder, player);
         player.openInventory(holder.inventory);
     }
@@ -464,6 +526,8 @@ public final class QueueMenu implements Listener {
                 meta -> {
                     meta.displayName(plain(group.title()).decorate(TextDecoration.BOLD));
                     List<Component> lore = new ArrayList<>();
+                    if (game.id().equals("duo"))
+                        addDescription(lore, game.description(group.modes().getFirst()));
                     for (var queue : available) {
                         lore.add(
                                 plain(game.groupedModeTitle(queue.mode()))
@@ -483,10 +547,7 @@ public final class QueueMenu implements Listener {
         if (available.isEmpty()) {
             return;
         }
-        if (game.id().equals("party")) {
-            open(player, game);
-            return;
-        }
+
         Optional<QueueService.Queue> mine = queues.queueOf(player);
         if (mine.isPresent() && mine.get().game() == game && hasPicks(player, mine.get())) {
             openPicks(player, mine.get());
@@ -532,7 +593,11 @@ public final class QueueMenu implements Listener {
                 clicker -> {
                     if (queue.game().showModes()) {
                         var group = modeGroup(queue.game(), queue.mode());
-                        if (group.isPresent()) openGroup(clicker, queue.game(), group.get());
+                        if (queue.game().id().equals("party")) {
+                            if (group.isPresent()) openBoard(clicker, Board.PVP);
+                            else if (queue.mode().equals("magic_battle")) open(clicker);
+                            else openBoard(clicker, Board.TOURNAMENT);
+                        } else if (group.isPresent()) openGroup(clicker, queue.game(), group.get());
                         else open(clicker, queue.game());
                     } else {
                         open(clicker);
@@ -710,7 +775,7 @@ public final class QueueMenu implements Listener {
     }
 
     private void render(Holder holder, Player viewer) {
-        if (holder.partyGame != null) {
+        if (holder.board != null) {
             populateParty(holder, viewer);
             // Removed queues and conditional actions must also disappear from the view.
             for (int slot = 0; slot < holder.inventory.getSize(); slot++) {
@@ -725,7 +790,7 @@ public final class QueueMenu implements Listener {
 
     private void populateParty(Holder holder, Player player) {
         holder.entries.clear();
-        Minigame game = holder.partyGame;
+        Minigame game = sessions.game("party");
         Optional<ActiveSession> running = sessions.sessionOf(game);
         Map<String, QueueService.Queue> available = new LinkedHashMap<>();
         for (QueueService.Queue queue : queues.queuesOf(game)) available.put(queue.mode(), queue);
@@ -748,7 +813,7 @@ public final class QueueMenu implements Listener {
                                 clicker.closeInventory();
                                 queues.spectate(clicker, game);
                             }));
-        } else if (available.containsKey("party_games")) {
+        } else if (holder.board == Board.TOURNAMENT && available.containsKey("party_games")) {
             holder.entries.put(
                     4,
                     partyEntry(
@@ -757,36 +822,30 @@ public final class QueueMenu implements Listener {
                             NamedTextColor.LIGHT_PURPLE));
         }
 
-        if (game instanceof PresetGame presets) {
-            holder.entries.put(0, presetEditorEntry(presets));
-            holder.entries.put(1, presetBrowserEntry(presets, true));
-            holder.entries.put(2, presetBrowserEntry(presets, false));
-        }
-
-        for (PartyGroup group : PARTY_GROUPS) {
-            if (group.modes().stream().noneMatch(available::containsKey)) continue;
-            holder.entries.put(
-                    group.markerSlot(),
-                    new Entry(
-                            viewer ->
-                                    infoIcon(
-                                            group.marker(),
-                                            I18n.tr("core.menu.party.group." + group.key())
-                                                    .color(group.color()),
-                                            List.of(
-                                                    I18n.tr("core.menu.party.group_hint")
-                                                            .color(NamedTextColor.GRAY))),
-                            clicker -> {}));
-            for (int index = 0; index < group.modes().size(); index++) {
-                QueueService.Queue queue = available.get(group.modes().get(index));
-                if (queue != null)
-                    holder.entries.put(
-                            group.firstModeSlot() + index,
-                            partyEntry(queue, group.key(), group.color()));
+        switch (holder.board) {
+            case TOURNAMENT -> populateTournament(holder, game, available);
+            case PVP -> {
+                var modes = game.modeGroups().getFirst().modes();
+                for (int i = 0; i < modes.size(); i++) {
+                    var queue = available.get(modes.get(i));
+                    if (queue != null)
+                        holder.entries.put(
+                                10 + 2 * i,
+                                partyEntry(
+                                        queue, i == 0 ? "duels" : "combat", NamedTextColor.GOLD));
+                }
             }
+            case ARCADE -> populateArcade(holder, game, available);
         }
         int footer = holder.inventory.getSize() - 9;
-        holder.entries.put(footer, new Entry(viewer -> backIcon(), this::open));
+        holder.entries.put(
+                footer,
+                new Entry(
+                        viewer -> backIcon(),
+                        clicker -> {
+                            if (holder.board == Board.TOURNAMENT) openBoard(clicker, Board.ARCADE);
+                            else open(clicker);
+                        }));
         holder.entries.put(
                 footer + 4,
                 new Entry(
@@ -822,6 +881,124 @@ public final class QueueMenu implements Listener {
                                 // stale queue view.
                                 if (queues.queueOf(clicker).isPresent()) queues.leave(clicker);
                             }));
+        }
+    }
+
+    private void populateArcade(
+            Holder holder, Minigame game, Map<String, QueueService.Queue> available) {
+        if (available.containsKey("party_games")
+                || PARTY_GROUPS.stream()
+                        .flatMap(group -> group.modes().stream())
+                        .anyMatch(available::containsKey))
+            holder.entries.put(
+                    11,
+                    new Entry(
+                            viewer ->
+                                    infoIcon(
+                                            game.icon("party_games"),
+                                            game.modeTitle("party_games")
+                                                    .color(NamedTextColor.LIGHT_PURPLE),
+                                            List.of(
+                                                    I18n.tr("core.menu.party.tournament_hint")
+                                                            .color(NamedTextColor.GRAY),
+                                                    I18n.tr("core.menu.click_mode")
+                                                            .color(NamedTextColor.AQUA))),
+                            clicker -> openBoard(clicker, Board.TOURNAMENT)));
+        if (available.containsKey("sumo_ffa"))
+            holder.entries.put(
+                    13, partyEntry(available.get("sumo_ffa"), "combat", NamedTextColor.GOLD));
+        if (available.containsKey("gartic_phone"))
+            holder.entries.put(
+                    15,
+                    partyEntry(
+                            available.get("gartic_phone"),
+                            "creative",
+                            NamedTextColor.LIGHT_PURPLE));
+        var duo = sessions.game("duo");
+        if (duo == null) return;
+        var modes = queues.queuesOf(duo);
+        var groups = duo.modeGroups();
+        arcadeRow(
+                holder,
+                duo,
+                modes,
+                groups.subList(0, 3),
+                18,
+                Material.GOLDEN_SWORD,
+                "duo.menu.duels",
+                NamedTextColor.GOLD);
+        arcadeRow(
+                holder,
+                duo,
+                modes,
+                groups.subList(3, groups.size()),
+                27,
+                Material.TOTEM_OF_UNDYING,
+                "duo.menu.coop",
+                NamedTextColor.GREEN);
+    }
+
+    private void arcadeRow(
+            Holder holder,
+            Minigame game,
+            List<QueueService.Queue> queues,
+            List<Minigame.ModeGroup> groups,
+            int row,
+            Material marker,
+            String label,
+            NamedTextColor color) {
+        for (int i = 0; i < groups.size(); i++) {
+            var group = groups.get(i);
+            if (queues.stream().noneMatch(q -> group.modes().contains(q.mode()))) continue;
+            holder.entries.putIfAbsent(
+                    row,
+                    new Entry(
+                            viewer ->
+                                    infoIcon(
+                                            marker,
+                                            I18n.tr(label).color(color),
+                                            List.of(
+                                                    I18n.tr("core.menu.party.group_hint")
+                                                            .color(NamedTextColor.GRAY))),
+                            clicker -> {}));
+            int slot = row + 5 - groups.size() + 2 * i;
+            holder.entries.put(
+                    slot,
+                    new Entry(
+                            viewer -> groupIcon(game, group, viewer),
+                            clicker -> openGroup(clicker, game, group)));
+        }
+    }
+
+    private void populateTournament(
+            Holder holder, Minigame game, Map<String, QueueService.Queue> available) {
+        if (game instanceof PresetGame presets) {
+            holder.entries.put(0, presetEditorEntry(presets));
+            holder.entries.put(1, presetBrowserEntry(presets, true));
+            holder.entries.put(2, presetBrowserEntry(presets, false));
+        }
+
+        for (PartyGroup group : PARTY_GROUPS) {
+            if (group.modes().stream().noneMatch(available::containsKey)) continue;
+            holder.entries.put(
+                    group.markerSlot(),
+                    new Entry(
+                            viewer ->
+                                    infoIcon(
+                                            group.marker(),
+                                            I18n.tr("core.menu.party.group." + group.key())
+                                                    .color(group.color()),
+                                            List.of(
+                                                    I18n.tr("core.menu.party.group_hint")
+                                                            .color(NamedTextColor.GRAY))),
+                            clicker -> {}));
+            for (int index = 0; index < group.modes().size(); index++) {
+                QueueService.Queue queue = available.get(group.modes().get(index));
+                if (queue != null)
+                    holder.entries.put(
+                            group.firstModeSlot() + index,
+                            partyEntry(queue, group.key(), group.color()));
+            }
         }
     }
 
@@ -932,13 +1109,7 @@ public final class QueueMenu implements Listener {
                 meta -> {
                     meta.displayName(plain(game.displayName()).decorate(TextDecoration.BOLD));
                     List<Component> lore = new ArrayList<>();
-                    addDescription(
-                            lore,
-                            switch (game.id()) {
-                                case "party" -> I18n.tr("core.menu.party.description");
-                                case "duo" -> I18n.tr("duo.menu.description");
-                                default -> game.description(game.defaultMode());
-                            });
+                    addDescription(lore, game.description(game.defaultMode()));
                     lore.add(Component.empty());
                     if (running.isPresent()) {
                         lore.add(
@@ -947,13 +1118,10 @@ public final class QueueMenu implements Listener {
                                                 .color(NamedTextColor.YELLOW)));
                         lore.add(
                                 plain(
-                                        I18n.tr(
-                                                        game.id().equals("party")
-                                                                ? "core.menu.click_mode"
-                                                                : "core.menu.click_spectate")
+                                        I18n.tr("core.menu.click_spectate")
                                                 .color(NamedTextColor.AQUA)));
                     } else {
-                        if (game.showModes() && !game.id().equals("party")) {
+                        if (game.showModes()) {
                             List<String> classic =
                                     game instanceof PresetGame presets
                                             ? presets.classicModes()
@@ -1005,6 +1173,7 @@ public final class QueueMenu implements Listener {
 
     private ItemStack queueIcon(QueueService.Queue queue, Player viewer, Component title) {
         ItemStack item = new ItemStack(queue.game().icon(queue.mode()));
+        if (queue.game().id().equals("duo")) item.setAmount(queue.game().minPlayers(queue.mode()));
         Optional<ActiveSession> running = sessions.sessionOf(queue.game());
         boolean mine = queue.contains(viewer.getUniqueId());
         item.editMeta(
@@ -1308,7 +1477,7 @@ public final class QueueMenu implements Listener {
         for (Player player : Bukkit.getOnlinePlayers()) {
             if (player.getOpenInventory().getTopInventory().getHolder() instanceof Holder holder) {
                 boolean startedPlaying =
-                        holder.partyGame != null
+                        holder.board != null
                                 && sessions.sessionOf(player)
                                         .map(session -> session.isParticipant(player))
                                         .orElse(false);
@@ -1328,7 +1497,7 @@ public final class QueueMenu implements Listener {
             return;
         }
         event.setCancelled(true);
-        if (holder.partyGame != null && event.getWhoClicked() instanceof Player viewer) {
+        if (holder.board != null && event.getWhoClicked() instanceof Player viewer) {
             render(holder, viewer);
         }
         // Raw slots past the menu size are the player's inventory.

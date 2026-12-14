@@ -112,7 +112,8 @@ public final class PartyGamesCheck {
         var reordered =
                 new PartyGamesState(List.of(a, b), previousDefault.reversed(), new Random(2));
         check(
-                reordered.schedule().size() == previousDefault.size(),
+                reordered.schedule().size() == previousDefault.size() - 1
+                        && !reordered.schedule().contains("pvp"),
                 "A reordered pool is a custom pool even if it has the same modes as the previous"
                         + " default");
 
@@ -130,10 +131,14 @@ public final class PartyGamesCheck {
         }
         check(fixed.score().points(a) == 9, "Repeated rounds count as separate rounds");
         check(
-                PartyGamesState.sequenced(List.of(a, b), previousDefault)
-                        .schedule()
-                        .equals(previousDefault),
-                "Custom schedules do not migrate legacy pools");
+                PartyGamesState.savedRounds(previousDefault)
+                                .equals(previousDefault.subList(1, previousDefault.size()))
+                        && PartyGamesState.savedRounds(List.of("pvp")).isEmpty()
+                        && PartyGamesState.savedRounds(List.of("sumo", "pvp", "sumo"))
+                                .equals(List.of("sumo", "sumo"))
+                        && !PartyGamesState.MODES.contains("pvp")
+                        && game.modes().contains("pvp"),
+                "Legacy presets retain their other rounds and PvP stays standalone");
         check(
                 PartyGamesState.checkedSequence(
                                         Collections.nCopies(
@@ -150,6 +155,7 @@ public final class PartyGamesCheck {
                         List.of("unknown"),
                         List.of("magic_battle"),
                         List.of("gartic_phone"),
+                        List.of("pvp"),
                         List.of("pvp_ffa"),
                         List.of("pvp_select"),
                         List.of("sumo_ffa"))) {

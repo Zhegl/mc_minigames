@@ -299,6 +299,7 @@ public final class SessionManager {
         if (!game.showModes() || mode == null || mode.isEmpty()) {
             return game.displayName();
         }
+        if (game.standaloneMode(mode)) return game.modeTitle(mode);
         return I18n.tr(
                 "core.session.mode_name",
                 game.displayName(),

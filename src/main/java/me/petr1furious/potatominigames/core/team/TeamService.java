@@ -49,6 +49,10 @@ public final class TeamService {
         this.allowed = colours.isEmpty() ? List.of(TeamColor.values()) : List.copyOf(colours);
     }
 
+    public boolean hasQueuePick(UUID id) {
+        return queuePicks.containsKey(id);
+    }
+
     public TeamColor standingTeam(String gameId, UUID playerId) {
         return registry.get(gameId, playerId);
     }

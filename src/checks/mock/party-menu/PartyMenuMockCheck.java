@@ -7,6 +7,7 @@ import me.petr1furious.potatominigames.core.player.PlayerStateService;
 import me.petr1furious.potatominigames.core.session.ActiveSession;
 import me.petr1furious.potatominigames.core.session.GamePhase;
 import me.petr1furious.potatominigames.core.session.SessionManager;
+import me.petr1furious.potatominigames.games.duo.DuoGame;
 import me.petr1furious.potatominigames.games.party.PartyGame;
 
 import org.bukkit.Material;
@@ -32,57 +33,90 @@ public final class PartyMenuMockCheck {
             var lobby = new LobbyService(plugin, states, sessions);
             var game = new PartyGame(configs);
             sessions.registerGame(game);
+            var duo = new DuoGame(configs);
+            sessions.registerGame(duo);
             var queues = new QueueService(plugin, sessions, lobby);
             queues.createQueues(configs);
             var menu = new QueueMenu(plugin, sessions, queues);
             var player = server.addPlayer("MenuPlayer");
 
-            menu.open(player, game);
+            menu.open(player);
+            var main = player.getOpenInventory().getTopInventory();
             check(
-                    player.getOpenInventory().getTopInventory().getSize() == 54,
-                    "All categories and navigation fit in one screen");
-            var allModes = player.getOpenInventory().getTopInventory();
-            for (var mode : game.classicModes()) {
-                long icons =
-                        java.util.Arrays.stream(allModes.getContents())
-                                .filter(item -> item != null && item.getType() == game.icon(mode))
-                                .count();
-                check(icons == 1, "One distinct Party icon for " + mode);
+                    main.contains(Material.JUKEBOX)
+                            && main.contains(Material.BLAZE_ROD)
+                            && main.contains(Material.IRON_SWORD)
+                            && !main.contains(Material.CHERRY_BOAT),
+                    "Main navigation");
+            click(menu, player, main.first(Material.IRON_SWORD));
+            for (int i = 0; i < 4; i++) {
+                click(menu, player, 10 + 2 * i);
+                check(
+                        queues.queueOf(player)
+                                .orElseThrow()
+                                .mode()
+                                .equals(game.modeGroups().getFirst().modes().get(i)),
+                        "PvP variant");
             }
-            click(menu, player, 11); // Duel row, first game.
-            check(
-                    queues.queueOf(player).orElseThrow().mode().equals("pvp"),
-                    "Duel item joins its own queue");
-            menu.open(player, game);
-            click(menu, player, 45);
-            check(
-                    queues.queueOf(player).orElseThrow().mode().equals("pvp"),
-                    "Back navigates without leaving the queue");
-            menu.open(player, game);
-            click(menu, player, 53);
-            check(queues.queueOf(player).isEmpty(), "Leave Queue removes membership");
-            check(
-                    player.getOpenInventory().getTopInventory().getItem(53) == null,
-                    "Leave action disappears immediately after leaving");
-
             configs.set("queues.party.pvp", "enabled", "false");
             server.getScheduler().performTicks(20);
             check(
-                    player.getOpenInventory().getTopInventory().getItem(11) == null,
-                    "Disabled modes are removed from an already-open menu");
+                    player.getOpenInventory().getTopInventory().getItem(10) == null,
+                    "Disabled PvP removed");
             click(menu, player, 12);
             check(
-                    queues.queueOf(player).orElseThrow().mode().equals("sumo"),
-                    "Disabling the preceding mode preserves the next mode's slot and action");
-            click(menu, player, 20); // Second group-combat slot: Group PvP+ (27 classes).
+                    queues.queueOf(player).orElseThrow().mode().equals("pvp_ffa"),
+                    "Fixed variant slot");
+            click(menu, player, 18);
+            check(queues.queueOf(player).isPresent(), "Back keeps queue");
+            click(menu, player, main.first(Material.BLAZE_ROD));
             check(
-                    queues.queueOf(player).orElseThrow().mode().equals("pvp_ffa_plus"),
-                    "Group PvP+ is directly reachable beside Group PvP");
-            click(menu, player, 26); // Eighth group-combat slot: choose PvP classes.
-            check(
-                    queues.queueOf(player).orElseThrow().mode().equals("pvp_select"),
-                    "The class-selection PvP mode from main remains directly reachable");
+                    queues.queueOf(player).orElseThrow().mode().equals("magic_battle"),
+                    "Standalone magic");
             menu.open(player, game);
+            var arcade = player.getOpenInventory().getTopInventory();
+            check(
+                    arcade.contains(Material.STICK)
+                            && arcade.contains(Material.BRUSH)
+                            && !arcade.contains(Material.BLAZE_ROD),
+                    "Arcade exclusives");
+            click(menu, player, 44);
+            check(
+                    queues.queueOf(player).isEmpty() && arcade.getItem(44) == null,
+                    "Leave action disappears");
+            for (var group : duo.modeGroups()) {
+                menu.open(player, duo);
+                click(menu, player, arcade.first(group.icon()));
+                var formats = player.getOpenInventory().getTopInventory();
+                check(
+                        formats.getItem(12).getAmount() == 2
+                                && formats.getItem(14).getAmount() == 4,
+                        "Two sizes per game");
+                click(menu, player, 14);
+                check(
+                        queues.queueOf(player).orElseThrow().mode().equals(group.modes().getLast()),
+                        "Four-player queue");
+                queues.leave(player);
+            }
+            menu.open(player, game);
+            click(menu, player, 11);
+            var allModes = player.getOpenInventory().getTopInventory();
+            for (var mode : game.classicModes()) {
+                boolean separate =
+                        game.modeGroups().getFirst().modes().contains(mode)
+                                || java.util.List.of("magic_battle", "gartic_phone", "sumo_ffa")
+                                        .contains(mode);
+                check(
+                        allModes.contains(game.icon(mode)) != separate,
+                        "Tournament membership: " + mode);
+            }
+            click(menu, player, 12);
+            check(queues.queueOf(player).orElseThrow().mode().equals("sumo"), "Direct Sumo");
+            click(menu, player, 45);
+            check(
+                    player.getOpenInventory().getTopInventory().contains(Material.BRUSH),
+                    "Back to Arcade");
+            click(menu, player, 11);
             click(menu, player, 4);
             check(
                     queues.queueOf(player).orElseThrow().mode().equals("party_games"),
@@ -99,6 +133,7 @@ public final class PartyMenuMockCheck {
                             && tournament.decide(length).equals("marathon"),
                     "Marathon click records the vote used by the queue's start decision");
             menu.open(player, game);
+            click(menu, player, 11);
             queues.leave(player); // The view still contains an old Leave action.
             click(menu, player, 53);
             check(queues.queueOf(player).isEmpty(), "Stale leave actions tolerate lost membership");
@@ -111,7 +146,7 @@ public final class PartyMenuMockCheck {
                             17, "wait_for_it",
                             33, "hot_potato",
                             34, "jump_rope",
-                            41, "less_is_better",
+                            40, "less_is_better",
                             43, "chicken_shooter",
                             44, "furry_quest");
             for (var entry : direct.entrySet()) {
@@ -189,7 +224,7 @@ public final class PartyMenuMockCheck {
             server.getScheduler().performTicks(20);
             var participantView = participant.getOpenInventory().getTopInventory();
             check(
-                    participantView == null || participantView.getSize() != 54,
+                    participantView == null || participantView.getSize() != 45,
                     "The browsing inventory closes when its viewer becomes an active participant");
             System.out.println(
                     "Party menu: direct joins, Back, leave, stale membership, disabled slots"

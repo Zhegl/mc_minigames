@@ -17,31 +17,51 @@ public final class DuoCheck {
         var game = new DuoGame();
         var groups = game.modeGroups();
         require(game.id().equals("duo") && game.showModes(), "Main menu category");
+        require(groups.size() == 5, "Five Arcade games");
+        var ordered = DuoSession.balanced(List.of(1, 2, 3, 4), n -> n >= 3, n -> 0);
         require(
-                groups.size() == 2
-                        && groups.getFirst().modes().equals(List.of("cut", "bridges", "hotline"))
-                        && groups.getLast().modes().equals(List.of("kitchen", "mechanic")),
-                "Duels and co-op");
+                ordered.equals(List.of(3, 1, 4, 2)),
+                "Both explicit picks reserved even when auto players join first");
+        for (int mask = 0; mask < 16; mask++) {
+            int bits = mask;
+            var seats = DuoSession.balanced(List.of(0, 1, 2, 3), n -> false, n -> (bits >> n) & 1);
+            require(new HashSet<>(seats).size() == 4, "No overlapping participants");
+            if (Integer.bitCount(bits) == 2)
+                for (int i = 0; i < 4; i++)
+                    require(((bits >> seats.get(i)) & 1) == i % 2, "Valid team selections honored");
+        }
         require(
                 game.modes().equals(groups.stream().flatMap(g -> g.modes().stream()).toList()),
                 "Every queue has a menu entry");
         var icons = new HashSet<Material>();
         for (String mode : game.modes()) {
-            require(game.minPlayers(mode) == 2 && game.maxPlayers(mode) == 2, "Pair queue " + mode);
+            int size = mode.endsWith("_4") ? 4 : 2;
             require(
-                    icons.add(game.icon(mode)) && game.icon(mode) != game.icon(),
-                    "Distinct icon " + mode);
+                    game.minPlayers(mode) == size
+                            && game.maxPlayers(mode) == size
+                            && game.teamColors(mode).size() == size - 2,
+                    "Fixed match size " + mode);
+            require(game.icon(mode) == game.icon(DuoGame.base(mode)), "Matching icons");
+            if (size == 2)
+                require(
+                        icons.add(game.icon(mode)) && game.icon(mode) != game.icon(),
+                        "Distinct icon " + mode);
             var round = (DuoSession) game.createSession(null, mode);
             require(
                     round.title.equals(
-                            game.modeTitle(mode)
+                            I18n.tr("duo.menu.title." + DuoGame.base(mode))
                                     .color(net.kyori.adventure.text.format.NamedTextColor.AQUA)),
                     "Mode routing " + mode);
             require(
-                    round.arePlayersFriendly(null, null) == groups.getLast().modes().contains(mode),
+                    round.arePlayersFriendly(null, null)
+                            == List.of("mechanic", "kitchen").contains(DuoGame.base(mode)),
                     "Co-op only " + mode);
             for (var locale : List.of(Locale.ENGLISH, Locale.forLanguageTag("ru"))) {
-                for (var label : List.of(game.modeTitle(mode), game.description(mode))) {
+                for (var label :
+                        List.of(
+                                game.modeTitle(mode),
+                                game.groupedModeTitle(mode),
+                                game.description(mode))) {
                     String text = I18n.plain(label, locale);
                     require(
                             !text.isBlank() && !text.contains("potatominigames."),

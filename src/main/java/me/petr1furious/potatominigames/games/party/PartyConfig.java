@@ -122,7 +122,7 @@ public final class PartyConfig {
                     String.join(",", PartyGamesState.MODES));
     public final Property<Integer> partyRounds =
             bag.define("partyGames.rounds", PropertyCodec.INT, 6)
-                    .validate(n -> n >= 1 && n <= PartyGamesState.MODES.size());
+                    .validate(n -> n >= 1 && n <= PartyGamesState.MAX_CUSTOM_ROUNDS);
     public final Property<Integer> partyIntermission =
             bag.define("partyGames.intermissionSeconds", PropertyCodec.INT, 4)
                     .validate(n -> n >= 3 && n <= 30);

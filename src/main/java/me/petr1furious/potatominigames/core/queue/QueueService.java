@@ -528,7 +528,7 @@ public final class QueueService implements Listener {
         if (queue == null) {
             throw new CommandFailure(I18n.tr("core.queue.join_first"));
         }
-        if (!queue.game.usesTeams()) {
+        if (queue.teamColors().isEmpty()) {
             throw new CommandFailure(I18n.tr("core.queue.no_teams"));
         }
         return queue;
@@ -547,6 +547,9 @@ public final class QueueService implements Listener {
         if (queue.teamPicks.get(player.getUniqueId()) == color) {
             throw new CommandFailure(I18n.tr("core.queue.already_team_picked"));
         }
+        int limit = queue.game.maxTeamSize(queue.mode);
+        if (limit > 0 && queue.pickedBy(color).size() >= limit)
+            throw new CommandFailure(I18n.tr("core.queue.team_full", color.displayNameComponent()));
         touch(player);
         queue.teamPicks.put(player.getUniqueId(), color);
         announcePick(

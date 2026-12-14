@@ -50,14 +50,15 @@ final class PartyPvpSmoke {
                 .getClass()
                 .getMethod("open", Player.class, minigame)
                 .invoke(queueMenu, client.player, party);
+        Inventory arcade = client.top;
+        require(
+                slot(arcade, "Party Games") >= 0 && slot(arcade, "PvP") < 0,
+                "Arcade opens tournament submenu");
+        click(queueMenu, client, slot(arcade, "Party Games"));
         Inventory board = client.top;
-        require(board.getSize() == 54, "One Party board has six rows");
+        require(board.getSize() == 54 && slot(board, "PvP") < 0, "Tournament rounds exclude PvP");
         for (String mode :
                 List.of(
-                        "PvP",
-                        "Массовое PvP",
-                        "Массовое PvP+",
-                        "PvP: выбор китов",
                         "Горячая картошка",
                         "Скакалка",
                         "Башня падения",
@@ -70,7 +71,14 @@ final class PartyPvpSmoke {
         click(queueMenu, client, slot(board, "На скорость"));
         require(client.top == board, "A category marker leaves all games visible");
         click(queueMenu, client, slot(board, "Назад"));
-        require(client.top != board, "Back leaves the Party board for the games menu");
+        require(slot(client.top, "Party Games") >= 0, "Back to Arcade");
+        click(queueMenu, client, slot(client.top, "Назад"));
+        require(
+                slot(client.top, "PvP") >= 0 && slot(client.top, "Битва магов") >= 0,
+                "Main menu tabs");
+        click(queueMenu, client, slot(client.top, "PvP"));
+        for (String mode : List.of("PvP", "Массовое PvP", "Массовое PvP+", "PvP: выбор китов"))
+            require(slot(client.top, mode) >= 0, "PvP variant " + mode);
 
         Class<?> duel = Class.forName(PKG + "DuelSession", true, loader);
         Class<?> services =

@@ -92,7 +92,13 @@ public final class ActiveSession {
         this.game = game;
         this.mode = mode;
         this.options = Map.copyOf(options);
-        this.messages = new Messages(this::audience, Messages.tag(game.displayName()));
+        this.messages =
+                new Messages(
+                        this::audience,
+                        Messages.tag(
+                                game.standaloneMode(mode)
+                                        ? game.modeTitle(mode)
+                                        : game.displayName()));
         this.playerState = playerState;
         this.lobby = lobby;
         this.teams = teams;
@@ -239,7 +245,7 @@ public final class ActiveSession {
 
             for (Player player : roster) {
                 Participant participant = participants.add(player);
-                if (game.usesTeams()) {
+                if (!game.teamColors(mode).isEmpty()) {
                     teams.resolveForStart(game.id(), participant);
                 }
                 lobby.prepareForGame(player);
@@ -297,7 +303,7 @@ public final class ActiveSession {
         // state.
         if (!returning) {
             Participant participant = participants.add(player);
-            if (game.usesTeams()) {
+            if (!game.teamColors(mode).isEmpty()) {
                 teams.resolveForStart(game.id(), participant);
             }
             lobby.prepareForGame(player);

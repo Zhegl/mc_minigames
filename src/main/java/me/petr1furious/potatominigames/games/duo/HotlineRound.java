@@ -2,7 +2,7 @@ package me.petr1furious.potatominigames.games.duo;
 
 import java.util.Random;
 
-/** Each step resolves both proposed destinations before either trail changes. */
+/** Each step resolves all proposed destinations before any trail changes. */
 final class HotlineRound {
     static final int EDGE = 12;
     static final int TARGET = 3;
@@ -22,6 +22,16 @@ final class HotlineRound {
 
         Direction opposite() {
             return values()[(ordinal() + 2) % 4];
+        }
+
+        static Direction fromYaw(float yaw) {
+            // Minecraft measures yaw clockwise from south, including negative and unwrapped turns.
+            return switch (Math.floorMod(Math.round((yaw % 360) / 90f), 4)) {
+                case 0 -> DOWN;
+                case 1 -> LEFT;
+                case 2 -> UP;
+                default -> RIGHT;
+            };
         }
     }
 
@@ -43,15 +53,35 @@ final class HotlineRound {
     }
 
     private final boolean[][] occupied = new boolean[EDGE * 2 + 1][EDGE * 2 + 1];
-    private final Cell[] heads = {new Cell(0, 9), new Cell(0, -9)};
-    private final Direction[] direction = {Direction.UP, Direction.DOWN};
-    private final Direction[] queued = direction.clone();
-    private final int[] fuel = {DASHES, DASHES};
-    private final boolean[] dash = new boolean[2];
+    private final Cell[] heads;
+    private final Direction[] direction, queued;
+    private final int[] fuel;
+    private final boolean[] dash, lookingDown, out;
     private Result result = Result.RUNNING;
 
     HotlineRound(Random random) {
-        for (Cell start : heads) mark(start);
+        this(random, false);
+    }
+
+    HotlineRound(Random random, boolean four) {
+        heads =
+                four
+                        ? new Cell[] {
+                            new Cell(-2, 9), new Cell(2, -9), new Cell(2, 9), new Cell(-2, -9)
+                        }
+                        : new Cell[] {new Cell(0, 9), new Cell(0, -9)};
+        int count = heads.length;
+        direction = new Direction[count];
+        fuel = new int[count];
+        dash = new boolean[count];
+        lookingDown = new boolean[count];
+        out = new boolean[count];
+        for (int i = 0; i < count; i++) {
+            direction[i] = i % 2 == 0 ? Direction.UP : Direction.DOWN;
+            fuel[i] = DASHES;
+            mark(heads[i]);
+        }
+        queued = direction.clone();
         // Each quadrant has a separate gate, with clear lanes along the centre axes.
         for (int z : new int[] {-7, 0, 7}) {
             Cell gate = new Cell(random.nextInt(4, 10), z + random.nextInt(-1, 2));
@@ -64,12 +94,16 @@ final class HotlineRound {
         }
     }
 
-    Cell head(int side) {
-        return heads[side];
+    Cell head(int rider) {
+        return heads[rider];
     }
 
-    int fuel(int side) {
-        return fuel[side];
+    boolean out(int rider) {
+        return out[rider];
+    }
+
+    int fuel(int rider) {
+        return fuel[rider];
     }
 
     boolean blocked(Cell cell) {
@@ -86,38 +120,58 @@ final class HotlineRound {
         return ticks < 200 ? 8 : ticks < 400 ? 6 : 4;
     }
 
-    void input(int side, Direction key, boolean boost) {
-        if (result != Result.RUNNING) return;
-        if (key != null) {
-            Direction next = side == 0 ? key : key.opposite();
-            if (next != direction[side].opposite()) queued[side] = next;
+    /** A nod queues at most one dash, even if several camera updates arrive between steps. */
+    boolean aim(int rider, float yaw, float pitch) {
+        if (result != Result.RUNNING || out[rider]) return false;
+        if (pitch <= 40) lookingDown[rider] = false;
+        boolean nod = pitch >= 65 && !lookingDown[rider];
+        if (nod) lookingDown[rider] = true;
+        boolean accepted = nod && !dash[rider] && fuel[rider] > 0;
+        input(rider, Direction.fromYaw(yaw), accepted);
+        return accepted;
+    }
+
+    void input(int rider, Direction heading, boolean boost) {
+        if (result != Result.RUNNING || out[rider]) return;
+        if (heading != null) {
+            // A glance behind cancels a pending turn without reversing the moving line.
+            queued[rider] = heading == direction[rider].opposite() ? direction[rider] : heading;
         }
-        if (boost && fuel[side] > 0) dash[side] = true;
+        if (boost && fuel[rider] > 0) dash[rider] = true;
     }
 
     Result step() {
         if (result != Result.RUNNING) return result;
-        System.arraycopy(queued, 0, direction, 0, 2);
-        move(true, true);
-        if (result == Result.RUNNING && (dash[0] || dash[1])) {
-            move(dash[0], dash[1]);
-            for (int side = 0; side < 2; side++)
-                if (dash[side]) {
-                    fuel[side]--;
-                    dash[side] = false;
-                }
-        }
+        System.arraycopy(queued, 0, direction, 0, heads.length);
+        move(false);
+        if (result == Result.RUNNING) move(true);
         return result;
     }
 
-    private void move(boolean a, boolean b) {
-        Cell nextA = heads[0].advance(direction[0]);
-        Cell nextB = heads[1].advance(direction[1]);
-        boolean same = a && b && nextA.equals(nextB);
-        boolean crashA = a && (same || blocked(nextA));
-        boolean crashB = b && (same || blocked(nextB));
-        if (a && !crashA) mark(heads[0] = nextA);
-        if (b && !crashB) mark(heads[1] = nextB);
-        if (crashA || crashB) result = crashA ? crashB ? Result.DRAW : Result.ORANGE : Result.CYAN;
+    private void move(boolean boost) {
+        Cell[] next = new Cell[heads.length];
+        for (int i = 0; i < heads.length; i++) {
+            if (out[i] || (boost && !dash[i])) continue;
+            if (boost) {
+                fuel[i]--;
+                dash[i] = false;
+            }
+            next[i] = heads[i].advance(direction[i]);
+        }
+        // Even a three-way collision eliminates everyone involved, regardless of iteration order.
+        for (int i = 0; i < next.length; i++) {
+            if (next[i] == null) continue;
+            if (blocked(next[i])) out[i] = true;
+            for (int j = i + 1; j < next.length; j++)
+                if (next[i].equals(next[j])) out[i] = out[j] = true;
+        }
+        boolean cyan = false, orange = false;
+        for (int i = 0; i < next.length; i++) {
+            if (out[i]) continue;
+            if (next[i] != null) mark(heads[i] = next[i]);
+            if (i % 2 == 0) cyan = true;
+            else orange = true;
+        }
+        if (!cyan || !orange) result = cyan ? Result.CYAN : orange ? Result.ORANGE : Result.DRAW;
     }
 }

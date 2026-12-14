@@ -20,9 +20,9 @@ import java.util.List;
 import java.util.UUID;
 
 final class CutSession extends DuoSession {
-    private final CutBoard board = new CutBoard(random);
+    private CutBoard board;
     private final List<BlockDisplay> markers = new ArrayList<>();
-    private final long[] cueUntil = new long[2];
+    private final long[] cueUntil = new long[4];
     private List<UUID> runners;
 
     CutSession(SessionServices s, DuoConfig c) {
@@ -31,6 +31,7 @@ final class CutSession extends DuoSession {
 
     void buildArena() {
         runners = List.copyOf(names.keySet());
+        board = new CutBoard(random, four());
         board.paint(this::paint);
         for (int i = -1; i <= SIZE; i++) {
             rim(i, -1);
@@ -71,6 +72,8 @@ final class CutSession extends DuoSession {
         Material type;
         if (board.trail(0, tile)) type = Material.DIAMOND_BLOCK;
         else if (board.trail(1, tile)) type = Material.REDSTONE_BLOCK;
+        else if (four() && board.trail(2, tile)) type = Material.LIGHT_BLUE_CONCRETE;
+        else if (four() && board.trail(3, tile)) type = Material.ORANGE_CONCRETE;
         else if (board.owns(0, tile)) type = Material.BLUE_CONCRETE;
         else if (board.owns(1, tile)) type = Material.RED_CONCRETE;
         else type = Material.SMOOTH_STONE;
@@ -78,8 +81,9 @@ final class CutSession extends DuoSession {
     }
 
     Location spawn(int i, int count) {
-        int tile = CutBoard.start(i);
-        return new Location(world, tile % SIZE + .5, 81, tile / SIZE + .5, i == 0 ? -90 : 90, 18);
+        int tile = board.spawn(i);
+        return new Location(
+                world, tile % SIZE + .5, 81, tile / SIZE + .5, i % 2 == 0 ? -90 : 90, 18);
     }
 
     Location viewpoint() {
@@ -99,7 +103,7 @@ final class CutSession extends DuoSession {
     }
 
     Component instructions() {
-        return I18n.tr("duo.cut.instructions");
+        return I18n.tr(four() ? "duo.cut.team_instructions" : "duo.cut.instructions");
     }
 
     private int position(Player p) {
@@ -109,53 +113,70 @@ final class CutSession extends DuoSession {
     }
 
     void playTick(long elapsed) {
-        Player a = Bukkit.getPlayer(runners.get(0)), b = Bukkit.getPlayer(runners.get(1));
-        if (a == null || b == null || !alive(a) || !alive(b)) return;
-        int blue = position(a), red = position(b);
-        if (blue != board.head(0) || red != board.head(1)) {
-            int beforeA = board.score(0), beforeB = board.score(1);
-            var turn = board.move(blue, red);
+        Player[] players = new Player[runners.size()];
+        int[] positions = new int[players.length];
+        boolean moved = false;
+        for (int i = 0; i < players.length; i++) {
+            players[i] = Bukkit.getPlayer(runners.get(i));
+            if (players[i] == null || !alive(players[i])) return;
+            positions[i] = position(players[i]);
+            moved |= positions[i] != board.head(i);
+        }
+        if (moved) {
+            int[] before = {board.score(0), board.score(1)};
+            var turn = board.move(positions);
             board.paint(this::paint);
-            feedback(a, 0, turn, beforeA);
-            feedback(b, 1, turn, beforeB);
+            for (int i = 0; i < players.length; i++) feedback(players[i], i, turn, before[i % 2]);
         }
         if (elapsed % 10 == 0) {
-            hint(a, 0);
-            hint(b, 1);
+            for (int i = 0; i < players.length; i++) hint(players[i], i);
         }
         if (remainingRoundTicks() > 0
                 && remainingRoundTicks() <= 100
                 && remainingRoundTicks() % 20 == 0)
-            for (Player player : List.of(a, b))
+            for (Player player : players)
                 player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_HAT, .5f, 1.5f);
     }
 
-    private void feedback(Player p, int side, CutBoard.Turn turn, int before) {
-        if (turn.cut(side)) {
-            teleport(p, spawn(side, 2));
+    private void feedback(Player p, int runner, CutBoard.Turn turn, int before) {
+        if (turn.cuts().get(runner)) {
+            teleport(p, spawn(runner, runners.size()));
             p.sendActionBar(I18n.tr("duo.cut.reset"));
             p.playSound(p.getLocation(), Sound.BLOCK_GLASS_BREAK, .8f, .8f);
-        } else if (turn.cut(1 - side)) {
+        } else if (turn.cutters().get(runner)) {
             p.sendActionBar(I18n.tr("duo.cut.caught"));
             p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, .65f, 1.6f);
-        } else if (turn.closed(side)) {
-            int gain = board.score(side) - before;
+        } else if (turn.closures().get(runner)) {
+            int gain = board.score(runner % 2) - before;
             if (gain <= 0) return;
             p.sendActionBar(I18n.tr("duo.cut.gain", gain));
             p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_BELL, .6f, 1.2f);
         } else return;
-        cueUntil[side] = elapsed() + 24;
+        cueUntil[runner] = elapsed() + 24;
     }
 
-    private void hint(Player p, int side) {
-        if (elapsed() < cueUntil[side]) return;
+    private void hint(Player p, int runner) {
+        if (elapsed() < cueUntil[runner]) return;
         p.sendActionBar(
-                board.length(side) == 0
-                        ? I18n.tr(side == 0 ? "duo.cut.blue" : "duo.cut.red")
-                        : I18n.tr("duo.cut.exposed", board.length(side)));
+                board.length(runner) == 0
+                        ? I18n.tr(runner % 2 == 0 ? "duo.cut.blue" : "duo.cut.red")
+                        : I18n.tr("duo.cut.exposed", board.length(runner)));
     }
 
     List<Component> sidebarLines(Player p, Component line) {
+        if (four())
+            return List.of(
+                    scoreLine(),
+                    I18n.tr(
+                            "duo.cut.blue_team",
+                            names.get(runners.get(0)),
+                            names.get(runners.get(2))),
+                    I18n.tr(
+                            "duo.cut.red_team",
+                            names.get(runners.get(1)),
+                            names.get(runners.get(3))),
+                    I18n.tr("duo.cut.gold", CutBoard.BONUS),
+                    line);
         return List.of(
                 I18n.tr("duo.cut.blue_score", names.get(runners.get(0)), board.score(0)),
                 I18n.tr("duo.cut.red_score", names.get(runners.get(1)), board.score(1)),
@@ -173,7 +194,7 @@ final class CutSession extends DuoSession {
 
     List<UUID> winners() {
         int a = board.score(0), b = board.score(1);
-        return a == b ? List.of() : List.of(runners.get(a > b ? 0 : 1));
+        return a == b ? List.of() : team(a > b ? 0 : 1);
     }
 
     void cleanup() {

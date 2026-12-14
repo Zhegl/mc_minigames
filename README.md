@@ -10,8 +10,8 @@ A Paper plugin for running several minigames side by side. Players queue from a 
 | [Bingo](src/main/java/me/petr1furious/potatominigames/games/bingo/README.md) | `/play bingo` | Race other teams to collect items on a generated board. |
 | [Warfare](src/main/java/me/petr1furious/potatominigames/games/warfare/README.md) | `/play war` | Hunt invisible opponents or attack and defend team beacons. |
 | [Chase](src/main/java/me/petr1furious/potatominigames/games/chase/README.md) | `/play chase` | Take turns hunting and evading opponents on fresh terrain. |
-| [Party](src/main/java/me/petr1furious/potatominigames/games/party/README.md) | `/play party` | Play quick games on their own or combine them into a tournament. |
-| [For Two](src/main/java/me/petr1furious/potatominigames/games/duo/README.md) | `/play duo` | Three head-to-head duels and two cooperative games for exactly two players. |
+| [Arcade, PvP and Magic Battle](src/main/java/me/petr1furious/potatominigames/games/party/README.md) | `/play party` | Play quick games on their own or combine them into a tournament. |
+| [Arcade for 2 or 4](src/main/java/me/petr1furious/potatominigames/games/duo/README.md) | `/play duo` | Three duels and two cooperative games, each with a 2v2 option. |
 | [Rounds](src/main/java/me/petr1furious/potatominigames/games/rounds/README.md) | `/play rounds` | Fast roguelike Group PvP with 96 stackable weapon and synergy cards. |
 | [The Finals](src/main/java/me/petr1furious/potatominigames/games/finals/README.md) | `/play finals` | Open vaults and fight over cashouts in destructible arenas. |
 | [Counter-Strike](src/main/java/me/petr1furious/potatominigames/games/cs/README.md) | `/play cs` | Bomb defusal, Wingman or Deathmatch on Dust II. |

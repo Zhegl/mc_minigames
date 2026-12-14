@@ -28,6 +28,13 @@ final class MechanicRound {
         }
     }
 
+    // Compare submitted panels only. Partial edits never leak solution feedback.
+    int raceLeader(MechanicRound opponent) {
+        int comparison = Integer.compare(solved, opponent.solved);
+        if (comparison == 0) comparison = Integer.compare(opponent.misses, misses);
+        return comparison > 0 ? 0 : comparison < 0 ? 1 : -1;
+    }
+
     int solved() {
         return solved;
     }
