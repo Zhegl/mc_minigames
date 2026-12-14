@@ -51,10 +51,11 @@ final class PartyPvpSmoke {
                 .getMethod("open", Player.class, minigame)
                 .invoke(queueMenu, client.player, party);
         Inventory arcade = client.top;
+        require(slot(arcade, "PvP") < 0, "Arcade excludes PvP");
         require(
-                slot(arcade, "Party Games") >= 0 && slot(arcade, "PvP") < 0,
-                "Arcade opens tournament submenu");
-        click(queueMenu, client, slot(arcade, "Party Games"));
+                slot(arcade, "Party Games") == 4 && slot(arcade, "Отдельные игры Party Games") == 5,
+                "Featured tournament and separate rounds");
+        click(queueMenu, client, slot(arcade, "Отдельные игры Party Games"));
         Inventory board = client.top;
         require(board.getSize() == 54 && slot(board, "PvP") < 0, "Tournament rounds exclude PvP");
         for (String mode :

@@ -35,7 +35,7 @@ Use the lobby compass, a chat **[Join]** link, or `/play <game> [mode]`. You can
 
 By default, the queue counts down from 60 seconds once its minimum is met, shortening to 15 if all free online players queue, or to five when enough players vote (all but one for queues of at least three; everyone otherwise). Dropping below the minimum cancels it. Disconnecting or staying AFK for five minutes leaves the queue. Map/difficulty votes precede team selection; ties use default difficulty or a random map.
 
-Each game category runs one session at a time. Overflow players and those queued for its other modes spectate, with access to match chat and HUD. With `spectate.followPlayers` on, sneak to cycle through players' viewpoints; temporary respawn waits do not grant scouting. Play-by-play stays in the match; the server sees start and result announcements.
+PvP, Magic Battle and the Party Games modes in Arcade can run simultaneously. Each player can participate in one match. Overflow players and those queued for another mode sharing the same match slot spectate with access to match chat and HUD. With `spectate.followPlayers` on, sneak to cycle through players' viewpoints; temporary respawn waits do not grant scouting. Play-by-play stays in the match; the server sees start and result announcements.
 
 The lobby defaults to world `lobby`. Non-admins enter adventure mode with a menu compass, without damage, hunger or item drops. Leaving restores their original state. Players who queued from outside the lobby return to their original location after the game. Snapshots in `data/snapshots/` survive restarts; players who were offline at the end are restored on login.
 

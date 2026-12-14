@@ -60,8 +60,8 @@ import java.util.concurrent.ThreadLocalRandom;
  * start vote (all but one of 3+, both of 2, the only one of 1). Dropping below the minimum cancels
  * it.
  *
- * <p>A game type runs one session at a time: joining a running game spectates, and on start
- * everyone left in any of its queues becomes a spectator.
+ * <p>Each session key runs one match. Only queues sharing that key send their remaining players to
+ * spectate on start.
  */
 public final class QueueService implements Listener {
     private java.util.function.BiConsumer<Player, Queue> afterOnboarding = (player, queue) -> {};
@@ -108,6 +108,10 @@ public final class QueueService implements Listener {
 
         public String mode() {
             return mode;
+        }
+
+        public Optional<ActiveSession> running() {
+            return sessions.sessionOf(game, mode);
         }
 
         public boolean enabled() {
@@ -383,7 +387,7 @@ public final class QueueService implements Listener {
     public boolean isModeInUse(Minigame game, String mode) {
         Queue queue = queues.get(game.id() + "." + mode);
         return (queue != null && queue.size() > 0)
-                || sessions.sessionOf(game)
+                || sessions.sessionOf(game, mode)
                         .map(session -> session.mode().equals(mode))
                         .orElse(false);
     }
@@ -428,7 +432,7 @@ public final class QueueService implements Listener {
                 })) return;
         touch(player);
 
-        Optional<ActiveSession> running = sessions.sessionOf(queue.game);
+        Optional<ActiveSession> running = queue.running();
         if (running.isPresent()) {
             transferSpectator(player, running.get(), current);
             return;
@@ -459,9 +463,9 @@ public final class QueueService implements Listener {
     }
 
     /** Explicit spectator entry does not depend on an enabled queue. */
-    public void spectate(Player player, Minigame game) throws CommandFailure {
+    public void spectate(Player player, Minigame game, String mode) throws CommandFailure {
         ActiveSession running =
-                sessions.sessionOf(game)
+                sessions.sessionOf(game, mode)
                         .orElseThrow(() -> new CommandFailure(I18n.tr("core.session.not_running")));
         Optional<ActiveSession> current = sessions.sessionOf(player);
         if (current.isPresent() && current.get().isParticipant(player)) {
@@ -651,9 +655,10 @@ public final class QueueService implements Listener {
 
     /** Ignores the minimum and timers. */
     public void forceStart(Queue queue) throws CommandFailure {
-        if (sessions.sessionOf(queue.game).isPresent()) {
+        var running = queue.running();
+        if (running.isPresent()) {
             throw new CommandFailure(
-                    I18n.tr("core.session.already_running", queue.game.displayName()));
+                    I18n.tr("core.session.already_running", running.get().displayName()));
         }
         if (online(queue).isEmpty()) {
             throw new CommandFailure(I18n.tr("core.queue.empty"));
@@ -669,9 +674,10 @@ public final class QueueService implements Listener {
                 queue.countdown = null;
                 continue;
             }
-            if (sessions.sessionOf(queue.game).isPresent()) {
+            var running = queue.running();
+            if (running.isPresent()) {
                 // Normally handled on game start; catches stragglers.
-                moveToSpectators(queue, sessions.sessionOf(queue.game).get());
+                moveToSpectators(queue, running.get());
                 continue;
             }
             if (afkMillis > 0) {
@@ -796,7 +802,7 @@ public final class QueueService implements Listener {
             }
         }
         for (Queue queue : queues.values()) {
-            if (queue.game == session.game()) {
+            if (queue.running().orElse(null) == session) {
                 moveToSpectators(queue, session);
             }
         }

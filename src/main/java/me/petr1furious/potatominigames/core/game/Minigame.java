@@ -29,6 +29,11 @@ public interface Minigame {
 
     Component displayName();
 
+    /** Modes with the same key share one running match and its spectator queue. */
+    default String sessionKey(String mode) {
+        return id();
+    }
+
     /** Top-level modes use their own name in queue messages and match announcements. */
     default boolean standaloneMode(String mode) {
         return false;

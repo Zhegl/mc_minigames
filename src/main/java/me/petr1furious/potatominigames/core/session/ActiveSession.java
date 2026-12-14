@@ -288,6 +288,10 @@ public final class ActiveSession {
         if (phase != GamePhase.RUNNING) {
             throw new CommandFailure(I18n.tr("core.session.no_running"));
         }
+        var previous = manager.sessionOf(player).orElse(null);
+        if (previous != null && previous != this && previous.isParticipant(player))
+            throw new CommandFailure(
+                    I18n.tr("core.session.player_busy", player.getName(), previous.displayName()));
         boolean returning = participants.isParticipant(player);
         if (returning && session.isInGame(player)) {
             throw new CommandFailure(
@@ -296,6 +300,7 @@ public final class ActiveSession {
         if (!session.allowLateJoin()) {
             throw new CommandFailure(I18n.tr("core.session.late_join_denied", player.getName()));
         }
+        if (previous != null && previous != this) previous.stopSpectating(player, false);
         if (isSpectator(player)) {
             stopSpectating(player, false);
         }

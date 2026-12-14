@@ -142,7 +142,7 @@ public final class PmCommand {
                                                                                                             String
                                                                                                                     .class));
                                                                             var session =
-                                                                                    sessions.sessionOf(
+                                                                                    sessions.singleSession(
                                                                                                     game)
                                                                                             .orElseThrow(
                                                                                                     () ->

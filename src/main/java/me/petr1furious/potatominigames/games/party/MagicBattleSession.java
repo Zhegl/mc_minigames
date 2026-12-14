@@ -751,6 +751,7 @@ final class MagicBattleSession implements GameSession {
     @Override
     public void onPlayerTeleport(PlayerTeleportEvent event) {
         if (!internalTeleport
+                && phase != Phase.DONE
                 && standings != null
                 && standings.alive(event.getPlayer().getUniqueId())) event.setCancelled(true);
     }
