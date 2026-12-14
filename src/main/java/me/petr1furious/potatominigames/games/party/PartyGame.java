@@ -37,6 +37,11 @@ public final class PartyGame implements PresetGame {
     }
 
     @Override
+    public boolean experimental(String mode) {
+        return "magic_battle".equals(mode) || "pvp_ffa_plus".equals(mode);
+    }
+
+    @Override
     public boolean standaloneMode(String mode) {
         return "magic_battle".equals(mode) || PVP_MODES.contains(mode);
     }

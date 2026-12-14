@@ -78,6 +78,11 @@ public final class RoundsGame implements Minigame {
     }
 
     @Override
+    public boolean experimental(String mode) {
+        return true;
+    }
+
+    @Override
     public Component description(String mode) {
         return RoundsMode.byId(mode).description();
     }

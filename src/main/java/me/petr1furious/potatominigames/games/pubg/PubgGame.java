@@ -35,6 +35,11 @@ public final class PubgGame implements Minigame {
     }
 
     @Override
+    public boolean experimental(String mode) {
+        return true;
+    }
+
+    @Override
     public Component description(String mode) {
         return I18n.tr("pubg.description");
     }

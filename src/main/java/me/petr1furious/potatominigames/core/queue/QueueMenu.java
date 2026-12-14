@@ -271,20 +271,17 @@ public final class QueueMenu implements Listener {
                                                                 Component.text(
                                                                         preset.name(),
                                                                         NamedTextColor.GOLD)));
-                                                meta.lore(
-                                                        List.of(
-                                                                plain(
-                                                                                I18n.tr(
-                                                                                        "core.preset.author",
-                                                                                        preset
-                                                                                                .ownerName()))
-                                                                        .color(NamedTextColor.GRAY),
-                                                                plain(
-                                                                                I18n.tr(
-                                                                                        "core.preset.details"))
-                                                                        .color(
-                                                                                NamedTextColor
-                                                                                        .AQUA)));
+                                                var lore = modeLore(game.experimental(preset.id()));
+                                                lore.add(
+                                                        plain(
+                                                                        I18n.tr(
+                                                                                "core.preset.author",
+                                                                                preset.ownerName()))
+                                                                .color(NamedTextColor.GRAY));
+                                                lore.add(
+                                                        plain(I18n.tr("core.preset.details"))
+                                                                .color(NamedTextColor.AQUA));
+                                                meta.lore(lore);
                                             });
                                     icon[0] = I18n.item(icon[0], viewer);
                                 }
@@ -415,13 +412,10 @@ public final class QueueMenu implements Listener {
                                                             })),
                                             () -> openPreset(viewer, game, id, back))));
         }
-        PresetDialog.show(
-                player,
-                Component.text(preset.name()),
-                List.of(I18n.tr("core.preset.author", preset.ownerName()), game.description(id)),
-                List.of(),
-                buttons,
-                back);
+        var details = modeLore(game.experimental(id));
+        details.add(I18n.tr("core.preset.author", preset.ownerName()));
+        details.add(game.description(id));
+        PresetDialog.show(player, Component.text(preset.name()), details, List.of(), buttons, back);
     }
 
     private void addArcadeTabs(List<Entry> entries) {
@@ -525,13 +519,18 @@ public final class QueueMenu implements Listener {
         item.editMeta(
                 meta -> {
                     meta.displayName(plain(group.title()).decorate(TextDecoration.BOLD));
-                    List<Component> lore = new ArrayList<>();
+                    boolean allExperimental = allExperimental(available);
+                    List<Component> lore = modeLore(allExperimental);
                     if (game.id().equals("duo"))
                         addDescription(lore, game.description(group.modes().getFirst()));
                     for (var queue : available) {
                         lore.add(
-                                plain(game.groupedModeTitle(queue.mode()))
-                                        .color(NamedTextColor.GOLD));
+                                plain(
+                                        listedMode(
+                                                queue,
+                                                game.groupedModeTitle(queue.mode())
+                                                        .color(NamedTextColor.GOLD),
+                                                allExperimental)));
                         queueStatus(lore, queue);
                     }
                     lore.add(plain(I18n.tr("core.menu.click_mode")).color(NamedTextColor.AQUA));
@@ -797,6 +796,8 @@ public final class QueueMenu implements Listener {
         for (QueueService.Queue queue : queues.queuesOf(game)) available.put(queue.mode(), queue);
 
         if (running.isPresent()) {
+            var lore = modeLore(game.experimental(running.get().mode()));
+            lore.add(I18n.tr("core.menu.click_spectate").color(NamedTextColor.AQUA));
             holder.entries.put(
                     4,
                     new Entry(
@@ -807,9 +808,7 @@ public final class QueueMenu implements Listener {
                                                             "core.menu.party.spectate",
                                                             running.get().displayName())
                                                     .color(NamedTextColor.AQUA),
-                                            List.of(
-                                                    I18n.tr("core.menu.click_spectate")
-                                                            .color(NamedTextColor.AQUA))),
+                                            lore),
                             clicker -> {
                                 clicker.closeInventory();
                                 queues.spectate(clicker, game, mode);
@@ -1015,7 +1014,7 @@ public final class QueueMenu implements Listener {
 
     private ItemStack partyQueueIcon(
             QueueService.Queue queue, String group, NamedTextColor color, Player viewer) {
-        List<Component> lore = new ArrayList<>();
+        List<Component> lore = modeLore(queue.experimental());
         addDescription(lore, queue.game().description(queue.mode()));
         lore.add(plain(I18n.tr("core.menu.party.format." + group).color(NamedTextColor.DARK_GRAY)));
         lore.add(Component.empty());
@@ -1055,7 +1054,7 @@ public final class QueueMenu implements Listener {
                     List.of(I18n.tr("core.menu.party.choose_game").color(NamedTextColor.GRAY)));
         }
         QueueService.Queue queue = current.get();
-        List<Component> lore = new ArrayList<>();
+        List<Component> lore = modeLore(queue.experimental());
         partyQueueStatus(lore, queue);
         if (hasPicks(viewer, queue)) pickStatus(lore, queue, viewer);
         ItemStack item =
@@ -1106,7 +1105,11 @@ public final class QueueMenu implements Listener {
         item.editMeta(
                 meta -> {
                     meta.displayName(plain(game.displayName()).decorate(TextDecoration.BOLD));
-                    List<Component> lore = new ArrayList<>();
+                    boolean allExperimental = allExperimental(gameQueues);
+                    List<Component> lore =
+                            modeLore(
+                                    running.map(match -> game.experimental(match.mode()))
+                                            .orElse(allExperimental));
                     addDescription(lore, game.description(game.defaultMode()));
                     lore.add(Component.empty());
                     if (running.isPresent()) {
@@ -1130,9 +1133,13 @@ public final class QueueMenu implements Listener {
                                         plain(
                                                 I18n.tr(
                                                         "core.menu.mode_status",
-                                                        queue.game()
-                                                                .modeTitle(queue.mode())
-                                                                .colorIfAbsent(NamedTextColor.GRAY),
+                                                        listedMode(
+                                                                queue,
+                                                                game.modeTitle(queue.mode())
+                                                                        .colorIfAbsent(
+                                                                                NamedTextColor
+                                                                                        .GRAY),
+                                                                allExperimental),
                                                         Component.text(
                                                                 queue.countText(),
                                                                 NamedTextColor.WHITE),
@@ -1177,7 +1184,7 @@ public final class QueueMenu implements Listener {
         item.editMeta(
                 meta -> {
                     meta.displayName(plain(title).decorate(TextDecoration.BOLD));
-                    List<Component> lore = new ArrayList<>();
+                    List<Component> lore = modeLore(queue.experimental());
                     addDescription(lore, queue.game().description(queue.mode()));
                     lore.add(Component.empty());
                     if (running.isPresent()) {
@@ -1449,6 +1456,30 @@ public final class QueueMenu implements Listener {
                             I18n.tr("core.menu.starts_in", queue.countdown())
                                     .color(NamedTextColor.GREEN)));
         }
+    }
+
+    private static boolean allExperimental(List<QueueService.Queue> modes) {
+        return !modes.isEmpty() && modes.stream().allMatch(QueueService.Queue::experimental);
+    }
+
+    private static Component listedMode(
+            QueueService.Queue queue, Component title, boolean allExperimental) {
+        return !allExperimental && queue.experimental()
+                ? I18n.tr("core.menu.experimental.entry", title)
+                : title;
+    }
+
+    private static List<Component> modeLore(boolean experimental) {
+        List<Component> lore = new ArrayList<>();
+        if (experimental) {
+            lore.add(
+                    plain(I18n.tr("core.menu.experimental.title"))
+                            .color(NamedTextColor.GOLD)
+                            .decorate(TextDecoration.BOLD));
+            lore.add(plain(I18n.tr("core.menu.experimental.hint")).color(NamedTextColor.YELLOW));
+            lore.add(Component.empty());
+        }
+        return lore;
     }
 
     private static void addDescription(List<Component> lore, Component description) {
