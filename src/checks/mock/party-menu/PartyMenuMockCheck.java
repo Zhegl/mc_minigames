@@ -93,7 +93,7 @@ public final class PartyMenuMockCheck {
                                 && queue.teamColors().isEmpty(),
                         "Fixed ranked roster " + mode);
                 if (mode.equals("bridges"))
-                    check(queue.ballots().isEmpty(), "Ranked Bridges always uses Classic");
+                    check(queue.ballots().isEmpty(), "Ranked Bridges always uses Standard");
                 queues.leave(player);
             }
             menu.open(player);
@@ -155,11 +155,11 @@ public final class PartyMenuMockCheck {
                             "Bridges variant vote");
                     check(
                             queue.decide(queue.ballot("variant")).equals("classic"),
-                            "Classic without votes");
+                            "Standard without votes");
                     click(menu, player, picker.first(Material.RED_WOOL));
                     check(
                             queue.decide(queue.ballot("variant")).equals("straight"),
-                            "Straight picked");
+                            "Classic straight bridge picked");
                     picker = player.getOpenInventory().getTopInventory();
                 }
                 check(
@@ -173,11 +173,11 @@ public final class PartyMenuMockCheck {
                     queues.pick(second, "variant", "classic");
                     check(
                             queue.decide(queue.ballot("variant")).equals("classic"),
-                            "Tie keeps classic");
+                            "Tie keeps Standard");
                     queues.pick(third, "variant", "straight");
                     check(
                             queue.decide(queue.ballot("variant")).equals("straight"),
-                            "Majority picks straight");
+                            "Majority picks Classic");
                     queues.pick(second, "variant", "persistent");
                     queues.pick(third, "variant", "persistent");
                     check(
