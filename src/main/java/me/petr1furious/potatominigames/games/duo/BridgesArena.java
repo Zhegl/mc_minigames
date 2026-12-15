@@ -12,7 +12,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Two protected, colour-coded bases and a replaceable span. Only placed wool is destructible. */
+/**
+ * Two protected, colour-coded bases and a replaceable span. Both placed wool and the straight wool
+ * bridge are destructible.
+ */
 final class BridgesArena {
     private final World world;
     private final Set<Block> wool = new HashSet<>();
@@ -70,13 +73,9 @@ final class BridgesArena {
         }
     }
 
-    void clearWool() {
+    void reset(Layout layout) {
         for (Block block : wool) block.setType(Material.AIR, false);
         wool.clear();
-    }
-
-    void reset(Layout layout) {
-        clearWool();
         for (Block block : span) block.setType(Material.AIR, false);
         span.clear();
         for (int x = -EDGE; x <= EDGE; x++) {
@@ -85,7 +84,8 @@ final class BridgesArena {
                     if (!layout.solid(x, y, z)) continue;
                     Block block = world.getBlockAt(x, FLOOR + y, z);
                     block.setType(material(layout, x, y, z), false);
-                    span.add(block);
+                    if (layout == Layout.STRAIGHT) wool.add(block);
+                    else span.add(block);
                 }
             }
         }

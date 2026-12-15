@@ -152,10 +152,8 @@ final class BridgesSession extends DuoSession {
             runner.playSound(runner.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, .8f, 1.2f);
         }
         if (!persistent) {
-            var next = layout.next(random);
-            if (next == layout) arena.clearWool();
-            else arena.reset(next);
-            layout = next;
+            layout = layout.next(random);
+            arena.reset(layout);
         }
         announceTitle(goal, scoreLine(), 2);
     }
