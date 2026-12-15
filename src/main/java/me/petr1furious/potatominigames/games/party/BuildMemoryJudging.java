@@ -52,7 +52,7 @@ final class BuildMemoryJudging {
 
     static UUID loser(int stage, Map<UUID, Grade> grades, Map<UUID, Long> times) {
         int worst = grades.values().stream().mapToInt(g -> g.errors().size()).max().orElse(0);
-        if (grades.isEmpty() || (worst == 0 && stage < 6)) return null;
+        if (grades.isEmpty() || (worst == 0 && stage < 4)) return null;
         // Linked map order is the stable last tie-break for edits in the very same server tick.
         return grades.entrySet().stream()
                 .filter(e -> e.getValue().errors().size() == worst)
