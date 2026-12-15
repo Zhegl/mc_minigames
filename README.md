@@ -12,6 +12,7 @@ A Paper plugin for running several minigames side by side. Players queue from a 
 | [Chase](src/main/java/me/petr1furious/potatominigames/games/chase/README.md) | `/play chase` | Take turns hunting and evading opponents on fresh terrain. |
 | [Arcade, PvP and Magic Battle](src/main/java/me/petr1furious/potatominigames/games/party/README.md) | `/play party` | Play quick games on their own or combine them into a tournament. |
 | [Arcade team games](src/main/java/me/petr1furious/potatominigames/games/duo/README.md) | `/play duo` | Three competitive games and two co-op games with team selection. |
+| [Ranked Duels](src/main/java/me/petr1furious/potatominigames/games/duels/README.md) | `/duels` | Play 1v1 with separate Elo ratings in Pillars Chaos, Sumo, PvP, Bridges and Rounds. |
 | [Rounds](src/main/java/me/petr1furious/potatominigames/games/rounds/README.md) | `/play rounds` | Fast roguelike Group PvP with 96 stackable weapon and synergy cards. |
 | [The Finals](src/main/java/me/petr1furious/potatominigames/games/finals/README.md) | `/play finals` | Open vaults and fight over cashouts in destructible arenas. |
 | [Counter-Strike](src/main/java/me/petr1furious/potatominigames/games/cs/README.md) | `/play cs` | Bomb defusal, Wingman or Deathmatch on Dust II. |
@@ -41,13 +42,15 @@ By default, the queue counts down from 60 seconds once its minimum is met, short
 
 PvP, Magic Battle and the Party Games modes in Arcade can run simultaneously. Each player can participate in one match. Overflow players and those queued for another mode sharing the same match slot spectate with access to match chat and HUD. With `spectate.followPlayers` on, sneak to cycle through players' viewpoints; temporary respawn waits do not grant scouting. Play-by-play stays in the match; the server sees start and result announcements.
 
+Ranked duels start in pairs. Additional players stay in the queue for another opponent. Each pair has its own world, and only the participants receive rating changes. See the [Duels guide](src/main/java/me/petr1furious/potatominigames/games/duels/README.md) for scoring and admin controls.
+
 The lobby defaults to world `lobby`. Non-admins enter adventure mode with a menu compass, without damage, hunger or item drops. Leaving restores their original state. Players who queued from outside the lobby return to their original location after the game. Snapshots in `data/snapshots/` survive restarts; players who were offline at the end are restored on login.
 
 ## Administration and config
 
 Each game's command root provides `start [mode] [players] [option]`, `test [mode] [option]`, `stop`, `restart`, `join`, `leave`, `list`, `points`, `team`, `config` and `reload` as applicable. Start arguments are ordered: mode, player selector, then a game-specific option if supported. Omit unsupported arguments. `/play team` applies to the queue; saved team assignments are for direct starts. Test and single-player starts are unscored practice. Administrative actions require `potatominigames.admin` (operators by default).
 
-`/pm` provides cross-game `status`, `games`, `stop [game]`, `forcestart <game> [mode]`, `reload`, `config`, `inventory <save|load|copy>` and `give <gadget>`. `forcestart` bypasses queue minimums and timers.
+`/pm` provides cross-game `status`, `games`, `stop [game]`, `forcestart <game> [mode]`, `reload`, `config`, `inventory <save|load|copy>` and `give <gadget>`. `forcestart` bypasses queue minimums and timers. Ranked duels always require two distinct players.
 
 All paths below are relative to the plugin data folder:
 

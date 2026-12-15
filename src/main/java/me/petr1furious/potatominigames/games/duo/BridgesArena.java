@@ -7,13 +7,19 @@ import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
-/** Two protected, colour-coded bases and a replaceable span. Only placed wool is destructible. */
+/**
+ * Two protected, colour-coded bases and a replaceable span. Both placed wool and the straight wool
+ * bridge are destructible.
+ */
 final class BridgesArena {
     private final World world;
     private final Set<Block> wool = new HashSet<>();
+    private final List<Block> span = new ArrayList<>();
 
     BridgesArena(World world) {
         this.world = world;
@@ -70,26 +76,59 @@ final class BridgesArena {
     void reset(Layout layout) {
         for (Block block : wool) block.setType(Material.AIR, false);
         wool.clear();
+        for (Block block : span) block.setType(Material.AIR, false);
+        span.clear();
         for (int x = -EDGE; x <= EDGE; x++) {
             for (int z = -7; z <= 7; z++) {
-                set(
-                        x,
-                        FLOOR,
-                        z,
-                        !layout.deck(x, z)
-                                ? Material.AIR
-                                : x == 0
-                                        ? Material.SEA_LANTERN
-                                        : Math.abs(x) % 4 == 0
-                                                ? Material.POLISHED_ANDESITE
-                                                : Material.SMOOTH_QUARTZ);
+                for (int y = layout.minBuildY() - FLOOR; y <= 3; y++) {
+                    if (!layout.solid(x, y, z)) continue;
+                    Block block = world.getBlockAt(x, FLOOR + y, z);
+                    block.setType(material(layout, x, y, z), false);
+                    if (layout == Layout.STRAIGHT) wool.add(block);
+                    else span.add(block);
+                }
             }
         }
     }
 
-    boolean place(Block block) {
+    private static Material material(Layout layout, int x, int y, int z) {
+        int d = Math.abs(x), lane = Math.abs(z);
+        if (layout == Layout.STRAIGHT) {
+            if (x == 0) return Material.WHITE_WOOL;
+            return x < 0 ? Material.RED_WOOL : Material.BLUE_WOOL;
+        }
+        if (x == 0)
+            return layout == Layout.CALDERA ? Material.OCHRE_FROGLIGHT : Material.SEA_LANTERN;
+        return switch (layout) {
+            case CALDERA ->
+                    d + lane == 8 || d == 6 && lane <= 2 || lane == 5 && d <= 3
+                            ? Material.SHROOMLIGHT
+                            : (d + lane) % 3 == 0
+                                    ? Material.CHISELED_POLISHED_BLACKSTONE
+                                    : Material.POLISHED_BLACKSTONE_BRICKS;
+            case VIADUCT ->
+                    y > 0
+                            ? Material.CUT_COPPER
+                            : lane == 5 ? Material.DARK_PRISMARINE : Material.PRISMARINE_BRICKS;
+            case MOSAIC ->
+                    d % 8 == 0 || lane == 5 && d % 8 >= 3 && d % 8 <= 5
+                            ? Material.SMOOTH_SANDSTONE
+                            : ((d + 4) / 8 + (lane + 2) / 5) % 2 == 0
+                                    ? Material.CYAN_TERRACOTTA
+                                    : Material.YELLOW_TERRACOTTA;
+            case DOCKS ->
+                    y > 0
+                            ? (y == 2 ? Material.STRIPPED_SPRUCE_WOOD : Material.DARK_OAK_PLANKS)
+                            : lane == 6 || d % 6 == 0
+                                    ? Material.STRIPPED_OAK_WOOD
+                                    : Material.SPRUCE_PLANKS;
+            default -> d % 4 == 0 ? Material.POLISHED_ANDESITE : Material.SMOOTH_QUARTZ;
+        };
+    }
+
+    boolean place(Block block, Layout layout) {
         return block.getWorld().equals(world)
-                && buildable(block.getX(), block.getY(), block.getZ())
+                && layout.buildable(block.getX(), block.getY(), block.getZ())
                 && wool.add(block);
     }
 

@@ -7,6 +7,7 @@ import io.papermc.paper.event.player.PrePlayerAttackEntityEvent;
 
 import me.petr1furious.potatominigames.core.command.CommandFailure;
 import me.petr1furious.potatominigames.core.game.EndReason;
+import me.petr1furious.potatominigames.core.game.RankedGame;
 import me.petr1furious.potatominigames.core.game.SessionServices;
 import me.petr1furious.potatominigames.core.text.TimeFormat;
 import me.petr1furious.potatominigames.i18n.I18n;
@@ -342,9 +343,13 @@ final class DuelSession implements PartyRoundSession {
         services.messages()
                 .broadcast(
                         text(
-                                freeForAll
-                                        ? "ffa.rules"
-                                        : ffa ? "tournament.ffa_rules" : "tournament.bo3_rules",
+                                services.session().game() instanceof RankedGame
+                                        ? "tournament.ranked_rules"
+                                        : freeForAll
+                                                ? "ffa.rules"
+                                                : ffa
+                                                        ? "tournament.ffa_rules"
+                                                        : "tournament.bo3_rules",
                                 NamedTextColor.GOLD,
                                 title));
         if (chooseKits)
@@ -841,6 +846,11 @@ final class DuelSession implements PartyRoundSession {
         airstrike.clear();
         shadowArmor.clear();
         bombs.clear();
+        if (services.session().game() instanceof RankedGame) {
+            champion = winner;
+            services.session().finishGame(winner);
+            return;
+        }
         boolean forfeit = !match.isComplete();
         if (forfeit) match.forfeit(winner);
         if (!playoff) tournament.record(match.pair(), winner);
@@ -1030,9 +1040,15 @@ final class DuelSession implements PartyRoundSession {
                             match.wins(match.pair().first()),
                             match.wins(match.pair().second()),
                             name(match.pair().second())));
-            for (UUID id : tournament.standings().stream().limit(8).toList()) {
-                lines.add(text("hud.points", NamedTextColor.GRAY, name(id), tournament.points(id)));
-            }
+            if (!(services.session().game() instanceof RankedGame))
+                for (UUID id : tournament.standings().stream().limit(8).toList()) {
+                    lines.add(
+                            text(
+                                    "hud.points",
+                                    NamedTextColor.GRAY,
+                                    name(id),
+                                    tournament.points(id)));
+                }
         } else lines.add(text("hud.training", NamedTextColor.YELLOW));
         for (Player p : services.participants().onlinePlayers()) {
             List<Component> own = new ArrayList<>(lines);
@@ -1742,6 +1758,15 @@ final class DuelSession implements PartyRoundSession {
                                                                                         .first())
                                                                         ? match.pair().second()
                                                                         : match.pair().first();
+                                        // Keep the simultaneous-death tick but settle a decisive
+                                        // ranked round before the usual post-death pause.
+                                        if (services.session().game() instanceof RankedGame
+                                                && winner != null
+                                                && match.wins(winner) == 1) {
+                                            resolution = null;
+                                            finishRound(winner);
+                                            return;
+                                        }
                                         updateHud();
                                         resolution =
                                                 Bukkit.getScheduler()

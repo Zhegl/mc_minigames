@@ -19,12 +19,12 @@ public final class BuildMemoryCheck {
         smallCatalog();
         laterVariety();
         check(
-                BuildMemoryPattern.buildSize(3) == 5 && BuildMemoryPattern.buildSize(4) == 7,
-                "The large workspace unlocks at round four");
+                BuildMemoryPattern.buildSize(2) == 5 && BuildMemoryPattern.buildSize(3) == 7,
+                "The large workspace unlocks at round three");
         for (int seed = 0; seed < 30; seed++)
             check(
-                    BuildMemoryPattern.generate(4, new Random(seed)).blocks().size() >= 30,
-                    "Round four already uses a full advanced model");
+                    BuildMemoryPattern.generate(3, new Random(seed)).blocks().size() >= 30,
+                    "Round three already uses a full advanced model");
         for (int stage = 1; stage <= 8; stage++)
             check(
                     BuildMemorySession.buildSeconds(stage)
@@ -63,11 +63,11 @@ public final class BuildMemoryCheck {
         for (int stage = 1; stage <= 8; stage++)
             for (int seed = 0; seed < 50; seed++) {
                 var p = BuildMemoryPattern.generate(stage, new Random(seed));
-                int minimumTop = stage <= 2 ? 1 : 2;
+                int minimumTop = stage == 1 ? 1 : 2;
                 check(
-                        stage <= 2
+                        stage == 1
                                 ? p.blocks().size() >= 4
-                                : p.blocks().size() >= (stage >= 4 ? 30 : 11)
+                                : p.blocks().size() >= (stage >= 3 ? 30 : 11)
                                         && p.blocks().size() <= 56,
                         "Difficulty comes from progressively larger complete models");
                 check(
@@ -86,9 +86,9 @@ public final class BuildMemoryCheck {
                 for (var c : p.blocks().keySet()) {
                     check(
                             c.x() >= 0
-                                    && c.x() < (stage >= 4 ? 7 : 5)
+                                    && c.x() < (stage >= 3 ? 7 : 5)
                                     && c.z() >= 0
-                                    && c.z() < (stage >= 4 ? 7 : 5)
+                                    && c.z() < (stage >= 3 ? 7 : 5)
                                     && c.y() >= 0
                                     && c.y() < 4,
                             "Bounds");
@@ -168,17 +168,23 @@ public final class BuildMemoryCheck {
             check(new HashSet<>(deck.subList(0, 8)).size() == 8, "No repeated model in a match");
             int previousSize = 0;
             for (int stage = 1; stage <= 8; stage++) {
+                var expected =
+                        switch (stage) {
+                            case 1 -> BuildMemoryPattern.smallModels();
+                            case 2 -> BuildMemoryPattern.mediumModels();
+                            default -> BuildMemoryPattern.advancedModels();
+                        };
+                check(expected.contains(deck.get(stage - 1)), "Wrong tier at round " + stage);
                 var pattern =
                         BuildMemoryPattern.generate(stage, deck.get(stage - 1), new Random(seed));
+                check(
+                        pattern.size() == BuildMemoryPattern.buildSize(stage),
+                        "Model and arena agree at round " + stage);
                 check(
                         pattern.blocks().size() >= previousSize,
                         "Deck difficulty never drops to a smaller model");
                 previousSize = pattern.blocks().size();
             }
-            for (int stage = 1; stage <= 2; stage++)
-                check(
-                        BuildMemoryPattern.smallModels().contains(deck.get(stage - 1)),
-                        "Actual game deck starts with two small models");
         }
         var stair = MemoryBlock.of(Material.OAK_STAIRS, "facing=north", "half=top");
         check(
@@ -250,18 +256,18 @@ public final class BuildMemoryCheck {
                 "Every model is assigned to a difficulty");
         Set<Component> medium = new HashSet<>(), advanced = new HashSet<>();
         for (int seed = 0; seed < 1000; seed++) {
-            medium.add(BuildMemoryPattern.generate(3, new Random(seed * 104729L)).title());
-            for (int stage : new int[] {4, 6, 8}) {
+            medium.add(BuildMemoryPattern.generate(2, new Random(seed * 104729L)).title());
+            for (int stage = 3; stage <= 8; stage++) {
                 var pattern = BuildMemoryPattern.generate(stage, new Random(seed * 7919L));
                 advanced.add(pattern.title());
-                int min = stage == 4 ? 30 : stage == 6 ? 38 : 44;
-                int max = stage == 4 ? 36 : stage == 6 ? 42 : 56;
+                int min = stage <= 4 ? 30 : stage <= 6 ? 38 : 44;
+                int max = stage <= 4 ? 36 : stage <= 6 ? 42 : 56;
                 check(
                         pattern.blocks().size() >= min && pattern.blocks().size() <= max,
                         "Advanced tier has the intended block budget: stage " + stage);
             }
         }
-        check(medium.size() == 36, "Thirty-six medium models are reachable in round three");
+        check(medium.size() == 36, "Thirty-six medium models are reachable in round two");
         check(advanced.size() == 36, "Thirty-six advanced models are reachable in later rounds");
         System.out.println("Build Memory catalog: 36 simple, 36 medium, 36 advanced models");
     }
@@ -284,7 +290,7 @@ public final class BuildMemoryCheck {
 
     private static void materialSilhouettes() {
         Set<String> shapes = new HashSet<>();
-        for (int model = 90; model < BuildMemoryPattern.MODEL_COUNT; model++) {
+        for (int model = 0; model < BuildMemoryPattern.MODEL_COUNT; model++) {
             var pattern = BuildMemoryPattern.generate(4, model, new Random(0));
             String canonical = null;
             for (int turn = 0; turn < 4; turn++) {
@@ -301,7 +307,7 @@ public final class BuildMemoryCheck {
             }
             check(
                     shapes.add(canonical),
-                    "New material models have distinct silhouettes even without color: " + model);
+                    "Every model has a distinct silhouette even without color: " + model);
         }
     }
 
@@ -468,13 +474,18 @@ public final class BuildMemoryCheck {
                 "Wrong cell counts once; extra counts separately");
         UUID fast = UUID.randomUUID(), slow = UUID.randomUUID();
         Map<UUID, Long> times = Map.of(fast, 20L, slow, 40L);
-        check(
-                BuildMemoryJudging.loser(5, Map.of(fast, perfect, slow, perfect), times) == null,
-                "Perfect rounds before six eliminate nobody");
-        check(
-                slow.equals(
-                        BuildMemoryJudging.loser(6, Map.of(fast, perfect, slow, perfect), times)),
-                "Round six eliminates the slowest perfect builder");
+        for (int stage = 1; stage <= 8; stage++) {
+            var loser =
+                    BuildMemoryJudging.loser(stage, Map.of(fast, perfect, slow, perfect), times);
+            check(
+                    stage < 4 ? loser == null : slow.equals(loser),
+                    "Perfect builds eliminate the slowest player starting at round four");
+            check(
+                    fast.equals(
+                            BuildMemoryJudging.loser(
+                                    stage, Map.of(fast, wrong, slow, perfect), times)),
+                    "Mistakes take priority over speed throughout the game");
+        }
         check(
                 fast.equals(BuildMemoryJudging.loser(1, Map.of(fast, wrong, slow, missing), times)),
                 "More errors matters before speed");

@@ -76,6 +76,8 @@ public final class PillarsGame implements PresetGame, Listener {
     private final List<Ballot> casinoBallots;
     private List<String> modeIds;
     private QueueService queues;
+    private final List<PillarsSession> activeSessions = new ArrayList<>();
+    // The /pillars administration commands only target the ordinary lobby.
     private PillarsSession activeSession;
 
     public PillarsGame(JavaPlugin plugin, ConfigRegistry configs, SlimeWorldService slimeWorlds) {
@@ -115,11 +117,13 @@ public final class PillarsGame implements PresetGame, Listener {
         }
     }
 
-    void setActiveSession(PillarsSession session) {
-        this.activeSession = session;
+    void setActiveSession(PillarsSession session, boolean ranked) {
+        activeSessions.add(session);
+        if (!ranked) this.activeSession = session;
     }
 
     void clearActiveSession(PillarsSession session) {
+        activeSessions.remove(session);
         if (activeSession == session) {
             activeSession = null;
         }
@@ -264,7 +268,7 @@ public final class PillarsGame implements PresetGame, Listener {
     }
 
     private boolean inGame(Player player) {
-        return activeSession != null && activeSession.isParticipant(player);
+        return activeSessions.stream().anyMatch(session -> session.isParticipant(player));
     }
 
     /** Beds and anchors are random items here; they must not move spawns. */
@@ -280,26 +284,30 @@ public final class PillarsGame implements PresetGame, Listener {
     /** Lowest, so lucky blocks are not opened before the start either. */
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onBreakBeforeStart(BlockBreakEvent event) {
-        if (activeSession != null
-                && !activeSession.hasStarted()
-                && activeSession.playsIn(event.getBlock().getWorld())) {
+        if (activeSessions.stream()
+                .anyMatch(
+                        session ->
+                                !session.hasStarted()
+                                        && session.playsIn(event.getBlock().getWorld()))) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler(priority = EventPriority.HIGH)
     public void onRespawn(PlayerRespawnEvent event) {
-        if (inGame(event.getPlayer())) {
-            event.setRespawnLocation(activeSession.respawnPoint());
-            activeSession.onRespawn(event.getPlayer());
+        for (var session : activeSessions) {
+            if (!session.isParticipant(event.getPlayer())) continue;
+            event.setRespawnLocation(session.respawnPoint());
+            session.onRespawn(event.getPlayer());
+            return;
         }
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onEndPortalFrame(EntityChangeBlockEvent event) {
         if (event.getBlock().getType() == Material.END_PORTAL_FRAME
-                && activeSession != null
-                && activeSession.playsIn(event.getBlock().getWorld())) {
+                && activeSessions.stream()
+                        .anyMatch(session -> session.playsIn(event.getBlock().getWorld()))) {
             event.setCancelled(true);
         }
     }
@@ -307,8 +315,7 @@ public final class PillarsGame implements PresetGame, Listener {
     @EventHandler(ignoreCancelled = true)
     public void onPortalCreate(PortalCreateEvent event) {
         if (event.getReason() == PortalCreateEvent.CreateReason.FIRE
-                && activeSession != null
-                && activeSession.playsIn(event.getWorld())) {
+                && activeSessions.stream().anyMatch(session -> session.playsIn(event.getWorld()))) {
             event.setCancelled(true);
         }
     }

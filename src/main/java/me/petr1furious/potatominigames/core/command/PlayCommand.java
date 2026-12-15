@@ -11,7 +11,9 @@ import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
 
 import me.petr1furious.potatominigames.core.game.Ballot;
+import me.petr1furious.potatominigames.core.game.EndReason;
 import me.petr1furious.potatominigames.core.game.Minigame;
+import me.petr1furious.potatominigames.core.game.RankedGame;
 import me.petr1furious.potatominigames.core.lobby.LobbyService;
 import me.petr1furious.potatominigames.core.queue.QueueMenu;
 import me.petr1furious.potatominigames.core.queue.QueueService;
@@ -50,6 +52,65 @@ public final class PlayCommand {
         this.queues = queues;
         this.lobby = lobby;
         this.menu = menu;
+    }
+
+    /** Ranked matches have no manual starts, late joins or ordinary points commands. */
+    public LiteralCommandNode<CommandSourceStack> buildRanked(RankedGame game) {
+        var root =
+                Commands.literal(game.id())
+                        .executes(ctx -> run(ctx, c -> menu.open(requirePlayer(c), game)));
+        root.then(
+                Commands.literal("leave")
+                        .executes(ctx -> run(ctx, c -> leaveDuel(game, requirePlayer(c)))));
+        var stop =
+                Commands.literal("stop")
+                        .requires(
+                                source ->
+                                        source.getSender()
+                                                .hasPermission(GameCommands.ADMIN_PERMISSION))
+                        .executes(ctx -> run(ctx, c -> stopDuel(game, null)));
+        stop.then(
+                Commands.argument("player", StringArgumentType.word())
+                        .suggests(Suggest.dynamic(() -> duelPlayers(game)))
+                        .executes(
+                                ctx ->
+                                        run(
+                                                ctx,
+                                                c ->
+                                                        stopDuel(
+                                                                game,
+                                                                c.getArgument(
+                                                                        "player", String.class)))));
+        return root.then(stop).build();
+    }
+
+    private void leaveDuel(RankedGame game, Player player) throws CommandFailure {
+        if (queues.queueOf(player).filter(q -> q.game() == game).isEmpty()
+                && sessions.sessionOf(player).filter(s -> s.game() == game).isEmpty())
+            throw new CommandFailure(I18n.tr("core.queue.not_in_game_or_queue"));
+        queues.leave(player);
+    }
+
+    private List<String> duelPlayers(RankedGame game) {
+        return sessions.sessionsOf(game).stream()
+                .flatMap(match -> match.participants().onlinePlayers().stream())
+                .map(Player::getName)
+                .toList();
+    }
+
+    private void stopDuel(RankedGame game, String name) throws CommandFailure {
+        var matches = sessions.sessionsOf(game);
+        if (name == null && matches.size() > 1)
+            throw new CommandFailure(I18n.tr("core.duels.specify_player"));
+        for (var match : matches) {
+            if (name == null
+                    || match.participants().all().stream()
+                            .anyMatch(p -> p.name().equalsIgnoreCase(name))) {
+                match.stopNow(EndReason.ABORTED);
+                return;
+            }
+        }
+        throw new CommandFailure(I18n.tr("core.session.no_running"));
     }
 
     public LiteralCommandNode<CommandSourceStack> buildPlay() {
@@ -271,6 +332,14 @@ public final class PlayCommand {
                                             Optional<ActiveSession> session =
                                                     sessions.sessionOf(player);
                                             if (session.isPresent()) {
+                                                // Ranked results restore both players on the next
+                                                // tick.
+                                                if (session.get().game() instanceof RankedGame
+                                                        && session.get().isParticipant(player)) {
+                                                    lobby.preferLobbyReturn(player.getUniqueId());
+                                                    session.get().leave(player);
+                                                    return;
+                                                }
                                                 // Leaving already sends them back.
                                                 session.get().leave(player);
                                                 if (lobby.isLobby(player.getWorld())) {

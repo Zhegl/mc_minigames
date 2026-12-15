@@ -3,6 +3,7 @@ package me.petr1furious.potatominigames.core.queue;
 import me.petr1furious.potatominigames.core.command.CommandFailure;
 import me.petr1furious.potatominigames.core.game.Ballot;
 import me.petr1furious.potatominigames.core.game.Minigame;
+import me.petr1furious.potatominigames.core.game.RankedGame;
 import me.petr1furious.potatominigames.core.preset.GamePreset;
 import me.petr1furious.potatominigames.core.preset.PresetDialog;
 import me.petr1furious.potatominigames.core.preset.PresetGame;
@@ -1105,7 +1106,11 @@ public final class QueueMenu implements Listener {
                             modeLore(
                                     running.map(match -> game.experimental(match.mode()))
                                             .orElse(allExperimental));
-                    addDescription(lore, game.description(game.defaultMode()));
+                    addDescription(
+                            lore,
+                            game instanceof RankedGame
+                                    ? I18n.tr("core.duels.description")
+                                    : game.description(game.defaultMode()));
                     lore.add(Component.empty());
                     if (running.isPresent()) {
                         lore.add(
@@ -1168,7 +1173,12 @@ public final class QueueMenu implements Listener {
     }
 
     private ItemStack queueIcon(QueueService.Queue queue, Player viewer) {
-        return queueIcon(queue, viewer, queue.displayName());
+        return queueIcon(
+                queue,
+                viewer,
+                queue.game() instanceof RankedGame
+                        ? queue.game().modeTitle(queue.mode())
+                        : queue.displayName());
     }
 
     private ItemStack queueIcon(QueueService.Queue queue, Player viewer, Component title) {
@@ -1180,6 +1190,18 @@ public final class QueueMenu implements Listener {
                     meta.displayName(plain(title).decorate(TextDecoration.BOLD));
                     List<Component> lore = modeLore(queue.experimental());
                     addDescription(lore, queue.game().description(queue.mode()));
+                    if (queue.game() instanceof RankedGame ranked) {
+                        var record = ranked.ratings().get(queue.mode(), viewer.getUniqueId());
+                        lore.add(plain(I18n.tr("core.duels.rating", record.elo())));
+                        lore.add(
+                                plain(
+                                        I18n.tr(
+                                                "core.duels.stats",
+                                                record.wins(),
+                                                record.draws(),
+                                                record.losses())));
+                        lore.add(plain(I18n.tr("core.duels.warning")));
+                    }
                     if (queue.lineup != null)
                         addDescription(
                                 lore,
@@ -1461,6 +1483,10 @@ public final class QueueMenu implements Listener {
     }
 
     private static void queueStatus(List<Component> lore, QueueService.Queue queue) {
+        if (queue.game() instanceof RankedGame) {
+            lore.add(plain(I18n.tr("core.duels.waiting", queue.size()).color(NamedTextColor.GRAY)));
+            return;
+        }
         lore.add(
                 plain(
                         I18n.tr(

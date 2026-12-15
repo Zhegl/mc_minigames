@@ -6,11 +6,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
-/** Continuous arena coordinates, with (0, 0) at the centre of the middle floor block. */
+/** Continuous world coordinates. Four floor blocks meet at the origin. */
 final class HotlineRound {
     private static final int DUEL_EDGE = 12;
+    private static final int CELL_SIZE = 2;
+    private static final double START_SPEED = 3.75;
+    private static final double MAX_SPEED = 8;
     static final int TARGET = 3;
     static final int DASHES = 2;
+    static final int RECHARGE_SECONDS = 12;
     private static final double RADIUS = .25;
     private static final double TRAIL_HIT = RADIUS + 1.0 / 16;
     private final double limit;
@@ -34,8 +38,8 @@ final class HotlineRound {
     private static final class Rider {
         final List<Point> path = new ArrayList<>();
         double yaw;
-        int fuel = DASHES, boostTicks;
-        boolean lookingDown, out;
+        int fuel = DASHES, boostTicks, rechargeTicks;
+        boolean out;
 
         Rider(Point spawn) {
             path.add(spawn);
@@ -44,6 +48,15 @@ final class HotlineRound {
 
         Point head() {
             return path.getLast();
+        }
+
+        void tickCharge() {
+            if (rechargeTicks == 0) return;
+            rechargeTicks--;
+            if (rechargeTicks == 0) {
+                fuel++;
+                if (fuel < DASHES) rechargeTicks = RECHARGE_SECONDS * 20;
+            }
         }
 
         Point next(double speed) {
@@ -86,19 +99,25 @@ final class HotlineRound {
     private Result result = Result.RUNNING;
     private long ticks;
 
-    static int edge(int count) {
+    private static int layoutRadius(int count) {
         return Math.max(DUEL_EDGE, Math.max(count, (int) Math.ceil(6 * Math.sqrt(count))));
+    }
+
+    // The layout is symmetric around its central cell. Each cell covers 2x2 floor blocks.
+    static int halfSize(int count) {
+        return layoutRadius(count) * CELL_SIZE + CELL_SIZE / 2;
     }
 
     HotlineRound(Random random, int[] sides) {
         this.sides = sides.clone();
         int count = sides.length;
-        int edge = edge(count);
-        limit = edge + .5 - RADIUS;
+        int edge = layoutRadius(count);
+        int spawnRadius = (edge - 3) * CELL_SIZE;
+        limit = halfSize(count) - RADIUS;
         riders = new Rider[count];
         if (count == 2) {
-            riders[0] = new Rider(new Point(0, 9));
-            riders[1] = new Rider(new Point(0, -9));
+            riders[0] = new Rider(new Point(0, spawnRadius));
+            riders[1] = new Rider(new Point(0, -spawnRadius));
             for (int z : new int[] {-7, 0, 7}) {
                 int x = random.nextInt(4, 10), gateZ = z + random.nextInt(-1, 2);
                 boolean horizontal = random.nextBoolean();
@@ -118,8 +137,8 @@ final class HotlineRound {
                 riders[i] =
                         new Rider(
                                 new Point(
-                                        (edge - 3) * Math.sin(angle),
-                                        (edge - 3) * Math.cos(angle)));
+                                        spawnRadius * Math.sin(angle),
+                                        spawnRadius * Math.cos(angle)));
             }
         }
         // Keep a clear corridor to the centre for each rider, on every randomized map.
@@ -135,20 +154,27 @@ final class HotlineRound {
     }
 
     private boolean clear(int x, int z, int dx, int dz) {
-        var buffer = new Rectangle2D.Double(x - 1.5, z - 1.5, dx + 3, dz + 3);
+        var buffer =
+                new Rectangle2D.Double(
+                        (x - 1.5) * CELL_SIZE,
+                        (z - 1.5) * CELL_SIZE,
+                        (dx + 3) * CELL_SIZE,
+                        (dz + 3) * CELL_SIZE);
         for (var gate : gates) if (buffer.intersects(gate)) return false;
         for (var rider : riders)
             if (buffer.intersectsLine(0, 0, rider.head().x, rider.head().z)) return false;
         return true;
     }
 
-    private void addGate(int x, int z, int width, int depth) {
+    private void addGate(int cellX, int cellZ, int cellsWide, int cellsDeep) {
+        int x = cellX * CELL_SIZE - CELL_SIZE / 2, z = cellZ * CELL_SIZE - CELL_SIZE / 2;
+        int width = cellsWide * CELL_SIZE, depth = cellsDeep * CELL_SIZE;
         for (int i = x; i < x + width; i++)
             for (int j = z; j < z + depth; j++) obstacles.add(new Block(i, j));
         // Expand once for swept collisions.
         gates.add(
                 new Rectangle2D.Double(
-                        x - .5 - RADIUS, z - .5 - RADIUS, width + 2 * RADIUS, depth + 2 * RADIUS));
+                        x - RADIUS, z - RADIUS, width + 2 * RADIUS, depth + 2 * RADIUS));
     }
 
     List<Block> obstacles() {
@@ -175,19 +201,30 @@ final class HotlineRound {
         return riders[rider].fuel;
     }
 
-    static int ticksPerBlock(long ticks) {
-        return ticks < 200 ? 8 : ticks < 400 ? 6 : 4;
+    static int pace(long ticks) {
+        return ticks < 200 ? 1 : ticks < 400 ? 2 : 3;
     }
 
-    boolean aim(int index, float yaw, float pitch) {
+    static double speed(long ticks) {
+        double step = (MAX_SPEED - START_SPEED) / 2;
+        return (START_SPEED + (pace(ticks) - 1) * step) / 20;
+    }
+
+    void aim(int index, float yaw) {
         Rider rider = riders[index];
-        if (result != Result.RUNNING || rider.out) return false;
-        rider.yaw = Math.toRadians(yaw % 360);
-        if (pitch <= 40) rider.lookingDown = false;
-        if (pitch < 65 || rider.lookingDown) return false;
-        rider.lookingDown = true;
-        if (rider.boostTicks > 0 || rider.fuel == 0) return false;
-        rider.boostTicks = ticksPerBlock(ticks);
+        if (result == Result.RUNNING && !rider.out) rider.yaw = Math.toRadians(yaw % 360);
+    }
+
+    int rechargeSeconds(int index) {
+        return (riders[index].rechargeTicks + 19) / 20;
+    }
+
+    boolean dash(int index) {
+        Rider rider = riders[index];
+        if (result != Result.RUNNING || rider.out || rider.boostTicks > 0 || rider.fuel == 0)
+            return false;
+        if (rider.fuel == DASHES) rider.rechargeTicks = RECHARGE_SECONDS * 20;
+        rider.boostTicks = 10 - 2 * pace(ticks);
         rider.fuel--;
         return true;
     }
@@ -221,7 +258,7 @@ final class HotlineRound {
 
     Result step() {
         if (result != Result.RUNNING) return result;
-        double speed = 1.0 / ticksPerBlock(ticks++);
+        double speed = speed(ticks++);
         Point[] next = new Point[riders.length];
         for (int i = 0; i < riders.length; i++) if (!riders[i].out) next[i] = riders[i].next(speed);
 
@@ -244,6 +281,7 @@ final class HotlineRound {
         boolean contested = false;
         for (int i = 0; i < riders.length; i++) {
             if (riders[i].out) continue;
+            riders[i].tickCharge();
             riders[i].path.add(next[i]);
             if (survivor >= 0 && survivor != sides[i]) contested = true;
             survivor = sides[i];

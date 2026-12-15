@@ -8,10 +8,12 @@ import me.petr1furious.potatominigames.core.command.PmCommand;
 import me.petr1furious.potatominigames.core.config.ConfigRegistry;
 import me.petr1furious.potatominigames.core.game.EndReason;
 import me.petr1furious.potatominigames.core.game.Minigame;
+import me.petr1furious.potatominigames.core.game.RankedGame;
 import me.petr1furious.potatominigames.core.lobby.LobbyService;
 import me.petr1furious.potatominigames.core.player.PlayerStateService;
 import me.petr1furious.potatominigames.core.queue.QueueMenu;
 import me.petr1furious.potatominigames.core.queue.QueueService;
+import me.petr1furious.potatominigames.core.score.DuelRatings;
 import me.petr1furious.potatominigames.core.score.PointsService;
 import me.petr1furious.potatominigames.core.session.GameplayListener;
 import me.petr1furious.potatominigames.core.session.SessionManager;
@@ -37,6 +39,7 @@ import me.petr1furious.potatominigames.games.bingo.BingoGame;
 import me.petr1furious.potatominigames.games.chase.ChaseGame;
 import me.petr1furious.potatominigames.games.clash.ClashGame;
 import me.petr1furious.potatominigames.games.cs.CsGame;
+import me.petr1furious.potatominigames.games.duels.DuelsGame;
 import me.petr1furious.potatominigames.games.dummy.DummyGame;
 import me.petr1furious.potatominigames.games.duo.DuoGame;
 import me.petr1furious.potatominigames.games.finals.FinalsGame;
@@ -117,6 +120,10 @@ public final class PotatoMinigamesPlugin extends JavaPlugin {
         PartyGame party = new PartyGame(this, configs);
         sessions.registerGame(party);
         sessions.registerGame(new DuoGame(configs));
+        sessions.registerGame(
+                new DuelsGame(
+                        sessions,
+                        new DuelRatings(getDataFolder().toPath().resolve("data/duels.yml"))));
         sessions.registerGame(new RoundsGame(configs));
         FinalsGame finals = new FinalsGame(this, configs);
         sessions.registerGame(finals);
@@ -154,7 +161,9 @@ public final class PotatoMinigamesPlugin extends JavaPlugin {
                             for (Minigame game : sessions.games()) {
                                 event.registrar()
                                         .register(
-                                                gameCommands.buildGameRoot(game),
+                                                game instanceof RankedGame ranked
+                                                        ? playCommand.buildRanked(ranked)
+                                                        : gameCommands.buildGameRoot(game),
                                                 "Potato Minigames: " + game.id());
                             }
                         });

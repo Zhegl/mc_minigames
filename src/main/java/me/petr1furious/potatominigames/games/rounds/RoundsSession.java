@@ -3,6 +3,7 @@ package me.petr1furious.potatominigames.games.rounds;
 import me.petr1furious.potatominigames.core.command.CommandFailure;
 import me.petr1furious.potatominigames.core.game.EndReason;
 import me.petr1furious.potatominigames.core.game.GameSession;
+import me.petr1furious.potatominigames.core.game.RankedGame;
 import me.petr1furious.potatominigames.core.game.SessionServices;
 import me.petr1furious.potatominigames.core.player.Participant;
 import me.petr1furious.potatominigames.core.text.TimeFormat;
@@ -229,7 +230,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         }
         owner.started(this, rosterIds);
 
-        world = services.worlds().createVoid("rounds");
+        world = services.worlds().createVoid("rounds_" + UUID.randomUUID());
         services.arena().applyStandardGameRules(world);
         world.setDifficulty(Difficulty.NORMAL);
         world.setTime(6000);
@@ -756,7 +757,9 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         arena.clearAllPlacedBlocks();
         clearRoundEntities();
         cancelTrackedTasks();
-        updateHud();
+        // The final result is already public. Disconnects during the intermission cannot change it.
+        if (finalRound && services.session().game() instanceof RankedGame) finishMatch();
+        else updateHud();
     }
 
     private void finishMatch() {
@@ -817,7 +820,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                     1.0f);
         }
 
-        services.session().endGame(EndReason.FINISHED);
+        services.session().finishGame(ranked.isEmpty() || tiedTop ? null : ranked.getFirst());
     }
 
     // ── Combat Tick ───────────────────────────────────────────────────────────
