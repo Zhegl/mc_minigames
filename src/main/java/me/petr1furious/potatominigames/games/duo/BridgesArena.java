@@ -97,6 +97,12 @@ final class BridgesArena {
             if (x == 0) return Material.WHITE_WOOL;
             return x < 0 ? Material.RED_WOOL : Material.BLUE_WOOL;
         }
+        if (layout == Layout.CROSSROADS) {
+            if (x == 0 && z == 0) return Material.SEA_LANTERN;
+            if (d + lane <= 3) return Material.POLISHED_BLACKSTONE;
+            if (lane == 0) return Material.SMOOTH_QUARTZ;
+            return x * z > 0 ? Material.PRISMARINE_BRICKS : Material.CUT_COPPER;
+        }
         if (x == 0)
             return layout == Layout.CALDERA ? Material.OCHRE_FROGLIGHT : Material.SEA_LANTERN;
         return switch (layout) {
@@ -116,12 +122,6 @@ final class BridgesArena {
                             : ((d + 4) / 8 + (lane + 2) / 5) % 2 == 0
                                     ? Material.CYAN_TERRACOTTA
                                     : Material.YELLOW_TERRACOTTA;
-            case DOCKS ->
-                    y > 0
-                            ? (y == 2 ? Material.STRIPPED_SPRUCE_WOOD : Material.DARK_OAK_PLANKS)
-                            : lane == 6 || d % 6 == 0
-                                    ? Material.STRIPPED_OAK_WOOD
-                                    : Material.SPRUCE_PLANKS;
             default -> d % 4 == 0 ? Material.POLISHED_ANDESITE : Material.SMOOTH_QUARTZ;
         };
     }

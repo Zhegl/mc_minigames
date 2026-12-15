@@ -51,7 +51,7 @@ public final class BridgesCheck {
                         && !Layout.VIADUCT.solid(0, 2, 0),
                 "Viaduct has headroom below the crossing");
         require(!Layout.MOSAIC.deck(4, 0) && Layout.MOSAIC.deck(4, -5), "Side crossing");
-        require(Layout.DOCKS.solid(3, 2, 1) && Layout.DOCKS.solid(3, 0, 6), "Crates and piers");
+        checkCrossroads();
         require(Layout.STRAIT.buildable(EDGE, FLOOR + 4, -9), "Last legal ledge");
         require(Layout.STRAIT.buildable(-EDGE, FLOOR - 1, 9), "Recovery under the deck");
         require(
@@ -93,6 +93,31 @@ public final class BridgesCheck {
         require(
                 match.won() && match.leader() == 0 && match.goals(1) == 4,
                 "Final score locked at five");
+    }
+
+    private static void checkCrossroads() {
+        Layout map = Layout.CROSSROADS;
+        for (int x = -EDGE; x <= EDGE; x++) {
+            require(map.solid(x, 0, 0), "Continuous centre lane");
+            for (int z = -7; z <= 7; z++) {
+                if (Math.abs(x) == EDGE)
+                    require(
+                            map.deck(x, z) == (z == 0 || Math.abs(z) == 5),
+                            "Three entrances per base");
+                if (Math.abs(x) > 3 && Math.abs(z) == 1)
+                    require(!map.deck(x, z), "Lanes stay separate outside the junction");
+            }
+        }
+        for (int side : new int[] {-1, 1}) {
+            for (int flank : new int[] {-1, 1}) {
+                int lane = 5;
+                for (int d = EDGE; d >= 1; d--) {
+                    require(map.solid(side * d, 0, flank * lane), "No gaps on diagonal");
+                    while (lane > 0 && map.solid(side * d, 0, flank * (lane - 1))) lane--;
+                }
+                require(lane == 0, "Each diagonal reaches the middle");
+            }
+        }
     }
 
     private static Set<Tile> checkRoute(Layout layout) {

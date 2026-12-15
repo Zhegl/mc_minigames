@@ -17,7 +17,10 @@ enum RoundsMode {
     final Material icon;
     final int minPlayers;
     final int maxPlayers;
-    final int totalRounds;
+
+    /** Points to win in Duel, number of rounds in all other modes. */
+    final int matchTarget;
+
     final int starterWeaponPicks;
     final int starterPerkPicks;
     final int betweenRoundPicks;
@@ -29,7 +32,7 @@ enum RoundsMode {
             Material icon,
             int minPlayers,
             int maxPlayers,
-            int totalRounds,
+            int matchTarget,
             int starterWeaponPicks,
             int starterPerkPicks,
             int betweenRoundPicks,
@@ -39,7 +42,7 @@ enum RoundsMode {
         this.icon = icon;
         this.minPlayers = minPlayers;
         this.maxPlayers = maxPlayers;
-        this.totalRounds = totalRounds;
+        this.matchTarget = matchTarget;
         this.starterWeaponPicks = starterWeaponPicks;
         this.starterPerkPicks = starterPerkPicks;
         this.betweenRoundPicks = betweenRoundPicks;
