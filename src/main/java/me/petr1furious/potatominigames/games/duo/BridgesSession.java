@@ -29,6 +29,7 @@ final class BridgesSession extends DuoSession {
     private final BridgesRound match = new BridgesRound();
     private BridgesArena arena;
     private BridgesRound.Layout layout;
+    private boolean persistent;
     private List<UUID> runners;
     private long restartAt;
 
@@ -41,6 +42,7 @@ final class BridgesSession extends DuoSession {
         runners = List.copyOf(names.keySet());
         world.setGameRule(GameRules.PVP, true);
         arena = new BridgesArena(world);
+        persistent = "persistent".equals(services.option("variant"));
         var layouts = BridgesRound.Layout.values();
         layout = layouts[random.nextInt(layouts.length)];
         arena.reset(layout);
@@ -72,7 +74,9 @@ final class BridgesSession extends DuoSession {
 
     @Override
     Component instructions() {
-        return I18n.tr("duo.bridges.rules", BridgesRound.TARGET);
+        return I18n.tr("duo.bridges.rules", BridgesRound.TARGET)
+                .append(Component.space())
+                .append(I18n.tr(persistent ? "duo.bridges.persistent" : "duo.bridges.classic"));
     }
 
     private int side(Player player) {
@@ -143,8 +147,10 @@ final class BridgesSession extends DuoSession {
             freezeMovement(runner);
             runner.playSound(runner.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, .8f, 1.2f);
         }
-        layout = layout.next(random);
-        arena.reset(layout);
+        if (!persistent) {
+            layout = layout.next(random);
+            arena.reset(layout);
+        }
         announceTitle(goal, scoreLine(), 2);
     }
 
@@ -219,8 +225,14 @@ final class BridgesSession extends DuoSession {
 
     @Override
     List<Component> sidebarLines(Player player, Component line) {
-        if (side(player) < 0) return List.of(scoreLine(), line);
+        var map = I18n.tr("duo.bridges.map." + layout.name().toLowerCase(java.util.Locale.ROOT));
+        var board =
+                I18n.tr(
+                        persistent ? "duo.bridges.board_persistent" : "duo.bridges.board_classic",
+                        map);
+        if (side(player) < 0) return List.of(scoreLine(), board, line);
         return List.of(
+                board,
                 side(player) == 0 ? I18n.tr("duo.bridges.blue") : I18n.tr("duo.bridges.red"),
                 I18n.tr("duo.bridges.target", BridgesRound.TARGET),
                 line,

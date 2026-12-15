@@ -92,6 +92,8 @@ public final class PartyMenuMockCheck {
                                 && queue.maxPlayers() == 2
                                 && queue.teamColors().isEmpty(),
                         "Fixed ranked roster " + mode);
+                if (mode.equals("bridges"))
+                    check(queue.ballots().isEmpty(), "Ranked Bridges always uses Classic");
                 queues.leave(player);
             }
             menu.open(player);
@@ -145,6 +147,20 @@ public final class PartyMenuMockCheck {
                 click(menu, player, arcade.first(duo.icon(mode)));
                 var picker = player.getOpenInventory().getTopInventory();
                 var queue = queues.queueOf(player).orElseThrow();
+                if (mode.equals("bridges")) {
+                    check(
+                            picker.contains(Material.SMOOTH_QUARTZ)
+                                    && picker.contains(Material.BRICKS),
+                            "Bridges variant vote");
+                    check(
+                            queue.decide(queue.ballot("variant")).equals("classic"),
+                            "Classic without votes");
+                    click(menu, player, picker.first(Material.BRICKS));
+                    check(
+                            queue.decide(queue.ballot("variant")).equals("persistent"),
+                            "Persistent picked");
+                    picker = player.getOpenInventory().getTopInventory();
+                }
                 check(
                         queue.mode().equals(mode)
                                 && picker.contains(Material.RED_WOOL)
@@ -152,6 +168,16 @@ public final class PartyMenuMockCheck {
                         "Direct team picker");
                 queues.join(second, queue);
                 queues.join(third, queue);
+                if (mode.equals("bridges")) {
+                    queues.pick(second, "variant", "classic");
+                    check(
+                            queue.decide(queue.ballot("variant")).equals("classic"),
+                            "Tie keeps classic");
+                    queues.pick(third, "variant", "persistent");
+                    check(
+                            queue.decide(queue.ballot("variant")).equals("persistent"),
+                            "Majority picks persistent");
+                }
                 boolean pair = List.of("kitchen", "mechanic").contains(mode);
                 check(queue.lineup.slot(second.getUniqueId()) == (pair ? 0 : 1), "Default pick");
                 check(

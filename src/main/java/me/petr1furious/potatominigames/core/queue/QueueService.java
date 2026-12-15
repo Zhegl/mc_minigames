@@ -833,6 +833,13 @@ public final class QueueService implements Listener {
             }
             return;
         }
+        Map<String, String> options = new LinkedHashMap<>();
+        for (Ballot ballot : queue.ballots()) {
+            String winner = queue.decide(ballot);
+            if (winner != null) {
+                options.put(ballot.key(), winner);
+            }
+        }
         if (queue.lineup != null) {
             // The start listener removes participants and transfers incomplete pairs to spectators.
             // Leave the queue intact on a failed start.
@@ -843,7 +850,7 @@ public final class QueueService implements Listener {
                         members,
                         Map.of(),
                         true,
-                        Map.of(),
+                        options,
                         queue.lineup,
                         max);
             } catch (CommandFailure failure) {
@@ -859,13 +866,6 @@ public final class QueueService implements Listener {
             TeamColor pick = queue.teamPicks.get(player.getUniqueId());
             if (pick != null) {
                 picks.put(player.getUniqueId(), pick);
-            }
-        }
-        Map<String, String> options = new LinkedHashMap<>();
-        for (Ballot ballot : queue.ballots()) {
-            String winner = queue.decide(ballot);
-            if (winner != null) {
-                options.put(ballot.key(), winner);
             }
         }
         Map<String, Map<UUID, String>> ballotVotes = new LinkedHashMap<>();

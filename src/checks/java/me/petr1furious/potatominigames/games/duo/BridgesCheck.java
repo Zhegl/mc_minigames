@@ -8,15 +8,26 @@ import java.util.Random;
 import java.util.Set;
 
 public final class BridgesCheck {
-    private record Tile(int x, int z) {}
+    private record Tile(int x, int y, int z) {}
 
     public static void main(String[] args) {
         Random random = new Random(73);
+        Set<Set<Tile>> maps = new HashSet<>();
         for (Layout layout : Layout.values()) {
             for (int i = 0; i < 100; i++)
                 require(layout.next(random) != layout, "After a goal the span must change.");
-            checkRoute(layout);
+            require(maps.add(checkRoute(layout)), layout + " duplicates another map");
         }
+        require(maps.size() >= 7, "Seven distinct layouts");
+        require(!Layout.CALDERA.deck(0, 0), "Open crater");
+        require(
+                Layout.VIADUCT.solid(0, 0, 0)
+                        && Layout.VIADUCT.solid(0, 3, 0)
+                        && !Layout.VIADUCT.solid(0, 1, 0)
+                        && !Layout.VIADUCT.solid(0, 2, 0),
+                "Viaduct has headroom below the crossing");
+        require(!Layout.MOSAIC.deck(4, 0) && Layout.MOSAIC.deck(4, -5), "Side crossing");
+        require(Layout.DOCKS.solid(3, 2, 1) && Layout.DOCKS.solid(3, 0, 6), "Crates and piers");
         require(buildable(EDGE, FLOOR + 4, -9), "Last legal ledge");
         require(buildable(-EDGE, FLOOR - 1, 9), "Recovery under the deck");
         require(
@@ -59,24 +70,35 @@ public final class BridgesCheck {
                 "Final score locked at five");
     }
 
-    private static void checkRoute(Layout layout) {
+    private static Set<Tile> checkRoute(Layout layout) {
         var pending = new ArrayDeque<Tile>();
-        Set<Tile> visited = new HashSet<>();
+        Set<Tile> blocks = new HashSet<>();
+        Set<Tile> walkable = new HashSet<>();
         for (int x = -EDGE; x <= EDGE; x++) {
-            for (int z = -9; z <= 9; z++) {
-                require(layout.deck(x, z) == layout.deck(-x, -z), "Rotational fairness");
-                if (x == -EDGE && layout.deck(x, z)) pending.add(new Tile(x, z));
+            for (int z = -7; z <= 7; z++) {
+                for (int y = 0; y <= 3; y++) {
+                    boolean solid = layout.solid(x, y, z);
+                    require(solid == layout.solid(-x, y, -z), layout + " rotational fairness");
+                    if (!solid) continue;
+                    Tile tile = new Tile(x, y, z);
+                    blocks.add(tile);
+                    if (layout.solid(x, y + 1, z) || layout.solid(x, y + 2, z)) continue;
+                    walkable.add(tile);
+                    if (x == -EDGE && y == 0 && Math.abs(z) <= 6) pending.add(tile);
+                }
             }
         }
         while (!pending.isEmpty()) {
             Tile tile = pending.remove();
+            if (!walkable.remove(tile)) continue;
             int x = tile.x, z = tile.z;
-            if (!layout.deck(x, z) || !visited.add(tile)) continue;
-            if (x == EDGE) return;
-            pending.add(new Tile(x + 1, z));
-            pending.add(new Tile(x - 1, z));
-            pending.add(new Tile(x, z + 1));
-            pending.add(new Tile(x, z - 1));
+            if (x == EDGE && tile.y == 0 && Math.abs(z) <= 6) return blocks;
+            for (int y = tile.y - 1; y <= tile.y + 1; y++) {
+                pending.add(new Tile(x + 1, y, z));
+                pending.add(new Tile(x - 1, y, z));
+                pending.add(new Tile(x, y, z + 1));
+                pending.add(new Tile(x, y, z - 1));
+            }
         }
         throw new AssertionError(layout + " has no walkable path without wool");
     }

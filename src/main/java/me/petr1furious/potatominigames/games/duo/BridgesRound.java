@@ -12,7 +12,11 @@ final class BridgesRound {
     enum Layout {
         STRAIT,
         FORK,
-        WEAVE;
+        WEAVE,
+        CALDERA,
+        VIADUCT,
+        MOSAIC,
+        DOCKS;
 
         Layout next(Random random) {
             return values()[
@@ -37,7 +41,39 @@ final class BridgesRound {
                         Math.abs(z - Math.clamp((d - 4), 0, 4) * Integer.signum(x)) <= 1
                                 || (d <= 1 && lane <= 4)
                                 || (d == 12 && lane <= 5);
+                case CALDERA ->
+                        (d >= 8 && lane <= 1)
+                                || (d <= 8
+                                        && d + lane <= 11
+                                        && (d >= 6 || lane >= 5 || d + lane >= 8));
+                case VIADUCT -> lane <= 1 || lane == 5 || (lane <= 5 && (d <= 1 || d >= 13));
+                case MOSAIC -> {
+                    // Nine islands between two broad landings. A direct sprint needs wool.
+                    int offset = Math.min(d % 8, 8 - d % 8);
+                    int crossing = Integer.signum(x) * (d < 8 ? -5 : 5);
+                    yield (offset <= 2 && (lane <= 1 || Math.abs(lane - 5) <= 1))
+                            || (offset == 0 && lane <= 5)
+                            || z == crossing;
+                }
+                case DOCKS -> lane <= 3 || (d <= 12 && lane == 6) || (d % 6 == 0 && lane <= 6);
             };
+        }
+
+        // Heights are relative to the base floor. The viaduct has a walkable underpass.
+        boolean solid(int x, int y, int z) {
+            if (y < 0 || y > 3 || !deck(x, z)) return false;
+            int d = Math.abs(x), lane = Math.abs(z);
+            if (this == VIADUCT && lane <= 1) {
+                int height = Math.clamp(12 - d, 0, 3);
+                return y == height || (y == 0 && d <= 1);
+            }
+            if (this == DOCKS && y > 0) {
+                int side = z * Integer.signum(x);
+                return y <= 2
+                        && ((d >= 3 && d <= 4 && side >= 0 && side <= 2)
+                                || (d >= 9 && d <= 10 && side <= 0 && side >= -2));
+            }
+            return y == 0;
         }
     }
 

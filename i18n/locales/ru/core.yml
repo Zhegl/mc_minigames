@@ -317,6 +317,8 @@ preset.reserved: "Имя <arg:0> зарезервировано."
 preset.not_enough: "Нужно не менее <arg:0> свободных игроков."
 
 ballot.variant: "Вариант"
+ballot.variant.classic: "Классика • новая карта после гола"
+ballot.variant.persistent: "Persistent • карта и шерсть сохраняются"
 ballot.variant.party: "Вечеринка"
 ballot.variant.rave: "Рейв"
 ballot.variant.casino_lucky: "Удачное"
