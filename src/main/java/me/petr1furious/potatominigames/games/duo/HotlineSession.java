@@ -21,6 +21,10 @@ import org.bukkit.entity.Interaction;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.entity.EntityDismountEvent;
+import org.bukkit.event.player.PlayerInteractEntityEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.ItemStack;
 import org.joml.Matrix4f;
 
 import java.util.ArrayList;
@@ -31,6 +35,7 @@ final class HotlineSession extends DuoSession {
     private static final int FLOOR = 80;
     private int edge;
     private int[] scores;
+    private int[] shownCharges;
     private int[] teams;
     private Interaction[] seats = new Interaction[0];
     private final List<BlockDisplay> displays = new ArrayList<>();
@@ -48,13 +53,15 @@ final class HotlineSession extends DuoSession {
     void buildArena() {
         riders = List.copyOf(names.keySet());
         teams = sides();
-        edge = edge(riders.size());
+        edge = halfSize(riders.size());
+        keepDisplaysLoaded(0, edge, edge);
         scores = new int[teamCount()];
         seats = new Interaction[riders.size()];
+        shownCharges = new int[riders.size()];
         trails = new Trail[riders.size()];
-        for (int x = -edge - 1; x <= edge + 1; x++)
-            for (int z = -edge - 1; z <= edge + 1; z++) {
-                boolean border = Math.abs(x) > edge || Math.abs(z) > edge;
+        for (int x = -edge - 1; x <= edge; x++)
+            for (int z = -edge - 1; z <= edge; z++) {
+                boolean border = x == -edge - 1 || x == edge || z == -edge - 1 || z == edge;
                 world.getBlockAt(x, FLOOR, z)
                         .setType(
                                 border ? Material.POLISHED_BLACKSTONE : Material.BLACK_CONCRETE,
@@ -99,7 +106,7 @@ final class HotlineSession extends DuoSession {
     }
 
     private Location at(Point point, double height) {
-        return new Location(world, point.x() + .5, FLOOR + height, point.z() + .5);
+        return new Location(world, point.x(), FLOOR + height, point.z());
     }
 
     private BlockDisplay display(Point point, Material type) {
@@ -125,7 +132,7 @@ final class HotlineSession extends DuoSession {
     static Matrix4f paneTransform(Point a, Point b) {
         return new Matrix4f()
                 .rotateY((float) Math.atan2(a.z() - b.z(), b.x() - a.x()))
-                .scale((float) a.distance(b), 2, 1)
+                .scale((float) a.distance(b), 1, 1)
                 .translate(0, 0, -.5f);
     }
 
@@ -200,12 +207,67 @@ final class HotlineSession extends DuoSession {
 
     @Override
     Location viewpoint() {
-        return new Location(world, .5, FLOOR + edge, edge + 3.5, 180, 35);
+        return new Location(world, 0, FLOOR + edge, edge + 3, 180, 35);
     }
 
     @Override
     double outHeight() {
         return FLOOR - 4;
+    }
+
+    @Override
+    void preparePlayer(Player player) {
+        showCharges(player, riders.indexOf(player.getUniqueId()));
+        player.getInventory().setHeldItemSlot(0);
+    }
+
+    private void showCharges(Player player, int rider) {
+        int charges = heat.fuel(rider);
+        shownCharges[rider] = charges;
+        ItemStack item =
+                charges == 0
+                        ? new ItemStack(Material.GRAY_DYE)
+                        : new ItemStack(Material.FEATHER, charges);
+        item.editMeta(
+                meta ->
+                        meta.displayName(
+                                I18n.tr(
+                                        charges == 0
+                                                ? "duo.hotline.empty"
+                                                : "duo.hotline.feather")));
+        player.getInventory().setItem(0, I18n.item(item, player));
+    }
+
+    @Override
+    public void onPlayerInteract(PlayerInteractEvent event) {
+        event.setCancelled(true);
+        if (event.getAction().isRightClick()) tryDash(event.getPlayer(), event.getHand());
+    }
+
+    @Override
+    public void onPlayerInteractEntity(PlayerInteractEntityEvent event) {
+        event.setCancelled(true);
+        tryDash(event.getPlayer(), event.getHand());
+    }
+
+    private void tryDash(Player player, EquipmentSlot hand) {
+        if (hand != EquipmentSlot.HAND
+                || !playing()
+                || elapsed() < start
+                || !alive(player)
+                || player.getInventory().getHeldItemSlot() != 0
+                || player.getInventory().getItemInMainHand().getType() != Material.FEATHER) return;
+        int rider = riders.indexOf(player.getUniqueId());
+        if (!heat.dash(rider)) return;
+        showCharges(player, rider);
+        player.sendActionBar(dashStatus(rider));
+        player.playSound(player.getLocation(), Sound.ENTITY_FIREWORK_ROCKET_LAUNCH, .45f, 1.7f);
+    }
+
+    private Component dashStatus(int rider) {
+        var status = I18n.tr("duo.hotline.help", label(rider), heat.fuel(rider), DASHES);
+        int seconds = heat.rechargeSeconds(rider);
+        return seconds == 0 ? status : status.append(I18n.tr("duo.hotline.recharge", seconds));
     }
 
     @Override
@@ -219,7 +281,10 @@ final class HotlineSession extends DuoSession {
             int i = riders.indexOf(player.getUniqueId());
             unmount(i);
             Location at = spawn(i, riders.size());
-            if (restart) teleport(player, at);
+            if (restart) {
+                preparePlayer(player);
+                teleport(player, at);
+            }
             seats[i] =
                     world.spawn(
                             at.add(0, .6, 0),
@@ -261,6 +326,7 @@ final class HotlineSession extends DuoSession {
     void cleanup() {
         for (int i = 0; i < seats.length; i++) unmount(i);
         clearDisplays();
+        world.removePluginChunkTickets(services.plugin());
     }
 
     @Override
@@ -270,7 +336,7 @@ final class HotlineSession extends DuoSession {
 
     @Override
     Component instructions() {
-        return I18n.tr("duo.hotline.instructions", TARGET, DASHES);
+        return I18n.tr("duo.hotline.instructions", TARGET, DASHES, RECHARGE_SECONDS);
     }
 
     @Override
@@ -282,21 +348,12 @@ final class HotlineSession extends DuoSession {
         var players = alivePlayers();
         for (Player p : players) {
             int rider = riders.indexOf(p.getUniqueId());
-            if (elapsed >= start && !heat.out(rider)) {
-                var eye = p.getLocation();
-                if (heat.aim(rider, eye.getYaw(), eye.getPitch()))
-                    p.playSound(eye, Sound.ENTITY_FIREWORK_ROCKET_LAUNCH, .45f, 1.7f);
-            }
+            if (elapsed >= start && !heat.out(rider)) heat.aim(rider, p.getLocation().getYaw());
             if (elapsed % 10 == 0) {
                 p.sendActionBar(
                         elapsed < start
                                 ? I18n.tr("duo.hotline.restart", (start - elapsed + 19) / 20)
-                                : heat.out(rider)
-                                        ? I18n.tr("duo.hotline.out")
-                                        : I18n.tr(
-                                                "duo.hotline.help",
-                                                label(rider),
-                                                heat.fuel(rider)));
+                                : heat.out(rider) ? I18n.tr("duo.hotline.out") : dashStatus(rider));
             }
             if (elapsed == start || elapsed == start + 200 || elapsed == start + 400)
                 p.playSound(
@@ -313,6 +370,10 @@ final class HotlineSession extends DuoSession {
             int i = riders.indexOf(p.getUniqueId());
             if (previous[i] == null) continue;
             if (!heat.out(i)) {
+                if (shownCharges[i] != heat.fuel(i)) {
+                    showCharges(p, i);
+                    p.sendActionBar(dashStatus(i));
+                }
                 trails[i].ride(previous[i]);
                 continue;
             }
@@ -362,7 +423,7 @@ final class HotlineSession extends DuoSession {
         var lines = new ArrayList<Component>();
         lines.add(line);
         lines.add(I18n.tr("duo.hotline.target", TARGET));
-        lines.add(I18n.tr("duo.hotline.pace", 5 - ticksPerBlock(elapsed() - start) / 2));
+        lines.add(I18n.tr("duo.hotline.pace", pace(elapsed() - start)));
         if (rider >= 0) {
             lines.add(I18n.tr("duo.hotline.mine", label(rider), scores[teams[rider]]));
             lines.add(I18n.tr("duo.hotline.steer"));
