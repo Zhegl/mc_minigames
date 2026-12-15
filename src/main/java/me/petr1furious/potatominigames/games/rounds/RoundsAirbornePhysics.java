@@ -26,7 +26,6 @@ import org.bukkit.entity.Projectile;
 import org.bukkit.entity.Snowball;
 import org.bukkit.entity.SpectralArrow;
 import org.bukkit.entity.Trident;
-import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
@@ -413,27 +412,18 @@ final class RoundsAirbornePhysics {
         return true;
     }
 
-    /** Handles {@code AIR_METEOR} slam and {@code AIR_RECOIL_FLIGHT} fall damage reduction. */
-    void onFallDamage(Player p, EntityDamageEvent event) {
-        if (p == null || event == null || !ctx.isFighting(p)) return;
+    void onFallDamage(Player p) {
         UUID id = p.getUniqueId();
+        if (!ctx.hasCard(id, RoundsCard.AIR_METEOR)) return;
 
-        if (ctx.hasCard(id, RoundsCard.AIR_METEOR)) {
-            event.setCancelled(true);
-            double fall = Math.max(p.getFallDistance(), peakFall.getOrDefault(id, 0.0));
-            Double maxAirY = peakAirY.remove(id);
-            if (maxAirY != null) {
-                fall = Math.max(fall, maxAirY - p.getLocation().getY());
-            }
-            peakFall.remove(id);
-            if (fall >= 3.5) {
-                triggerMeteorSlam(p, fall, ctx.nowMs());
-            }
-            return;
+        double fall = Math.max(p.getFallDistance(), peakFall.getOrDefault(id, 0.0));
+        Double maxAirY = peakAirY.remove(id);
+        if (maxAirY != null) {
+            fall = Math.max(fall, maxAirY - p.getLocation().getY());
         }
-
-        if (ctx.hasCard(id, RoundsCard.AIR_RECOIL_FLIGHT)) {
-            event.setDamage(event.getDamage() * 0.40);
+        peakFall.remove(id);
+        if (fall >= 3.5) {
+            triggerMeteorSlam(p, fall, ctx.nowMs());
         }
     }
 
