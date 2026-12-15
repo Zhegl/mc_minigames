@@ -150,15 +150,16 @@ public final class PartyMenuMockCheck {
                 if (mode.equals("bridges")) {
                     check(
                             picker.contains(Material.SMOOTH_QUARTZ)
-                                    && picker.contains(Material.BRICKS),
+                                    && picker.contains(Material.BRICKS)
+                                    && picker.contains(Material.RED_WOOL),
                             "Bridges variant vote");
                     check(
                             queue.decide(queue.ballot("variant")).equals("classic"),
                             "Classic without votes");
-                    click(menu, player, picker.first(Material.BRICKS));
+                    click(menu, player, picker.first(Material.RED_WOOL));
                     check(
-                            queue.decide(queue.ballot("variant")).equals("persistent"),
-                            "Persistent picked");
+                            queue.decide(queue.ballot("variant")).equals("straight"),
+                            "Straight picked");
                     picker = player.getOpenInventory().getTopInventory();
                 }
                 check(
@@ -173,6 +174,11 @@ public final class PartyMenuMockCheck {
                     check(
                             queue.decide(queue.ballot("variant")).equals("classic"),
                             "Tie keeps classic");
+                    queues.pick(third, "variant", "straight");
+                    check(
+                            queue.decide(queue.ballot("variant")).equals("straight"),
+                            "Majority picks straight");
+                    queues.pick(second, "variant", "persistent");
                     queues.pick(third, "variant", "persistent");
                     check(
                             queue.decide(queue.ballot("variant")).equals("persistent"),

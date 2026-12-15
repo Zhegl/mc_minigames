@@ -14,11 +14,35 @@ public final class BridgesCheck {
         Random random = new Random(73);
         Set<Set<Tile>> maps = new HashSet<>();
         for (Layout layout : Layout.values()) {
-            for (int i = 0; i < 100; i++)
-                require(layout.next(random) != layout, "After a goal the span must change.");
+            for (int i = 0; i < 100; i++) {
+                Layout next = layout.next(random);
+                if (layout == Layout.STRAIGHT)
+                    require(next == layout, "Straight always keeps its bridge");
+                else require(next != layout && next != Layout.STRAIGHT, "Classic rotation");
+            }
             require(maps.add(checkRoute(layout)), layout + " duplicates another map");
         }
-        require(maps.size() >= 7, "Seven distinct layouts");
+        require(maps.size() >= 8, "Seven rotating layouts and Straight");
+        for (int i = 0; i < 100; i++) {
+            require(Layout.initial("straight", random) == Layout.STRAIGHT, "Fixed bridge");
+            for (String variant : new String[] {null, "classic", "persistent"})
+                require(
+                        Layout.initial(variant, random) != Layout.STRAIGHT,
+                        "Dedicated variant only");
+        }
+        for (int x = -EDGE; x <= EDGE; x++) {
+            for (int y = -10; y <= 4; y++) {
+                for (int z = -9; z <= 9; z++) {
+                    require(
+                            Layout.STRAIGHT.solid(x, y, z) == (z == 0 && y >= -9 && y <= 0),
+                            "Straight is exactly 1×10, level with both bases");
+                }
+            }
+        }
+        require(Layout.STRAIGHT.buildable(0, FLOOR - 9, 1), "Catch the bottom of the wall");
+        require(!Layout.STRAIGHT.buildable(0, FLOOR - 10, 1), "No path under the wall");
+        require(Layout.STRAIGHT.fallLimit() < FLOOR - 9, "Reach the lowest ledge before respawn");
+        require(Layout.STRAIT.fallLimit() == FLOOR - 5, "Normal fall limit unchanged");
         require(!Layout.CALDERA.deck(0, 0), "Open crater");
         require(
                 Layout.VIADUCT.solid(0, 0, 0)
@@ -28,15 +52,16 @@ public final class BridgesCheck {
                 "Viaduct has headroom below the crossing");
         require(!Layout.MOSAIC.deck(4, 0) && Layout.MOSAIC.deck(4, -5), "Side crossing");
         require(Layout.DOCKS.solid(3, 2, 1) && Layout.DOCKS.solid(3, 0, 6), "Crates and piers");
-        require(buildable(EDGE, FLOOR + 4, -9), "Last legal ledge");
-        require(buildable(-EDGE, FLOOR - 1, 9), "Recovery under the deck");
+        require(Layout.STRAIT.buildable(EDGE, FLOOR + 4, -9), "Last legal ledge");
+        require(Layout.STRAIT.buildable(-EDGE, FLOOR - 1, 9), "Recovery under the deck");
         require(
-                !buildable(EDGE + 1, FLOOR, 0) && !buildable(-EDGE - 1, FLOOR, 0),
+                !Layout.STRAIT.buildable(EDGE + 1, FLOOR, 0)
+                        && !Layout.STRAIT.buildable(-EDGE - 1, FLOOR, 0),
                 "Bases protected");
         require(
-                !buildable(0, FLOOR + 5, 0)
-                        && !buildable(0, FLOOR - 2, 0)
-                        && !buildable(0, FLOOR, 10),
+                !Layout.STRAIT.buildable(0, FLOOR + 5, 0)
+                        && !Layout.STRAIT.buildable(0, FLOOR - 2, 0)
+                        && !Layout.STRAIT.buildable(0, FLOOR, 10),
                 "No towers, tunnels or outside paths");
         for (int side = 0; side < 2; side++) {
             int x = side == 0 ? PORTAL : -PORTAL;
@@ -76,7 +101,7 @@ public final class BridgesCheck {
         Set<Tile> walkable = new HashSet<>();
         for (int x = -EDGE; x <= EDGE; x++) {
             for (int z = -7; z <= 7; z++) {
-                for (int y = 0; y <= 3; y++) {
+                for (int y = -9; y <= 3; y++) {
                     boolean solid = layout.solid(x, y, z);
                     require(solid == layout.solid(-x, y, -z), layout + " rotational fairness");
                     if (!solid) continue;

@@ -319,6 +319,7 @@ preset.not_enough: "Нужно не менее <arg:0> свободных игр
 ballot.variant: "Вариант"
 ballot.variant.classic: "Классика • новая карта после гола"
 ballot.variant.persistent: "Persistent • карта и шерсть сохраняются"
+ballot.variant.straight: "Прямой мост • шерсть исчезает после гола"
 ballot.variant.party: "Вечеринка"
 ballot.variant.rave: "Рейв"
 ballot.variant.casino_lucky: "Удачное"

@@ -70,14 +70,18 @@ final class BridgesArena {
         }
     }
 
-    void reset(Layout layout) {
+    void clearWool() {
         for (Block block : wool) block.setType(Material.AIR, false);
         wool.clear();
+    }
+
+    void reset(Layout layout) {
+        clearWool();
         for (Block block : span) block.setType(Material.AIR, false);
         span.clear();
         for (int x = -EDGE; x <= EDGE; x++) {
             for (int z = -7; z <= 7; z++) {
-                for (int y = 0; y <= 3; y++) {
+                for (int y = layout.minBuildY() - FLOOR; y <= 3; y++) {
                     if (!layout.solid(x, y, z)) continue;
                     Block block = world.getBlockAt(x, FLOOR + y, z);
                     block.setType(material(layout, x, y, z), false);
@@ -89,6 +93,10 @@ final class BridgesArena {
 
     private static Material material(Layout layout, int x, int y, int z) {
         int d = Math.abs(x), lane = Math.abs(z);
+        if (layout == Layout.STRAIGHT) {
+            if (x == 0) return Material.WHITE_WOOL;
+            return x < 0 ? Material.RED_WOOL : Material.BLUE_WOOL;
+        }
         if (x == 0)
             return layout == Layout.CALDERA ? Material.OCHRE_FROGLIGHT : Material.SEA_LANTERN;
         return switch (layout) {
@@ -118,9 +126,9 @@ final class BridgesArena {
         };
     }
 
-    boolean place(Block block) {
+    boolean place(Block block, Layout layout) {
         return block.getWorld().equals(world)
-                && buildable(block.getX(), block.getY(), block.getZ())
+                && layout.buildable(block.getX(), block.getY(), block.getZ())
                 && wool.add(block);
     }
 

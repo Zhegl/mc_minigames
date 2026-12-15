@@ -14,7 +14,8 @@ import org.bukkit.Material;
 import java.util.List;
 
 public final class DuoGame implements Minigame {
-    private static final List<String> BRIDGE_VARIANTS = List.of("classic", "persistent");
+    private static final List<String> BRIDGE_VARIANTS =
+            List.of("classic", "persistent", "straight");
     private static final List<Ballot> BRIDGE_BALLOTS =
             List.of(
                     new Ballot(
@@ -22,7 +23,10 @@ public final class DuoGame implements Minigame {
                             "Variant",
                             () -> BRIDGE_VARIANTS,
                             () -> "classic",
-                            List.of(Material.SMOOTH_QUARTZ, Material.BRICKS)));
+                            List.of(
+                                    Material.SMOOTH_QUARTZ,
+                                    Material.BRICKS,
+                                    Material.RED_WOOL)));
 
     private static final List<String> DUELS = List.of("cut", "bridges", "hotline");
     private static final List<String> COOP = List.of("kitchen", "mechanic");

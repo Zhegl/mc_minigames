@@ -1,5 +1,6 @@
 package me.petr1furious.potatominigames.games.duo;
 
+import java.util.List;
 import java.util.Random;
 
 /** Evaluate both runners together so a race to the portals never depends on roster order. */
@@ -7,6 +8,7 @@ final class BridgesRound {
     static final int TARGET = 5;
     static final int FLOOR = 80;
     static final int EDGE = 16;
+    static final int STRAIGHT_HEIGHT = 10;
     static final int PORTAL = 24;
 
     enum Layout {
@@ -16,17 +18,28 @@ final class BridgesRound {
         CALDERA,
         VIADUCT,
         MOSAIC,
-        DOCKS;
+        DOCKS,
+        STRAIGHT;
+
+        private static final List<Layout> ROTATION =
+                List.of(STRAIT, FORK, WEAVE, CALDERA, VIADUCT, MOSAIC, DOCKS);
+
+        static Layout initial(String variant, Random random) {
+            if ("straight".equals(variant)) return STRAIGHT;
+            return ROTATION.get(random.nextInt(ROTATION.size()));
+        }
 
         Layout next(Random random) {
-            return values()[
-                    (ordinal() + 1 + random.nextInt(values().length - 1)) % values().length];
+            if (this == STRAIGHT) return this;
+            int size = ROTATION.size();
+            return ROTATION.get((ROTATION.indexOf(this) + 1 + random.nextInt(size - 1)) % size);
         }
 
         boolean deck(int x, int z) {
             int d = Math.abs(x), lane = Math.abs(z);
             if (d > EDGE || lane > 7) return false;
             return switch (this) {
+                case STRAIGHT -> lane == 0;
                 case STRAIT ->
                         lane == 0
                                 || (d <= 2 && lane <= 2)
@@ -59,8 +72,21 @@ final class BridgesRound {
             };
         }
 
+        int minBuildY() {
+            return this == STRAIGHT ? FLOOR + 1 - STRAIGHT_HEIGHT : FLOOR - 1;
+        }
+
+        int fallLimit() {
+            return minBuildY() - 4;
+        }
+
+        boolean buildable(int x, int y, int z) {
+            return Math.abs(x) <= EDGE && Math.abs(z) <= 9 && y >= minBuildY() && y <= FLOOR + 4;
+        }
+
         // Heights are relative to the base floor. The viaduct has a walkable underpass.
         boolean solid(int x, int y, int z) {
+            if (this == STRAIGHT) return y > -STRAIGHT_HEIGHT && y <= 0 && deck(x, z);
             if (y < 0 || y > 3 || !deck(x, z)) return false;
             int d = Math.abs(x), lane = Math.abs(z);
             if (this == VIADUCT && lane <= 1) {
@@ -82,10 +108,6 @@ final class BridgesRound {
     static boolean inGoal(int side, int x, double y, int z) {
         int target = side == 0 ? PORTAL : -PORTAL;
         return Math.abs(x - target) <= 1 && Math.abs(z) <= 1 && y >= FLOOR && y < FLOOR + .8;
-    }
-
-    static boolean buildable(int x, int y, int z) {
-        return Math.abs(x) <= EDGE && Math.abs(z) <= 9 && y >= FLOOR - 1 && y <= FLOOR + 4;
     }
 
     void score(boolean red, boolean blue) {
