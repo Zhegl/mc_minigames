@@ -29,22 +29,26 @@ final class BridgesSession extends DuoSession {
     private final BridgesRound match = new BridgesRound();
     private BridgesArena arena;
     private BridgesRound.Layout layout;
+    private final BridgesPlatform.Rotation platforms;
+    private BridgesPlatform platform;
     private boolean persistent;
     private List<UUID> runners;
     private long restartAt;
 
-    BridgesSession(SessionServices s, DuoConfig c) {
+    BridgesSession(SessionServices s, DuoConfig c, BridgesPlatform.Rotation platforms) {
         super(s, c, "bridges", false);
+        this.platforms = platforms;
     }
 
     @Override
     void buildArena() {
         runners = List.copyOf(names.keySet());
         world.setGameRule(GameRules.PVP, true);
-        arena = new BridgesArena(world);
         String variant = services.option("variant");
         persistent = "persistent".equals(variant);
         layout = BridgesRound.Layout.initial(variant, random);
+        platform = platforms.choose(layout, random);
+        arena = new BridgesArena(world, platform);
         arena.reset(layout);
     }
 
@@ -78,9 +82,20 @@ final class BridgesSession extends DuoSession {
                 layout == BridgesRound.Layout.STRAIGHT
                         ? "duo.bridges.straight"
                         : persistent ? "duo.bridges.persistent" : "duo.bridges.classic";
-        return I18n.tr("duo.bridges.rules", BridgesRound.TARGET)
-                .append(Component.space())
-                .append(I18n.tr(rules));
+        Component text =
+                I18n.tr("duo.bridges.rules", BridgesRound.TARGET)
+                        .append(Component.space())
+                        .append(I18n.tr(rules));
+        if (layout == BridgesRound.Layout.STRAIGHT) {
+            text =
+                    text.append(Component.space())
+                            .append(
+                                    I18n.tr(
+                                            "duo.bridges.tip."
+                                                    + platform.name()
+                                                            .toLowerCase(java.util.Locale.ROOT)));
+        }
+        return text;
     }
 
     private int side(Player player) {
@@ -126,7 +141,7 @@ final class BridgesSession extends DuoSession {
                 runner.playSound(runner.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, .6f, .6f);
                 continue;
             }
-            if (BridgesRound.inGoal(side(runner), at.getBlockX(), at.getY(), at.getBlockZ())) {
+            if (platform.inGoal(side(runner), at.getBlockX(), at.getY(), at.getBlockZ())) {
                 scorer = runner.getName();
                 if (side(runner) == 0) red = true;
                 else blue = true;
@@ -151,8 +166,9 @@ final class BridgesSession extends DuoSession {
             freezeMovement(runner);
             runner.playSound(runner.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, .8f, 1.2f);
         }
-        if (!persistent) {
-            layout = layout.next(random);
+        var next = layout.afterGoal(random, persistent);
+        if (next != layout) {
+            layout = next;
             arena.reset(layout);
         }
         announceTitle(goal, scoreLine(), 2);
@@ -229,7 +245,8 @@ final class BridgesSession extends DuoSession {
 
     @Override
     List<Component> sidebarLines(Player player, Component line) {
-        var map = I18n.tr("duo.bridges.map." + layout.name().toLowerCase(java.util.Locale.ROOT));
+        String name = layout == BridgesRound.Layout.STRAIGHT ? platform.name() : layout.name();
+        var map = I18n.tr("duo.bridges.map." + name.toLowerCase(java.util.Locale.ROOT));
         var board =
                 layout == BridgesRound.Layout.STRAIGHT
                         ? I18n.tr("duo.bridges.board_straight", map)

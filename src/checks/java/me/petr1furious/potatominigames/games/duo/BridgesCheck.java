@@ -15,10 +15,11 @@ public final class BridgesCheck {
         Set<Set<Tile>> maps = new HashSet<>();
         for (Layout layout : Layout.values()) {
             for (int i = 0; i < 100; i++) {
-                Layout next = layout.next(random);
+                require(layout.afterGoal(random, true) == layout, "Persistent preserves the arena");
+                Layout next = layout.afterGoal(random, false);
                 if (layout == Layout.STRAIGHT)
-                    require(next == layout, "Straight always keeps its bridge");
-                else require(next != layout && next != Layout.STRAIGHT, "Classic rotation");
+                    require(next == layout, "Classic preserves builds and gaps after a goal");
+                else require(next != layout && next != Layout.STRAIGHT, "Standard rotates maps");
             }
             require(maps.add(checkRoute(layout)), layout + " duplicates another map");
         }
@@ -63,17 +64,7 @@ public final class BridgesCheck {
                         && !Layout.STRAIT.buildable(0, FLOOR - 2, 0)
                         && !Layout.STRAIT.buildable(0, FLOOR, 10),
                 "No towers, tunnels or outside paths");
-        for (int side = 0; side < 2; side++) {
-            int x = side == 0 ? PORTAL : -PORTAL;
-            require(
-                    inGoal(side, x, FLOOR, 0) && inGoal(side, x + 1, FLOOR + .5, -1),
-                    "Enemy pit counts");
-            require(!inGoal(side, x, FLOOR + 1, 0), "No flyovers");
-            require(!inGoal(side, -x, FLOOR, 0), "Own pit safe");
-            require(
-                    !inGoal(side, x, FLOOR - 3, 0) && !inGoal(side, x, FLOOR, 2),
-                    "No underside or rim goals");
-        }
+        checkPlatforms(random);
         var match = new BridgesRound();
         require(match.leader() == -1, "Tied at start");
         match.score(false, true);
@@ -93,6 +84,104 @@ public final class BridgesCheck {
         require(
                 match.won() && match.leader() == 0 && match.goals(1) == 4,
                 "Final score locked at five");
+    }
+
+    private static void checkPlatforms(Random random) {
+        var rotation = new BridgesPlatform.Rotation();
+        BridgesPlatform previous = null;
+        for (int cycle = 0; cycle < 100; cycle++) {
+            Set<BridgesPlatform> chosen = new HashSet<>();
+            for (int i = 0; i < BridgesPlatform.values().length; i++) {
+                require(
+                        rotation.choose(Layout.CALDERA, random) == BridgesPlatform.PLAZA,
+                        "Only Classic varies the bases");
+                var next = rotation.choose(Layout.STRAIGHT, random);
+                require(previous != next, "No repeat across cycles");
+                require(chosen.add(next), "Every Classic platform appears once per cycle");
+                previous = next;
+            }
+        }
+        Set<Set<Tile>> shapes = new HashSet<>();
+        for (BridgesPlatform base : BridgesPlatform.values()) {
+            Set<Tile> shape = new HashSet<>();
+            int level = base.goalLevel();
+            for (int d = EDGE + 1; d <= base.lastX(); d++) {
+                for (int z = -BridgesPlatform.WIDTH; z <= BridgesPlatform.WIDTH; z++) {
+                    int y = base.surface(d, z);
+                    require(y == base.surface(-d, -z), "Rotationally symmetric platforms");
+                    if (y == BridgesPlatform.GAP) continue;
+                    shape.add(new Tile(d, y, z));
+                    if (base.tunnel(d, z)) {
+                        require(y - level >= 3, "Two air blocks above lower entrance");
+                        shape.add(new Tile(d, level, z));
+                    }
+                    if (base.lintel(d, z)) require(y == 0, "Headroom under gate");
+                }
+            }
+            require(shapes.add(shape), base + " must differ in geometry");
+            require(base.surface(17, 0) == 0, "Flush with bridge");
+            for (int z = -5; z <= 5; z++) require(base.surface(20, z) == 0, "Safe team spawn");
+            Tile entrance = new Tile(17, 0, 0);
+            Tile goal = new Tile(base.goalX(), level - 1, base.goalZ(1));
+            require(reachable(shape, entrance, goal), base + " attack route");
+            require(reachable(shape, goal, entrance), base + " escape from own goal");
+            for (int side = 0; side < 2; side++) {
+                int x = side == 0 ? base.goalX() : -base.goalX();
+                int y = FLOOR + level;
+                int z = base.goalZ(Integer.signum(x));
+                require(
+                        base.inGoal(side, x, y, z) && base.inGoal(side, x + 1, y + .5, z - 1),
+                        "Enemy pit counts");
+                require(!base.inGoal(side, x, y + 1, z), "No flyovers");
+                require(!base.inGoal(side, -x, y, -z), "Own pit safe");
+                require(
+                        !base.inGoal(side, x, y - 3, z) && !base.inGoal(side, x, y, z + 2),
+                        "No underside or rim goals");
+            }
+        }
+        require(
+                BridgesPlatform.BASTION.surface(22, 0) == 3
+                        && BridgesPlatform.BASTION.lintel(22, 3),
+                "Twin gates");
+        var ring = BridgesPlatform.RING;
+        for (int x = 21; x <= 26; x++) {
+            require(ring.surface(x, 0) == BridgesPlatform.GAP, "Six-block central gap");
+            require(
+                    ring.surface(x, 5) == 0 && ring.surface(x, -5) == 0,
+                    "Both arcs are continuous");
+        }
+        require(ring.inGoal(0, 29, FLOOR, 0) && !ring.inGoal(0, PORTAL, FLOOR, 0), "Far goal only");
+        require(BridgesPlatform.ATOLL.surface(21, 0) == BridgesPlatform.GAP, "Open centre");
+        require(
+                BridgesPlatform.LIGHTHOUSE.surface(24, 0) == 7
+                        && !BridgesPlatform.LIGHTHOUSE.inGoal(0, 24, FLOOR, 0),
+                "Tower does not score");
+        require(BridgesPlatform.GLACIER.surface(22, 6) == -2, "Lower ice route");
+        require(reachableUnderSpawn(), "Unbroken lower entrance");
+    }
+
+    private static boolean reachableUnderSpawn() {
+        for (int d = EDGE + 1; d < PORTAL - 1; d++)
+            if (!BridgesPlatform.VAULT.tunnel(d, 0)) return false;
+        return BridgesPlatform.VAULT.goalLevel() == -3;
+    }
+
+    private static boolean reachable(Set<Tile> shape, Tile start, Tile end) {
+        Set<Tile> unseen = new HashSet<>(shape);
+        var queue = new ArrayDeque<Tile>();
+        queue.add(start);
+        while (!queue.isEmpty()) {
+            Tile here = queue.remove();
+            if (!unseen.remove(here)) continue;
+            if (here.equals(end)) return true;
+            for (int y = here.y - 4; y <= here.y + 1; y++) {
+                queue.add(new Tile(here.x + 1, y, here.z));
+                queue.add(new Tile(here.x - 1, y, here.z));
+                queue.add(new Tile(here.x, y, here.z + 1));
+                queue.add(new Tile(here.x, y, here.z - 1));
+            }
+        }
+        return false;
     }
 
     private static void checkCrossroads() {

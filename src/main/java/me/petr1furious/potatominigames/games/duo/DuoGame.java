@@ -23,10 +23,7 @@ public final class DuoGame implements Minigame {
                             "Variant",
                             () -> BRIDGE_VARIANTS,
                             () -> "classic",
-                            List.of(
-                                    Material.SMOOTH_QUARTZ,
-                                    Material.BRICKS,
-                                    Material.RED_WOOL)));
+                            List.of(Material.SMOOTH_QUARTZ, Material.BRICKS, Material.RED_WOOL)));
 
     private static final List<String> DUELS = List.of("cut", "bridges", "hotline");
     private static final List<String> COOP = List.of("kitchen", "mechanic");
@@ -49,6 +46,7 @@ public final class DuoGame implements Minigame {
     }
 
     private final DuoConfig config = new DuoConfig();
+    private final BridgesPlatform.Rotation platforms = new BridgesPlatform.Rotation();
 
     DuoGame() {}
 
@@ -146,7 +144,7 @@ public final class DuoGame implements Minigame {
     public GameSession createSession(SessionServices s, String mode) {
         return switch (mode) {
             case "cut" -> new CutSession(s, config);
-            case "bridges" -> new BridgesSession(s, config);
+            case "bridges" -> new BridgesSession(s, config, platforms);
             case "hotline" -> new HotlineSession(s, config);
             case "kitchen" -> new KitchenSession(s, config);
             case "mechanic" -> new MechanicSession(s, config);

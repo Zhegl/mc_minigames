@@ -29,8 +29,8 @@ final class BridgesRound {
             return ROTATION.get(random.nextInt(ROTATION.size()));
         }
 
-        Layout next(Random random) {
-            if (this == STRAIGHT) return this;
+        Layout afterGoal(Random random, boolean persistent) {
+            if (persistent || this == STRAIGHT) return this;
             int size = ROTATION.size();
             return ROTATION.get((ROTATION.indexOf(this) + 1 + random.nextInt(size - 1)) % size);
         }
@@ -103,11 +103,6 @@ final class BridgesRound {
     }
 
     private final int[] goals = new int[2];
-
-    static boolean inGoal(int side, int x, double y, int z) {
-        int target = side == 0 ? PORTAL : -PORTAL;
-        return Math.abs(x - target) <= 1 && Math.abs(z) <= 1 && y >= FLOOR && y < FLOOR + .8;
-    }
 
     void score(boolean red, boolean blue) {
         if (won() || red == blue) return;
