@@ -1,10 +1,13 @@
 package me.petr1furious.potatominigames.games.party;
 
-import static me.petr1furious.potatominigames.games.party.WaitForItRound.Goal.*;
 import static me.petr1furious.potatominigames.games.party.WaitForItRound.TASK_COUNT;
 import static me.petr1furious.potatominigames.games.party.WaitForItRound.Task.*;
 
+import com.destroystokyo.paper.event.player.PlayerJumpEvent;
+
 import me.petr1furious.potatominigames.core.game.SessionServices;
+import me.petr1furious.potatominigames.games.party.WaitForItRound.Family;
+import me.petr1furious.potatominigames.games.party.WaitForItRound.Task;
 import me.petr1furious.potatominigames.i18n.I18n;
 
 import net.kyori.adventure.text.Component;
@@ -16,7 +19,6 @@ import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockFace;
 import org.bukkit.entity.AbstractArrow;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Event;
@@ -37,7 +39,10 @@ import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemStack;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -91,7 +96,7 @@ final class WaitForItSession extends PartySurvivalSession {
 
     @Override
     int durationSeconds() {
-        return WaitForItRound.DURATION_SECONDS;
+        return TASK_COUNT * 15;
     }
 
     @Override
@@ -109,55 +114,142 @@ final class WaitForItSession extends PartySurvivalSession {
         return I18n.tr(KEY + "instructions", TASK_COUNT);
     }
 
+    private static final class Attempt {
+        Location still;
+        long since;
+        float yaw;
+        double turn;
+        long slimeTick = -1;
+        boolean crossed;
+        final Set<Block> hits = new HashSet<>();
+
+        Attempt(Location spawn, long tick) {
+            still = spawn;
+            since = tick;
+            yaw = spawn.getYaw();
+        }
+    }
+
+    private final Map<UUID, Attempt> attempts = new HashMap<>();
+
     @Override
     void beginPlay() {
-        round.start();
-        for (Player player : alivePlayers()) openTask(player);
+        services.sidebar().setNonCollidingPlayers(names.values(), true);
+        openCommand(alivePlayers());
+    }
+
+    private void openCommand(List<Player> players) {
+        if (!round.advance(elapsed())) {
+            for (var player : players)
+                player.sendMessage(text(I18n.tr(KEY + "total", round.score(player.getUniqueId()))));
+            finish(List.of());
+            return;
+        }
+        Task task = round.task();
+        restartRoundTimer(task.seconds);
+        attempts.clear();
+        for (var player : players) {
+            clearTaskItems(player);
+            clearArrows(player);
+        }
+        arena.prepare(task, random);
+        List<Material> tools =
+                new ArrayList<>(
+                        List.of(
+                                Material.IRON_HOE,
+                                Material.FISHING_ROD,
+                                Material.MILK_BUCKET,
+                                Material.COMPASS,
+                                Material.SHEARS));
+        Collections.shuffle(tools, random);
+        for (var player : players) {
+            var id = player.getUniqueId();
+            var spawn = arena.spawn(bays.get(id));
+            teleport(player, spawn);
+            attempts.put(id, new Attempt(spawn, elapsed()));
+            equipTask(player, task, tools);
+            player.showTitle(
+                    Title.title(
+                            text(taskText(task, "name")),
+                            taskText(task, "hint").color(NamedTextColor.WHITE),
+                            Title.Times.times(
+                                    Duration.ZERO,
+                                    Duration.ofMillis(1050),
+                                    Duration.ofMillis(150))));
+            player.playSound(spawn, Sound.BLOCK_NOTE_BLOCK_PLING, .6f, 1.6f);
+            showObjective(player);
+        }
+        onSecondTick(elapsed());
     }
 
     @Override
     void playTick(long elapsed) {
-        List<Player> players = alivePlayers();
-        if (players.stream().anyMatch(player -> round.finished(player.getUniqueId()))
-                || !round.running(elapsed)) {
-            for (Player player : players) {
-                UUID id = player.getUniqueId();
-                Component result =
-                        round.finished(id)
-                                ? I18n.tr(KEY + "finished", seconds(round.finishTime(id)))
-                                : completed(id);
-                player.sendMessage(text(result));
-            }
-            finish(List.of());
+        var players = alivePlayers();
+        if (players.isEmpty()) return;
+        if (round.ready(elapsed)) {
+            openCommand(players);
             return;
         }
-
+        if (!round.active()) return;
         for (Player player : players) {
             UUID id = player.getUniqueId();
-            if (round.advance(id)) openTask(player);
-            else if (elapsed % 20 == 0) showObjective(player);
-            if (elapsed % 8 == 0) {
-                Location cue = arena.guide(bays.get(id), round.nextGoal(id));
+            if (!round.accepts(id, elapsed)) {
+                if (elapsed % 20 == 0 && round.done(id)) showObjective(player);
+                continue;
+            }
+            sample(player, attempts.get(id), elapsed);
+            if (elapsed % 8 == 0 && !round.done(id)) {
+                var cue = arena.guide(bays.get(id), round.count(id));
                 if (cue != null)
                     player.spawnParticle(Particle.END_ROD, cue, 4, .18, .12, .18, .005);
             }
+            if (elapsed % 20 == 0) showObjective(player);
+        }
+        if (round.settle(elapsed, players.stream().map(Player::getUniqueId).toList())) {
+            restartRoundTimer(2);
+            for (var player : players) {
+                var id = player.getUniqueId();
+                clearTaskItems(player);
+                clearArrows(player);
+                int points = round.award(id);
+                var result =
+                        I18n.tr(KEY + "award", points, round.score(id))
+                                .color(points == 0 ? NamedTextColor.GRAY : NamedTextColor.GREEN);
+                player.sendActionBar(result);
+                player.showTitle(
+                        Title.title(
+                                Component.empty(),
+                                result,
+                                Title.Times.times(
+                                        Duration.ZERO,
+                                        Duration.ofMillis(750),
+                                        Duration.ofMillis(150))));
+                player.playSound(
+                        player.getLocation(),
+                        Sound.BLOCK_NOTE_BLOCK_BELL,
+                        .55f,
+                        points > 0 ? 1.6f : .8f);
+            }
+            onSecondTick(elapsed);
         }
     }
 
-    private void openTask(Player player) {
-        UUID id = player.getUniqueId();
-        var task = round.task(id);
-        int bay = bays.get(id);
-        clearTaskItems(player);
-        clearArrows(player);
-        arena.prepare(bay, task, random);
-        teleport(player, arena.spawn(bay));
-        equipTask(player, task);
-        announceTask(player, task);
-    }
-
-    private void equipTask(Player player, WaitForItRound.Task task) {
+    private void equipTask(Player player, Task task, List<Material> tools) {
+        var inventory = player.getInventory();
+        inventory.setHeldItemSlot(0);
         switch (task) {
+            case FARM, FISH, MILK -> {
+                for (int i = 0; i < tools.size(); i++)
+                    inventory.setItem(i + 2, new ItemStack(tools.get(i)));
+            }
+            case MATCH -> give(player, new ItemStack(arena.sample()));
+            case PUMPKIN, WEBS -> give(player, new ItemStack(Material.SHEARS));
+            case LIGHT -> give(player, new ItemStack(Material.TORCH));
+            case GARDEN -> give(player, new ItemStack(Material.OAK_SAPLING, 49));
+            case SNOW, TUNNEL -> give(player, new ItemStack(Material.DIAMOND_SHOVEL));
+            case DIAMOND -> give(player, new ItemStack(Material.IRON_PICKAXE));
+            case LOGS, MELON -> give(player, new ItemStack(Material.IRON_AXE));
+            case BRIDGE, TOWER, STEPS -> give(player, new ItemStack(Material.OAK_PLANKS, 3));
             case CRAFT ->
                     give(
                             player,
@@ -166,269 +258,285 @@ final class WaitForItSession extends PartySurvivalSession {
             case LADDER -> give(player, new ItemStack(Material.STICK, 7));
             case BOOTS -> give(player, new ItemStack(Material.LEATHER, 4));
             case STAIRS -> give(player, new ItemStack(Material.OAK_PLANKS, 6));
-            case EXCAVATE -> give(player, new ItemStack(Material.IRON_SHOVEL));
-            case VINES -> give(player, new ItemStack(Material.SHEARS));
-            case BOOKS -> give(player, new ItemStack(Material.BOOK, 3));
-            case CANDLES -> give(player, new ItemStack(Material.FLINT_AND_STEEL));
-            case PLANT -> give(player, new ItemStack(Material.BIRCH_SAPLING, 3));
-            case LOGS -> give(player, new ItemStack(Material.IRON_AXE));
-            case ORES -> give(player, new ItemStack(Material.STONE_PICKAXE));
-            case WEBS -> give(player, new ItemStack(Material.IRON_SWORD));
-            case STACK ->
-                    give(
-                            player,
-                            new ItemStack(Material.RED_CONCRETE),
-                            new ItemStack(Material.YELLOW_CONCRETE),
-                            new ItemStack(Material.BLUE_CONCRETE));
-            case LIGHT -> give(player, new ItemStack(Material.TORCH, 3));
             case TARGETS -> {
                 give(player, new ItemStack(Material.BOW));
-                player.getInventory().setItem(9, new ItemStack(Material.ARROW, 24));
+                inventory.setItem(9, new ItemStack(Material.ARROW, 24));
             }
             default -> {}
         }
     }
 
     private static void give(Player player, ItemStack... items) {
-        for (int slot = 0; slot < items.length; slot++)
-            player.getInventory().setItem(slot, items[slot]);
-        player.getInventory().setHeldItemSlot(0);
-    }
-
-    private void announceTask(Player player, WaitForItRound.Task task) {
-        player.showTitle(
-                Title.title(
-                        text(taskText(task, "name")),
-                        taskText(task, "hint").color(NamedTextColor.WHITE),
-                        Title.Times.times(
-                                Duration.ZERO, Duration.ofMillis(1100), Duration.ofMillis(200))));
-        player.sendMessage(
-                text(I18n.tr(KEY + "detail", taskText(task, "name"), taskText(task, "detail"))));
-        player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING, .6f, 1.6f);
-        services.sidebar().update(player, text(title), sidebarLines(player, status()));
-        showObjective(player);
+        for (int i = 0; i < items.length; i++) player.getInventory().setItem(i, items[i]);
     }
 
     @Override
     Component status() {
-        return playing()
-                ? I18n.tr(KEY + "race_clock", round.secondsLeft(elapsed()))
-                : I18n.tr(KEY + "ready");
+        if (!playing() || round.task() == null) return I18n.tr(KEY + "ready");
+        return round.active()
+                ? I18n.tr(KEY + "clock", round.number(), TASK_COUNT, round.left(elapsed()))
+                : I18n.tr(KEY + "results", round.number(), TASK_COUNT);
+    }
+
+    static Component scoring(Task task) {
+        return I18n.tr(KEY + "scoring." + task.scoring.name().toLowerCase(Locale.ROOT));
     }
 
     @Override
     List<Component> sidebarLines(Player player, Component line) {
-        if (!playing()) return List.of(line);
-        if (!alive(player)) return List.of(line, I18n.tr(KEY + "spectating"));
-        UUID id = player.getUniqueId();
-        var task = round.task(id);
-        if (task == null) return List.of(line, completed(id));
-        return List.of(
-                line.color(NamedTextColor.YELLOW),
-                I18n.tr(KEY + "task_number", round.completed(id) + 1, TASK_COUNT)
-                        .color(NamedTextColor.GRAY),
-                taskText(task, "name").color(NamedTextColor.GOLD),
-                taskText(task, "hint").color(NamedTextColor.WHITE));
+        var task = round.task();
+        if (!playing() || task == null) return List.of(line);
+        var id = player.getUniqueId();
+        var lines = new ArrayList<Component>();
+        lines.add(line.color(NamedTextColor.YELLOW));
+        lines.add(taskText(task, "name").color(NamedTextColor.GOLD));
+        lines.add(taskText(task, "hint").color(NamedTextColor.WHITE));
+        lines.add(scoring(task).color(NamedTextColor.AQUA));
+        if (alive(player))
+            lines.add(I18n.tr(KEY + "total", round.score(id)).color(NamedTextColor.GREEN));
+        round.result(context.eligible()).places().stream()
+                .flatMap(List::stream)
+                .limit(3)
+                .forEach(
+                        who ->
+                                lines.add(
+                                        I18n.tr(KEY + "leader", names.get(who), round.score(who))
+                                                .color(NamedTextColor.GRAY)));
+        return lines;
+    }
+
+    static Component objective(Task task, int progress) {
+        if (task.needed > 0 && progress >= task.needed)
+            return I18n.tr(KEY + "done").color(NamedTextColor.GREEN);
+        if (task.needed == 0) return I18n.tr(KEY + "count", taskText(task, "hint"), progress);
+        if (task.needed == 1) return taskText(task, "hint");
+        var hint =
+                switch (task) {
+                    case NOD -> I18n.tr(KEY + (progress == 0 ? "up" : "down"));
+                    case CORNERS, CHECKPOINTS, SLALOM, PARKOUR ->
+                            I18n.tr(
+                                    KEY
+                                            + switch (progress) {
+                                                case 0, 4 -> "green";
+                                                case 1 -> "yellow";
+                                                case 2 -> "red";
+                                                default -> "turn";
+                                            });
+                    case BRIDGE, STEPS, TOWER ->
+                            progress == 3 ? I18n.tr(KEY + "finish") : taskText(task, "hint");
+                    default -> taskText(task, "hint");
+                };
+        return I18n.tr(KEY + "progress", hint, progress, task.needed);
     }
 
     private void showObjective(Player player) {
-        UUID id = player.getUniqueId();
-        var task = round.task(id);
-        Component line =
-                task == null
-                        ? completed(id).color(NamedTextColor.GREEN)
-                        : objective(round, id, task).color(NamedTextColor.GOLD);
-        player.sendActionBar(line);
-    }
-
-    static Component objective(WaitForItRound round, UUID id, WaitForItRound.Task task) {
-        var goal = round.nextGoal(id);
-        if (goal != null) {
-            String step =
-                    switch (goal) {
-                        case FIRST -> "first";
-                        case SECOND -> "second";
-                        case THIRD -> "third";
-                        default -> throw new IllegalStateException("Invalid route step " + goal);
-                    };
-            var cue = taskText(task, step);
-            if (task == SLALOM && round.collected(id) == 3) cue = taskText(task, "turn");
-            return I18n.tr(KEY + "progress", cue, round.collected(id), task.requiredTotal());
-        }
-        return switch (task) {
-            case FLOWER ->
-                    I18n.tr(
-                            KEY + "task.flower.progress",
-                            round.count(id, POPPY),
-                            round.count(id, CORNFLOWER),
-                            round.count(id, ALLIUM));
-            case CROP ->
-                    I18n.tr(
-                            KEY + "task.crop.progress",
-                            round.count(id, WHEAT),
-                            CROP.required(WHEAT),
-                            round.count(id, CARROT),
-                            CROP.required(CARROT));
-            case BUTTON -> {
-                if (round.count(id, BUTTON_LEFT) > 0) yield taskText(task, "right");
-                if (round.count(id, BUTTON_RIGHT) > 0) yield taskText(task, "left");
-                yield taskText(task, "hint");
-            }
-            case LOGS ->
-                    I18n.tr(
-                            KEY + "task.logs.progress",
-                            round.count(id, SPRUCE),
-                            round.count(id, BIRCH));
-            case ORES ->
-                    I18n.tr(
-                            KEY + "task.ores.progress",
-                            round.count(id, COPPER),
-                            round.count(id, IRON));
-            case CRAFT, LADDER, BOOTS, STAIRS, TREASURE -> taskText(task, "hint");
-            default ->
-                    I18n.tr(
-                            KEY + "progress",
-                            taskText(task, "hint"),
-                            round.collected(id),
-                            task.requiredTotal());
-        };
+        player.sendActionBar(
+                objective(round.task(), round.count(player.getUniqueId()))
+                        .colorIfAbsent(NamedTextColor.GOLD));
     }
 
     @Override
     protected void handleMove(PlayerMoveEvent event) {
-        Player player = event.getPlayer();
-        Integer bay = bays.get(player.getUniqueId());
-        if (bay == null || event.isCancelled()) return;
-        Location to = event.getTo();
-        if (!arena.contains(bay, to)) {
-            Location from = event.getFrom().clone();
-            from.setDirection(to.getDirection());
-            event.setTo(from);
-            return;
+        var bay = bays.get(event.getPlayer().getUniqueId());
+        if (bay != null && !event.isCancelled() && !arena.contains(bay, event.getTo())) {
+            event.setTo(event.getFrom().clone().setDirection(event.getTo().getDirection()));
         }
-        var task = activeTask(player);
-        if (task == null || task.action != WaitForItRound.Action.WALK) return;
-        Block floor = to.clone().subtract(0, .06, 0).getBlock();
-        if (Math.abs(to.getY() - floor.getY() - 1) < .07)
-            record(player, arena.targetAt(bay, task, floor));
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void countJump(PlayerJumpEvent event) {
+        if (activeTask(event.getPlayer()) == JUMPS) record(event.getPlayer());
+    }
+
+    private void sample(Player player, Attempt attempt, long tick) {
+        var task = round.task();
+        UUID id = player.getUniqueId();
+        int bay = bays.get(id);
+        var loc = player.getLocation();
+        var floor = loc.clone().subtract(0, .06, 0).getBlock();
+        int progress = round.count(id);
+        var material = floor.getType();
+        var point = arena.point(bay, floor);
+        boolean grounded = Math.abs(loc.getY() - floor.getY() - 1) < .07;
+        boolean hit =
+                switch (task) {
+                    case SKY -> loc.getPitch() < -75;
+                    case BOW_DOWN -> player.isSneaking() && loc.getPitch() > 55;
+                    case NOD -> progress == 0 ? loc.getPitch() < -45 : loc.getPitch() > 45;
+                    case SPIN -> {
+                        attempt.turn += Location.normalizeYaw(loc.getYaw() - attempt.yaw);
+                        attempt.yaw = loc.getYaw();
+                        yield Math.abs(attempt.turn) >= 340;
+                    }
+                    case FREEZE -> {
+                        if (loc.distanceSquared(attempt.still) > .01) {
+                            attempt.still = loc;
+                            attempt.since = tick;
+                        }
+                        yield tick - attempt.since >= 40;
+                    }
+                    case FARM ->
+                            player.getInventory().getItemInMainHand().getType()
+                                    == Material.IRON_HOE;
+                    case FISH ->
+                            player.getInventory().getItemInMainHand().getType()
+                                    == Material.FISHING_ROD;
+                    case MILK ->
+                            player.getInventory().getItemInMainHand().getType()
+                                    == Material.MILK_BUCKET;
+                    case FOCUS -> {
+                        var block = player.getTargetBlockExact(16);
+                        yield block != null && arena.target(bay, block);
+                    }
+                    case GOLD -> grounded && material == Material.GOLD_BLOCK;
+                    case HAY -> grounded && material == Material.HAY_BLOCK;
+                    case ICE -> grounded && material == Material.BLUE_ICE;
+                    case SPRINT, REVERSE, SNEAK -> {
+                        boolean crossing = !attempt.crossed && point.z() <= 5;
+                        attempt.crossed = point.z() <= 5;
+                        if (!crossing) yield false;
+                        if (task == SPRINT
+                                ? player.isSprinting()
+                                : task == REVERSE
+                                        ? loc.getDirection().getZ() > .55
+                                        : player.isSneaking()) yield true;
+                        teleport(player, arena.spawn(bay));
+                        attempt.crossed = false;
+                        yield false;
+                    }
+                    case SHUTTLE -> progress % 2 == 0 ? point.z() <= 3 : point.z() >= 11;
+                    case PAINT -> {
+                        if (!grounded
+                                || material != Material.WHITE_CONCRETE
+                                || !arena.target(bay, floor)) yield false;
+                        floor.setType(Material.LIGHT_BLUE_CONCRETE, false);
+                        yield true;
+                    }
+                    case DIVE, BOUNCE, BULLSEYE -> {
+                        if (task == BOUNCE && attempt.slimeTick >= 0) {
+                            if (loc.getY() > WaitForItArena.FLOOR + 2) yield true;
+                            if (tick - attempt.slimeTick < 6) yield false;
+                            attempt.slimeTick = -1;
+                            teleport(player, arena.spawn(bay));
+                            yield false;
+                        }
+                        if (loc.getY() > WaitForItArena.FLOOR + 1.05) yield false;
+                        if (task == DIVE
+                                        && loc.getWorld()
+                                                        .getBlockAt(
+                                                                loc.getBlockX(),
+                                                                WaitForItArena.FLOOR,
+                                                                loc.getBlockZ())
+                                                        .getType()
+                                                == Material.WATER
+                                || task == BULLSEYE && material == Material.RED_CONCRETE)
+                            yield true;
+                        if (task == BOUNCE
+                                && !player.isSneaking()
+                                && material == Material.SLIME_BLOCK) attempt.slimeTick = tick;
+                        else teleport(player, arena.spawn(bay));
+                        yield false;
+                    }
+                    case WELL -> loc.getY() < WaitForItArena.FLOOR - 1;
+                    case CLIMB -> grounded && material == Material.LIME_CONCRETE;
+                    case LAVA, BEAM -> {
+                        if (grounded
+                                && (task == LAVA
+                                        ? material == Material.RED_CONCRETE
+                                        : point.y() == 0)) teleport(player, arena.spawn(bay));
+                        yield grounded && material == Material.LIME_CONCRETE;
+                    }
+                    case BRIDGE, TOWER, STEPS -> {
+                        if (task == BRIDGE && grounded && material == Material.BLUE_CONCRETE)
+                            teleport(player, arena.spawn(bay));
+                        yield progress == 3 && grounded && material == Material.LIME_CONCRETE;
+                    }
+                    case GATES, TUNNEL, WEBS, HURDLES ->
+                            grounded && material == Material.LIME_CONCRETE;
+                    case CORNERS, CHECKPOINTS, SLALOM, PARKOUR ->
+                            grounded && arena.onPad(bay, progress, floor);
+                    default -> false;
+                };
+        if (hit) record(player);
     }
 
     @Override
     public void onPlayerInteract(PlayerInteractEvent event) {
-        Player player = event.getPlayer();
-        Block block = event.getClickedBlock();
+        var player = event.getPlayer();
         var task = activeTask(player);
-        if (event.getHand() == EquipmentSlot.HAND && task != null) {
+        var block = event.getClickedBlock();
+        if (task == null || event.getHand() != EquipmentSlot.HAND) {
+            event.setCancelled(true);
+            return;
+        }
+        if (task == TARGETS
+                && event.getMaterial() == Material.BOW
+                && event.getAction().isRightClick()) return;
+        if (block != null && event.useInteractedBlock() != Event.Result.DENY) {
             int bay = bays.get(player.getUniqueId());
-            switch (event.getAction()) {
-                case RIGHT_CLICK_AIR -> {
-                    if (task == TARGETS && event.getMaterial() == Material.BOW) return;
+            if (event.getAction().isLeftClick()) {
+                if (arena.canBreak(bay, block)) return;
+                if (task == MUSIC && arena.target(bay, block)) {
+                    player.playSound(block.getLocation(), Sound.BLOCK_NOTE_BLOCK_HARP, 1, 1);
+                    record(player);
                 }
-                case LEFT_CLICK_BLOCK -> {
-                    if (block != null
-                            && task.action == WaitForItRound.Action.BREAK
-                            && round.canRecord(
-                                    player.getUniqueId(),
-                                    arena.targetAt(bay, task, block),
-                                    elapsed())) return;
+            } else if (event.getAction().isRightClick()) {
+                if (task.family == Family.WORKSHOP
+                        && block.getType() == Material.CRAFTING_TABLE
+                        && arena.contains(bay, block.getLocation())) return;
+                if (arena.canPlace(
+                        bay, block.getRelative(event.getBlockFace()), event.getMaterial())) return;
+                if (arena.target(bay, block)) {
+                    switch (task) {
+                        case GATES -> {
+                            return;
+                        }
+                        case BELL -> {
+                            if (event.getBlockFace().getModY() == 0) {
+                                record(player);
+                                return;
+                            }
+                        }
+                        case PUMPKIN -> {
+                            if (event.getMaterial() == Material.SHEARS) {
+                                block.setType(Material.CARVED_PUMPKIN, false);
+                                record(player);
+                            }
+                        }
+                        case LAMP, MATCH, ODD -> record(player);
+                        default -> {}
+                    }
                 }
-                case RIGHT_CLICK_BLOCK -> {
-                    if (task == TARGETS && event.getMaterial() == Material.BOW) return;
-                    if (block != null && useBlock(event, player, bay, task, block)) return;
-                }
-                default -> {}
             }
         }
         event.setCancelled(true);
-    }
-
-    private boolean useBlock(
-            PlayerInteractEvent event,
-            Player player,
-            int bay,
-            WaitForItRound.Task task,
-            Block block) {
-        return switch (task.action) {
-            case CRAFT -> arena.isWorkbench(bay, block);
-            case LOOT -> arena.isBarrel(bay, block);
-            case USE ->
-                    event.useInteractedBlock() != Event.Result.DENY
-                            && validUse(event, player, task)
-                            && record(player, arena.targetAt(bay, task, block));
-            case PLACE ->
-                    event.getBlockFace() == BlockFace.UP
-                            && placementAllowed(
-                                    player,
-                                    bay,
-                                    block.getRelative(BlockFace.UP),
-                                    event.getMaterial());
-            default -> false;
-        };
-    }
-
-    private static boolean validUse(
-            PlayerInteractEvent event, Player player, WaitForItRound.Task task) {
-        return switch (task) {
-            case BOOKS ->
-                    event.getMaterial() == Material.BOOK
-                            && event.getBlockFace() == BlockFace.SOUTH
-                            && !player.isSneaking();
-            case CANDLES ->
-                    event.getMaterial() == Material.FLINT_AND_STEEL
-                            && event.useItemInHand() != Event.Result.DENY;
-            default -> true;
-        };
     }
 
     @Override
     protected void handleBlockBreak(BlockBreakEvent event) {
         Player player = event.getPlayer();
-        var task = activeTask(player);
-        if (event.isCancelled() || task == null || task.action != WaitForItRound.Action.BREAK) {
-            event.setCancelled(true);
-            return;
-        }
-        Block block = event.getBlock();
-        var goal = arena.targetAt(bays.get(player.getUniqueId()), task, block);
-        if (!record(player, goal)) {
+        Task task = activeTask(player);
+        if (event.isCancelled()
+                || task == null
+                || !arena.canBreak(bays.get(player.getUniqueId()), event.getBlock())) {
             event.setCancelled(true);
             return;
         }
         event.setDropItems(false);
         event.setExpToDrop(0);
-        Material gathered =
-                switch (goal) {
-                    case CARROT -> Material.CARROT;
-                    case COPPER -> Material.RAW_COPPER;
-                    case IRON -> Material.RAW_IRON;
-                    case WEB -> Material.STRING;
-                    default -> block.getType();
-                };
-        player.getInventory().addItem(new ItemStack(gathered));
-    }
-
-    private boolean placementAllowed(Player player, int bay, Block block, Material material) {
-        var placement = arena.placementAt(bay, block);
-        return placement != null
-                && placement.material() == material
-                && round.canRecord(player.getUniqueId(), placement.goal(), elapsed());
+        if (task.family != Family.ESCAPE) record(player);
     }
 
     @Override
     protected void handleBlockPlace(BlockPlaceEvent event) {
         Player player = event.getPlayer();
-        Block block = event.getBlockPlaced();
-        var task = activeTask(player);
-        if (!event.isCancelled()
-                && event.canBuild()
-                && event.getHand() == EquipmentSlot.HAND
-                && task != null
-                && task.action == WaitForItRound.Action.PLACE) {
-            int bay = bays.get(player.getUniqueId());
-            if (placementAllowed(player, bay, block, block.getType())
-                    && record(player, arena.placementAt(bay, block).goal())) return;
-        }
-        event.setCancelled(true);
+        var block = event.getBlockPlaced();
+        if (event.isCancelled()
+                || !event.canBuild()
+                || event.getHand() != EquipmentSlot.HAND
+                || activeTask(player) == null
+                || !arena.canPlace(bays.get(player.getUniqueId()), block, block.getType())
+                || !record(player)) event.setCancelled(true);
     }
 
     @Override
@@ -452,7 +560,8 @@ final class WaitForItSession extends PartySurvivalSession {
         if (hit != null
                 && arrow.getShooter() instanceof Player player
                 && activeTask(player) == TARGETS)
-            record(player, arena.targetAt(bays.get(player.getUniqueId()), TARGETS, hit));
+            if (arena.target(bays.get(player.getUniqueId()), hit)
+                    && attempts.get(player.getUniqueId()).hits.add(hit)) record(player);
         arrow.remove();
     }
 
@@ -465,30 +574,12 @@ final class WaitForItSession extends PartySurvivalSession {
             return;
         }
         var task = activeTask(player);
-        if (task == TREASURE) {
-            if (event.isCancelled() || !takeTreasure(player, event)) event.setCancelled(true);
-            return;
-        }
         if (!canCraft(task, event.getView())
                 || event.getClickedInventory() == null
                 || switch (event.getAction()) {
                     case DROP_ALL_CURSOR, DROP_ONE_CURSOR, DROP_ALL_SLOT, DROP_ONE_SLOT -> true;
                     default -> false;
                 }) event.setCancelled(true);
-    }
-
-    private boolean takeTreasure(Player player, InventoryClickEvent event) {
-        var inventory = event.getView().getTopInventory();
-        Location container = inventory.getLocation();
-        if (event.getView().getType() != InventoryType.BARREL
-                || event.getClickedInventory() != inventory
-                || container == null
-                || !arena.isBarrel(bays.get(player.getUniqueId()), container.getBlock())
-                || event.getCurrentItem() == null
-                || event.getCurrentItem().getType() != Material.EMERALD
-                || !takeClick(event)
-                || !record(player, ITEM)) return false;
-        return true;
     }
 
     @Override
@@ -514,7 +605,7 @@ final class WaitForItSession extends PartySurvivalSession {
     public void onRecipeCrafted(CraftItemEvent event) {
         if (!(event.getWhoClicked() instanceof Player player)) return;
         var task = activeTask(player);
-        if (validCraft(task, event)) record(player, task == CRAFT ? PICKAXE : ITEM);
+        if (validCraft(task, event)) record(player);
     }
 
     private static boolean validCraft(WaitForItRound.Task task, CraftItemEvent event) {
@@ -546,52 +637,35 @@ final class WaitForItSession extends PartySurvivalSession {
 
     private static boolean canCraft(WaitForItRound.Task task, InventoryView view) {
         return task != null
-                && task.action == WaitForItRound.Action.CRAFT
+                && task.family == Family.WORKSHOP
                 && view.getType() == InventoryType.WORKBENCH;
     }
 
-    private WaitForItRound.Task activeTask(Player player) {
-        UUID id = player.getUniqueId();
-        if (!playing()
-                || context.ended()
-                || !alive(player)
-                || !world.equals(player.getWorld())
-                || !bays.containsKey(id)
-                || !round.running(elapsed())) return null;
-        return round.task(id);
+    private Task activeTask(Player player) {
+        var id = player.getUniqueId();
+        return playing()
+                        && !context.ended()
+                        && alive(player)
+                        && world.equals(player.getWorld())
+                        && bays.containsKey(id)
+                        && round.accepts(id, elapsed())
+                ? round.task()
+                : null;
     }
 
-    private boolean record(Player player, WaitForItRound.Goal goal) {
-        UUID id = player.getUniqueId();
-        var task = round.task(id);
-        switch (round.record(id, goal, elapsed())) {
-            case IGNORED -> {
-                return false;
-            }
-            case PARTIAL ->
-                    player.playSound(player.getLocation(), Sound.ENTITY_ITEM_PICKUP, .6f, 1.4f);
-            case COMPLETE -> {
-                player.sendMessage(
-                        I18n.tr(KEY + "success_task", taskText(task, "name"))
-                                .color(NamedTextColor.GREEN));
-                player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, .75f, 1.35f);
-            }
-        }
+    private boolean record(Player player) {
+        var id = player.getUniqueId();
+        if (!round.record(id, elapsed())) return false;
+        if (round.done(id))
+            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, .65f, 1.35f);
+        else if (round.task().needed > 0)
+            player.playSound(player.getLocation(), Sound.ENTITY_ITEM_PICKUP, .6f, 1.4f);
         showObjective(player);
         return true;
     }
 
-    private static Component taskText(WaitForItRound.Task task, String part) {
+    static Component taskText(Task task, String part) {
         return I18n.tr(KEY + "task." + task.key + "." + part);
-    }
-
-    private Component completed(UUID player) {
-        return I18n.tr(KEY + "completed", round.completed(player), TASK_COUNT)
-                .color(NamedTextColor.WHITE);
-    }
-
-    private static String seconds(long ticks) {
-        return String.format(Locale.ROOT, "%.2f", ticks / 20.0);
     }
 
     private static void clearTaskItems(Player player) {
@@ -622,6 +696,7 @@ final class WaitForItSession extends PartySurvivalSession {
 
     @Override
     void cleanup() {
+        services.sidebar().setNonCollidingPlayers(List.of(), false);
         arrows.values().forEach(AbstractArrow::remove);
         arrows.clear();
         for (Player player : alivePlayers())

@@ -68,6 +68,13 @@ public final class SidebarVisibilityCheck {
         require(!seeInvisible[0], "Teammates cannot see invisible bodies");
         apply.invoke(service, board);
         require(entries.size() == 2 && !seeInvisible[0], "Sidebar refresh preserves presentation");
+        service.setNonCollidingPlayers(List.of("Alice", "Bob"), true);
+        apply.invoke(service, board);
+        require(
+                entries.size() == 2
+                        && options.get(Team.Option.NAME_TAG_VISIBILITY) == Team.OptionStatus.ALWAYS
+                        && options.get(Team.Option.COLLISION_RULE) == Team.OptionStatus.NEVER,
+                "Wait For It keeps names visible without pushing");
         service.setHiddenNonCollidingPlayers(List.of());
         apply.invoke(service, board);
         require(
