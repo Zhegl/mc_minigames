@@ -8,7 +8,7 @@ Join from the lobby compass or with `/play rounds [mode]`. Draft stackable weapo
 | --- | --- | ---: | --- | --- |
 | `group` | 2–16 | 3 | 1 weapon (of 4) + 1/round (of 4) | Standard Group PvP; 3 cards total, 30s per draft. |
 | `endurance` | 2–16 | 5 | 1 weapon (of 4) + 1/round (of 4) | Longer 5-round progression; 5 cards total, 30s per draft. |
-| `duel` | 2 | 3 | 1 weapon (of 4) + 1/round (of 4) | 1v1 BO3 (first to 2 round wins); excludes FFA-only cards, kill points and Leader Bounty. |
+| `duel` | 2 | First to 3 points | 1 weapon (of 4) + 1/round (of 4) | Each round win gives one point. Draws give neither player a point. Draft again after each round until someone reaches three. |
 | `chaos` | 2–16 | 5 | 1 weapon (of 4) + 1/round (of 4) | 5 cards total, boosted high-rarity odds and round-level arena mutators. |
 
 ## Draft, scoring and anti-snowball
@@ -16,7 +16,7 @@ Join from the lobby compass or with `/play rounds [mode]`. Draft stackable weapo
 - **Draft flow:** Every draft offers **4 choices** for 1 pick (30s timer). The starter draft offers strictly weapons; between-round drafts offer perks plus at most 1 optional weapon (up to **3** total weapons, `MAX_WEAPONS = 3`). Cards with shared tags gain a **1.15×** affinity weight, `requiresProjectile` perks only appear once you hold a projectile weapon, and `META_PLAGIARISM` is excluded from starter drafts. Each draft begins with 1 reroll (up to 4 with underdog and card bonuses). Timeout auto-picks avoid Cursed cards whenever any non-cursed option is offered.
 - **Rarities:** Cards roll across five tiers with `(base / underdog / chaos)` weights: **Common** (`46/38/30`), **Rare** (`30/32/30`), **Epic** (`14/17/22`), **Legendary** (`5/7/10`) and **Cursed** (`5/6/8`). `META_GAMBLER_LUCK` adds +4 Epic, +2 Legendary and -6 Common (min 10) when outside the top half.
 - **Underdog catch-up:** Players below the match median (or tied at the bottom below the leader) receive **+1 extra reroll** and underdog rarity weights.
-- **Scoring & Leader Bounty:** FFA rounds award **3 / 2 / 1 / 0** placement points (`3 / 0` in `duel`), plus **+1 point** per 2 kills in a round (capped at **+2** kill points/round; disabled in `duel`). From Round 2 onward in non-Duel modes, the leader (>0 pts) carries a **Leader Bounty**: killing them awards **+1 point** and **+4 HP** (base kill heal is **+2 HP**).
+- **Scoring & Leader Bounty:** FFA rounds award **3 / 2 / 1 / 0** placement points, plus **+1 point** per 2 kills in a round (capped at **+2** kill points/round; disabled in `duel`). From Round 2 onward in non-Duel modes, the leader (>0 pts) carries a **Leader Bounty**: killing them awards **+1 point** and **+4 HP** (base kill heal is **+2 HP**).
 - **Cover & anti-camp:** Fighters start each round with 12 wool (placed wool decays after **12 s**). Avoiding combat for **22 s** applies Glowing. Overtime clears placed blocks and shrinks the border.
 
 ## Procedural arenas and mutators

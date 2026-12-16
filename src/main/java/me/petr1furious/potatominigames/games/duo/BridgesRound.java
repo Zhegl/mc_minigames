@@ -18,19 +18,19 @@ final class BridgesRound {
         CALDERA,
         VIADUCT,
         MOSAIC,
-        DOCKS,
+        CROSSROADS,
         STRAIGHT;
 
         private static final List<Layout> ROTATION =
-                List.of(STRAIT, FORK, WEAVE, CALDERA, VIADUCT, MOSAIC, DOCKS);
+                List.of(STRAIT, FORK, WEAVE, CALDERA, VIADUCT, MOSAIC, CROSSROADS);
 
         static Layout initial(String variant, Random random) {
             if ("straight".equals(variant)) return STRAIGHT;
             return ROTATION.get(random.nextInt(ROTATION.size()));
         }
 
-        Layout next(Random random) {
-            if (this == STRAIGHT) return this;
+        Layout afterGoal(Random random, boolean persistent) {
+            if (persistent || this == STRAIGHT) return this;
             int size = ROTATION.size();
             return ROTATION.get((ROTATION.indexOf(this) + 1 + random.nextInt(size - 1)) % size);
         }
@@ -68,7 +68,12 @@ final class BridgesRound {
                             || (offset == 0 && lane <= 5)
                             || z == crossing;
                 }
-                case DOCKS -> lane <= 3 || (d <= 12 && lane == 6) || (d % 6 == 0 && lane <= 6);
+                case CROSSROADS ->
+                        lane == 0
+                                || d + lane <= 3
+                                // Overlap successive steps so each diagonal is walkable.
+                                || (lane >= 2 && lane <= 5 && Math.abs(d - 3 * (lane - 1)) <= 2)
+                                || (lane == 5 && d >= 14);
             };
         }
 
@@ -93,22 +98,11 @@ final class BridgesRound {
                 int height = Math.clamp(12 - d, 0, 3);
                 return y == height || (y == 0 && d <= 1);
             }
-            if (this == DOCKS && y > 0) {
-                int side = z * Integer.signum(x);
-                return y <= 2
-                        && ((d >= 3 && d <= 4 && side >= 0 && side <= 2)
-                                || (d >= 9 && d <= 10 && side <= 0 && side >= -2));
-            }
             return y == 0;
         }
     }
 
     private final int[] goals = new int[2];
-
-    static boolean inGoal(int side, int x, double y, int z) {
-        int target = side == 0 ? PORTAL : -PORTAL;
-        return Math.abs(x - target) <= 1 && Math.abs(z) <= 1 && y >= FLOOR && y < FLOOR + .8;
-    }
 
     void score(boolean red, boolean blue) {
         if (won() || red == blue) return;

@@ -73,7 +73,7 @@ final class RoundsStandings {
      * Awards bonus match points (e.g., BLD_MARTYR_BOMB posthumous kill) directly into standings.
      */
     void addBonusPoint(UUID id, int delta) {
-        if (id == null || delta <= 0) return;
+        if (mode.duel || id == null || delta <= 0) return;
         PlayerStats s = stats.get(id);
         if (s != null) {
             s.matchPoints += delta;
@@ -155,6 +155,20 @@ final class RoundsStandings {
             }
         }
 
+        if (mode.duel) {
+            Map<UUID, Integer> awarded = new LinkedHashMap<>();
+            for (UUID id : roundParticipants) {
+                boolean won = topTied.size() == 1 && topTied.contains(id);
+                if (won) {
+                    PlayerStats winner = stats.get(id);
+                    winner.roundWins++;
+                    winner.matchPoints++;
+                }
+                awarded.put(id, won ? 1 : 0);
+            }
+            return awarded;
+        }
+
         List<UUID> eliminated = new ArrayList<>();
         for (UUID id : roundParticipants) {
             if (!topTied.contains(id)) {
@@ -190,9 +204,6 @@ final class RoundsStandings {
     }
 
     private int placementPoints(int placeIndex) {
-        if (mode.duel) {
-            return placeIndex == 0 ? 3 : 0;
-        }
         return switch (placeIndex) {
             case 0 -> 3;
             case 1 -> 2;
@@ -278,10 +289,8 @@ final class RoundsStandings {
         return s == null ? 0.0 : s.totalDamageDealt;
     }
 
-    boolean hasDuelWinner(int roundNumber) {
-        if (!mode.duel) return false;
-        List<UUID> order = ranked();
-        int topWins = order.isEmpty() ? 0 : wins(order.getFirst());
-        return topWins >= 2 || roundNumber >= mode.totalRounds;
+    boolean matchComplete() {
+        if (!mode.duel) return currentRound >= mode.matchTarget;
+        return stats.values().stream().anyMatch(s -> s.matchPoints >= mode.matchTarget);
     }
 }

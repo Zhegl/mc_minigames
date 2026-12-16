@@ -18,11 +18,13 @@ import java.util.Set;
  */
 final class BridgesArena {
     private final World world;
+    private final BridgesPlatform platform;
     private final Set<Block> wool = new HashSet<>();
     private final List<Block> span = new ArrayList<>();
 
-    BridgesArena(World world) {
+    BridgesArena(World world, BridgesPlatform platform) {
         this.world = world;
+        this.platform = platform;
         island(-1, Material.RED_CONCRETE, Material.RED_STAINED_GLASS);
         island(1, Material.BLUE_CONCRETE, Material.BLUE_STAINED_GLASS);
         world.setSpawnLocation(-20, FLOOR + 1, 0);
@@ -38,39 +40,87 @@ final class BridgesArena {
     }
 
     private void island(int sign, Material color, Material glass) {
-        for (int d = EDGE + 1; d <= 29; d++) {
-            for (int z = -6; z <= 6; z++) {
-                int x = sign * d;
-                int rim = Math.max(Math.abs(d - PORTAL), Math.abs(z));
-                int edge = Math.max(Math.abs(d - 23), Math.abs(z));
+        for (int d = EDGE + 1; d <= platform.lastX(); d++) {
+            int x = sign * d;
+            for (int z = -BridgesPlatform.WIDTH; z <= BridgesPlatform.WIDTH; z++) {
+                int top = platform.surface(x, z);
+                if (top == BridgesPlatform.GAP) continue;
+                int rim = platform.rim(x, z);
                 if (rim <= 1) {
-                    set(x, FLOOR - 2, z, Material.SEA_LANTERN);
-                    set(x, FLOOR - 1, z, glass);
-                } else {
-                    set(x, FLOOR - 1, z, Material.POLISHED_DEEPSLATE);
+                    set(x, FLOOR + top - 1, z, Material.SEA_LANTERN);
+                    set(x, FLOOR + top, z, glass);
+                    continue;
+                }
+                if (platform.tunnel(d, z)) {
                     set(
                             x,
-                            FLOOR,
+                            FLOOR + platform.goalLevel(),
                             z,
-                            rim == 2 || edge == 6
-                                    ? color
-                                    : Math.abs(z) == 2
-                                            ? Material.SMOOTH_QUARTZ
-                                            : Material.LIGHT_GRAY_CONCRETE);
+                            d % 3 == 0 && z == 0 ? Material.SEA_LANTERN : Material.DARK_PRISMARINE);
+                } else if (platform == BridgesPlatform.LIGHTHOUSE && top > 0) {
+                    for (int h = -1; h < top; h++) {
+                        Material band =
+                                switch (h) {
+                                    case 1, 4 -> color;
+                                    case 6 -> Material.SEA_LANTERN;
+                                    default -> Material.SMOOTH_QUARTZ;
+                                };
+                        set(x, FLOOR + h, z, band);
+                    }
+                } else {
+                    for (int h = Math.min(-1, top - 1); h < top; h++)
+                        set(x, FLOOR + h, z, Material.POLISHED_DEEPSLATE);
                 }
+                set(x, FLOOR + top, z, platformMaterial(d, z, top, rim, color));
+                if (platform.lintel(d, z)) set(x, FLOOR + 3, z, color);
             }
         }
         // The arch stands behind the recessed goal, leaving the front and sides open to runners.
-        for (int z = -3; z <= 3; z++) {
-            for (int h = 1; h <= 6; h++) {
-                if (Math.abs(z) == 3 || h == 6)
+        int archX = sign * (platform.goalX() + 3);
+        for (int offset = -3; offset <= 3; offset++) {
+            int z = platform.goalZ(sign) + offset;
+            int ground = platform.surface(archX, z);
+            if (ground == BridgesPlatform.GAP) continue;
+            for (int h = ground + 1; h <= 6; h++) {
+                if (Math.abs(offset) == 3 || h == 6)
                     set(
-                            sign * 27,
+                            archX,
                             FLOOR + h,
                             z,
-                            (h + Math.abs(z)) % 4 == 0 ? Material.SEA_LANTERN : color);
+                            (h + Math.abs(offset)) % 4 == 0 ? Material.SEA_LANTERN : color);
             }
         }
+    }
+
+    private Material platformMaterial(int d, int z, int top, int rim, Material color) {
+        int lane = Math.abs(z);
+        if (rim == 2 && top == platform.goalLevel()) return color;
+        if (d == EDGE + 1 || d == platform.lastX()) return color;
+        return switch (platform) {
+            case PLAZA ->
+                    lane == 6
+                            ? color
+                            : lane == 2 ? Material.SMOOTH_QUARTZ : Material.LIGHT_GRAY_CONCRETE;
+            case BASTION ->
+                    top > 0 ? color : lane == 3 ? Material.SMOOTH_QUARTZ : Material.TUFF_BRICKS;
+            case RING -> {
+                if (d >= 21 && d <= 26) {
+                    if (lane == 5 + Math.min(d - 21, 26 - d)) yield color;
+                    yield lane == 5 ? Material.SEA_LANTERN : Material.CUT_COPPER;
+                }
+                yield lane == 2 ? Material.CHISELED_SANDSTONE : Material.SMOOTH_SANDSTONE;
+            }
+            case ATOLL ->
+                    lane == 5 ? color : top < 0 ? Material.SEA_LANTERN : Material.PRISMARINE_BRICKS;
+            case LIGHTHOUSE ->
+                    top > 0 ? color : lane == 2 ? Material.SMOOTH_QUARTZ : Material.DARK_PRISMARINE;
+            case GLACIER ->
+                    lane <= 1 && d <= 21
+                            ? Material.BLUE_ICE
+                            : top < 0 ? Material.LIGHT_BLUE_CONCRETE : Material.SNOW_BLOCK;
+            case VAULT ->
+                    lane == 7 ? color : top < 0 ? Material.DARK_PRISMARINE : Material.PURPUR_BLOCK;
+        };
     }
 
     void reset(Layout layout) {
@@ -97,6 +147,12 @@ final class BridgesArena {
             if (x == 0) return Material.WHITE_WOOL;
             return x < 0 ? Material.RED_WOOL : Material.BLUE_WOOL;
         }
+        if (layout == Layout.CROSSROADS) {
+            if (x == 0 && z == 0) return Material.SEA_LANTERN;
+            if (d + lane <= 3) return Material.POLISHED_BLACKSTONE;
+            if (lane == 0) return Material.SMOOTH_QUARTZ;
+            return x * z > 0 ? Material.PRISMARINE_BRICKS : Material.CUT_COPPER;
+        }
         if (x == 0)
             return layout == Layout.CALDERA ? Material.OCHRE_FROGLIGHT : Material.SEA_LANTERN;
         return switch (layout) {
@@ -116,12 +172,6 @@ final class BridgesArena {
                             : ((d + 4) / 8 + (lane + 2) / 5) % 2 == 0
                                     ? Material.CYAN_TERRACOTTA
                                     : Material.YELLOW_TERRACOTTA;
-            case DOCKS ->
-                    y > 0
-                            ? (y == 2 ? Material.STRIPPED_SPRUCE_WOOD : Material.DARK_OAK_PLANKS)
-                            : lane == 6 || d % 6 == 0
-                                    ? Material.STRIPPED_OAK_WOOD
-                                    : Material.SPRUCE_PLANKS;
             default -> d % 4 == 0 ? Material.POLISHED_ANDESITE : Material.SMOOTH_QUARTZ;
         };
     }

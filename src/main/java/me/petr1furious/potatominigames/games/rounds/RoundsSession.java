@@ -270,7 +270,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
 
         services.messages()
                 .broadcast(
-                        I18n.tr("rounds.rules", mode.totalRounds)
+                        I18n.tr(mode.duel ? "rounds.duel.rules" : "rounds.rules", mode.matchTarget)
                                 .color(NamedTextColor.LIGHT_PURPLE));
 
         beginStarterDraft();
@@ -370,7 +370,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                 phaseSecondsLeft--;
                 updateHud();
                 if (phaseSecondsLeft <= 0L) {
-                    if (roundNumber >= mode.totalRounds || standings.hasDuelWinner(roundNumber)) {
+                    if (standings.matchComplete()) {
                         finishMatch();
                     } else {
                         beginBetweenDraft();
@@ -551,7 +551,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             return;
         }
 
-        if (mode.chaos || (mode == RoundsMode.ENDURANCE && roundNumber == mode.totalRounds)) {
+        if (mode.chaos || (mode == RoundsMode.ENDURANCE && roundNumber == mode.matchTarget)) {
             activeMutator = RoundsMutator.pick(random);
         } else {
             activeMutator = null;
@@ -607,10 +607,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         phase = Phase.COUNTDOWN;
         phaseSecondsLeft = Math.max(1, config.countdownSeconds.get());
 
-        services.messages()
-                .broadcast(
-                        I18n.tr("rounds.round.title", roundNumber, mode.totalRounds)
-                                .color(NamedTextColor.GOLD));
+        services.messages().broadcast(roundTitle(roundNumber).color(NamedTextColor.GOLD));
         services.messages()
                 .broadcast(
                         I18n.tr("rounds.round.arena", layout.title().color(NamedTextColor.AQUA))
@@ -631,8 +628,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                         : msg;
         Title title =
                 Title.title(
-                        I18n.tr("rounds.round.title", roundNumber, mode.totalRounds)
-                                .color(NamedTextColor.GOLD),
+                        roundTitle(roundNumber).color(NamedTextColor.GOLD),
                         subtitle,
                         COUNTDOWN_TIMES);
         for (Player p : services.session().audiencePlayers()) {
@@ -731,8 +727,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             services.messages().broadcast(titleHeadline);
         }
 
-        boolean finalRound =
-                roundNumber >= mode.totalRounds || standings.hasDuelWinner(roundNumber);
+        boolean finalRound = standings.matchComplete();
         Component titleSub =
                 I18n.tr(finalRound ? "rounds.round.match_end_sub" : "rounds.round.next_draft_sub")
                         .color(NamedTextColor.GRAY);
@@ -1050,21 +1045,26 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         }
     }
 
+    private Component roundTitle(int number) {
+        return I18n.tr(
+                mode.duel ? "rounds.duel.round" : "rounds.round.title", number, mode.matchTarget);
+    }
+
     private void updateHud() {
         if (closed || bossBar == null) return;
 
+        int displayRound =
+                switch (phase) {
+                    case STARTER_DRAFT, BETWEEN_DRAFT -> roundNumber + 1;
+                    default -> roundNumber;
+                };
+        Component round =
+                mode.duel
+                        ? roundTitle(displayRound)
+                        : I18n.tr("rounds.bar.round", displayRound, mode.matchTarget);
         switch (phase) {
             case STARTER_DRAFT, BETWEEN_DRAFT -> {
-                int displayRound =
-                        phase == Phase.STARTER_DRAFT
-                                ? 1
-                                : Math.min(mode.totalRounds, roundNumber + 1);
-                bossBar.name(
-                        I18n.tr(
-                                "rounds.bar.draft",
-                                displayRound,
-                                mode.totalRounds,
-                                Math.max(0L, phaseSecondsLeft)));
+                bossBar.name(I18n.tr("rounds.bar.draft", round, Math.max(0L, phaseSecondsLeft)));
                 bossBar.color(BossBar.Color.PURPLE);
                 bossBar.progress(
                         Math.clamp(
@@ -1074,11 +1074,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             }
             case COUNTDOWN -> {
                 bossBar.name(
-                        I18n.tr(
-                                "rounds.bar.countdown",
-                                roundNumber,
-                                mode.totalRounds,
-                                Math.max(0L, phaseSecondsLeft)));
+                        I18n.tr("rounds.bar.countdown", round, Math.max(0L, phaseSecondsLeft)));
                 bossBar.color(BossBar.Color.YELLOW);
                 bossBar.progress(
                         Math.clamp(
@@ -1089,19 +1085,13 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             }
             case FIGHT -> {
                 if (overtimeTriggered) {
-                    bossBar.name(
-                            I18n.tr(
-                                    "rounds.bar.overtime",
-                                    roundNumber,
-                                    mode.totalRounds,
-                                    standings.aliveCount()));
+                    bossBar.name(I18n.tr("rounds.bar.overtime", round, standings.aliveCount()));
                     bossBar.color(BossBar.Color.RED);
                 } else {
                     bossBar.name(
                             I18n.tr(
                                     "rounds.bar.fight",
-                                    roundNumber,
-                                    mode.totalRounds,
+                                    round,
                                     TimeFormat.clock(Math.max(0L, phaseSecondsLeft)),
                                     standings.aliveCount()));
                     bossBar.color(BossBar.Color.GREEN);
@@ -1113,7 +1103,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                                 1f));
             }
             case ROUND_RESULT, DONE -> {
-                bossBar.name(I18n.tr("rounds.round.title", roundNumber, mode.totalRounds));
+                bossBar.name(roundTitle(roundNumber));
                 bossBar.color(BossBar.Color.BLUE);
                 bossBar.progress(1f);
             }
@@ -1126,7 +1116,9 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         for (Player viewer : services.participants().onlinePlayers()) {
             List<Component> lines = new ArrayList<>();
             lines.add(
-                    I18n.tr("rounds.hud.round", Math.max(1, roundNumber), mode.totalRounds)
+                    (mode.duel
+                                    ? round
+                                    : I18n.tr("rounds.hud.round", displayRound, mode.matchTarget))
                             .color(NamedTextColor.GOLD));
             lines.add(
                     I18n.tr("rounds.hud.alive", standings.aliveCount())

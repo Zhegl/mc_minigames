@@ -186,7 +186,7 @@ public final class RoundsCheck {
     private static void draftEngine() {
         verifyModeProgression(RoundsMode.GROUP, 1, 2, 3);
         verifyModeProgression(RoundsMode.ENDURANCE, 1, 4, 5);
-        verifyModeProgression(RoundsMode.DUEL, 1, 2, 3);
+        verifyModeProgression(RoundsMode.DUEL, 1, 6, 7);
         verifyModeProgression(RoundsMode.CHAOS, 1, 4, 5);
 
         // Underdog vs leader choices (everyone gets 4) and extra reroll
@@ -429,7 +429,12 @@ public final class RoundsCheck {
         killCap.recordKill(k, v);
         check(killCap.points(k) == 2, "6 kills remain capped at +2 kill points per round");
 
-        // Duel mode: bounty always null, kill points disabled, hasDuelWinner at 2 wins
+        check(!ffa.matchComplete(), "Group continues after two rounds");
+        ffa.startRound(players);
+        ffa.finishRound(List.of(p1));
+        check(ffa.matchComplete(), "Group still ends after three rounds");
+
+        // Duel points come only from outright round wins.
         UUID d1 = UUID.randomUUID();
         UUID d2 = UUID.randomUUID();
         List<UUID> duelPlayers = List.of(d1, d2);
@@ -441,13 +446,40 @@ public final class RoundsCheck {
         check(duel.points(d1) == 0, "Kill points must be disabled in Duel mode");
         duel.recordElimination(d2);
         duel.finishRound(List.of(d1));
-        check(!duel.hasDuelWinner(1), "1 win must not end Duel");
+        check(duel.points(d1) == 1 && duel.points(d2) == 0 && !duel.matchComplete(), "1-0");
+        duel.addBonusPoint(d2, 1);
+        check(duel.points(d2) == 0, "No bonus duel points");
 
         duel.startRound(duelPlayers);
         check(duel.bountyLeader() == null, "Duel bounty leader must remain null in Round 2+");
         duel.recordElimination(d2);
         duel.finishRound(List.of(d1));
-        check(duel.wins(d1) == 2 && duel.hasDuelWinner(2), "2 round wins triggers hasDuelWinner");
+        check(duel.points(d1) == 2 && !duel.matchComplete(), "Continue at 2-0");
+        for (int i = 1; i <= 2; i++) {
+            duel.startRound(duelPlayers);
+            duel.finishRound(List.of(d2));
+            check(duel.points(d2) == i && !duel.matchComplete(), "Continue through 2-2");
+        }
+        duel.startRound(duelPlayers);
+        duel.finishRound(duelPlayers);
+        duel.startRound(duelPlayers);
+        duel.recordElimination(d1);
+        duel.recordElimination(d2);
+        duel.finishRound(List.of());
+        check(
+                duel.points(d1) == 2 && duel.points(d2) == 2 && !duel.matchComplete(),
+                "Timeout and double elimination give no points even after round five");
+        duel.startRound(duelPlayers);
+        duel.finishRound(List.of(d2));
+        check(
+                duel.points(d2) == 3 && duel.matchComplete() && duel.ranked().getFirst().equals(d2),
+                "Comeback wins 3-2");
+        RoundsStandings sweep = new RoundsStandings(duelPlayers, RoundsMode.DUEL);
+        for (int i = 1; i <= 3; i++) {
+            sweep.startRound(duelPlayers);
+            sweep.finishRound(List.of(d1));
+            check(sweep.matchComplete() == (i == 3), "End a sweep on the third point");
+        }
     }
 
     private static void fighterState() {
