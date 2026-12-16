@@ -13,6 +13,7 @@ import net.kyori.adventure.title.Title;
 
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -132,8 +133,14 @@ final class WaitForItSession extends PartySurvivalSession {
         }
 
         for (Player player : players) {
-            if (round.advance(player.getUniqueId())) openTask(player);
-            else if (elapsed % 20 == 0) showTimer(player);
+            UUID id = player.getUniqueId();
+            if (round.advance(id)) openTask(player);
+            else if (elapsed % 20 == 0) showObjective(player);
+            if (elapsed % 8 == 0) {
+                Location cue = arena.guide(bays.get(id), round.nextGoal(id));
+                if (cue != null)
+                    player.spawnParticle(Particle.END_ROD, cue, 4, .18, .12, .18, .005);
+            }
         }
     }
 
@@ -189,19 +196,17 @@ final class WaitForItSession extends PartySurvivalSession {
     }
 
     private void announceTask(Player player, WaitForItRound.Task task) {
-        int next = round.completed(player.getUniqueId()) + 1;
         player.showTitle(
                 Title.title(
-                        text(I18n.tr(KEY + "task_start", next, TASK_COUNT, taskText(task, "name"))),
+                        text(taskText(task, "name")),
                         taskText(task, "hint").color(NamedTextColor.WHITE),
                         Title.Times.times(
-                                Duration.ofMillis(100),
-                                Duration.ofSeconds(2),
-                                Duration.ofMillis(150))));
+                                Duration.ZERO, Duration.ofMillis(1100), Duration.ofMillis(200))));
         player.sendMessage(
                 text(I18n.tr(KEY + "detail", taskText(task, "name"), taskText(task, "detail"))));
         player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING, .6f, 1.6f);
-        showTimer(player);
+        services.sidebar().update(player, text(title), sidebarLines(player, status()));
+        showObjective(player);
     }
 
     @Override
@@ -222,22 +227,34 @@ final class WaitForItSession extends PartySurvivalSession {
                 line.color(NamedTextColor.YELLOW),
                 I18n.tr(KEY + "task_number", round.completed(id) + 1, TASK_COUNT)
                         .color(NamedTextColor.GRAY),
-                objective(id, task),
-                completed(id));
+                taskText(task, "name").color(NamedTextColor.GOLD),
+                taskText(task, "hint").color(NamedTextColor.WHITE));
     }
 
-    private void showTimer(Player player) {
+    private void showObjective(Player player) {
         UUID id = player.getUniqueId();
         var task = round.task(id);
         Component line =
                 task == null
                         ? completed(id).color(NamedTextColor.GREEN)
-                        : I18n.tr(KEY + "timer", objective(id, task), round.secondsLeft(elapsed()))
-                                .color(NamedTextColor.GOLD);
+                        : objective(round, id, task).color(NamedTextColor.GOLD);
         player.sendActionBar(line);
     }
 
-    private Component objective(UUID id, WaitForItRound.Task task) {
+    static Component objective(WaitForItRound round, UUID id, WaitForItRound.Task task) {
+        var goal = round.nextGoal(id);
+        if (goal != null) {
+            String step =
+                    switch (goal) {
+                        case FIRST -> "first";
+                        case SECOND -> "second";
+                        case THIRD -> "third";
+                        default -> throw new IllegalStateException("Invalid route step " + goal);
+                    };
+            var cue = taskText(task, step);
+            if (task == SLALOM && round.collected(id) == 3) cue = taskText(task, "turn");
+            return I18n.tr(KEY + "progress", cue, round.collected(id), task.requiredTotal());
+        }
         return switch (task) {
             case FLOWER ->
                     I18n.tr(
@@ -252,7 +269,11 @@ final class WaitForItSession extends PartySurvivalSession {
                             CROP.required(WHEAT),
                             round.count(id, CARROT),
                             CROP.required(CARROT));
-            case BUTTON -> I18n.tr(KEY + "task.button.progress", round.collected(id));
+            case BUTTON -> {
+                if (round.count(id, BUTTON_LEFT) > 0) yield taskText(task, "right");
+                if (round.count(id, BUTTON_RIGHT) > 0) yield taskText(task, "left");
+                yield taskText(task, "hint");
+            }
             case LOGS ->
                     I18n.tr(
                             KEY + "task.logs.progress",
@@ -556,7 +577,7 @@ final class WaitForItSession extends PartySurvivalSession {
                 player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, .75f, 1.35f);
             }
         }
-        showTimer(player);
+        showObjective(player);
         return true;
     }
 
