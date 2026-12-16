@@ -2,9 +2,7 @@ package me.petr1furious.potatominigames.games.party;
 
 import static me.petr1furious.potatominigames.games.party.WaitForItRound.Goal.*;
 
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -62,12 +60,12 @@ final class WaitForItRound {
         WEBS("webs", Family.GATHER, Action.BREAK, Map.of(WEB, 6)),
         LADDER("ladder", Family.MAKE, Action.CRAFT, Map.of(ITEM, 1)),
         BOOTS("boots", Family.MAKE, Action.CRAFT, Map.of(ITEM, 1)),
-        STACK("stack", Family.MAKE, Action.PLACE, threeGoals()),
+        STACK("stack", Family.MAKE, Action.PLACE, FIRST, SECOND, THIRD),
         LIGHT("light", Family.MAKE, Action.PLACE, threeGoals()),
         LEVERS("levers", Family.SEARCH, Action.USE, threeGoals()),
         TREASURE("treasure", Family.SEARCH, Action.LOOT, Map.of(ITEM, 1)),
-        CHECKPOINTS("checkpoints", Family.SKILL, Action.WALK, threeGoals()),
-        PARKOUR("parkour", Family.SKILL, Action.WALK, threeGoals()),
+        CHECKPOINTS("checkpoints", Family.SKILL, Action.WALK, FIRST, SECOND, THIRD),
+        PARKOUR("parkour", Family.SKILL, Action.WALK, FIRST, SECOND, THIRD),
         TARGETS("targets", Family.SKILL, Action.SHOOT, threeGoals()),
         EXCAVATE("excavate", Family.GATHER, Action.BREAK, threeGoals()),
         VINES("vines", Family.GATHER, Action.BREAK, threeGoals()),
@@ -76,18 +74,30 @@ final class WaitForItRound {
         CANDLES("candles", Family.MAKE, Action.USE, threeGoals()),
         STAIRS("stairs", Family.MAKE, Action.CRAFT, Map.of(ITEM, 1)),
         PLANT("plant", Family.MAKE, Action.PLACE, threeGoals()),
-        SLALOM("slalom", Family.SKILL, Action.WALK, threeGoals());
+        SLALOM("slalom", Family.SKILL, Action.WALK, FIRST, SECOND, THIRD, SECOND, FIRST);
 
         final String key;
         final Family family;
         final Action action;
         private final Map<Goal, Integer> goals;
+        private final List<Goal> route;
 
         Task(String key, Family family, Action action, Map<Goal, Integer> goals) {
             this.key = key;
             this.family = family;
             this.action = action;
             this.goals = goals;
+            route = List.of();
+        }
+
+        Task(String key, Family family, Action action, Goal... steps) {
+            this.key = key;
+            this.family = family;
+            this.action = action;
+            route = List.of(steps);
+            var counts = new EnumMap<Goal, Integer>(Goal.class);
+            for (Goal step : route) counts.merge(step, 1, Integer::sum);
+            goals = Map.copyOf(counts);
         }
 
         int required(Goal goal) {
@@ -99,7 +109,7 @@ final class WaitForItRound {
         }
 
         boolean ordered() {
-            return this == CHECKPOINTS || this == PARKOUR || this == STACK || this == SLALOM;
+            return !route.isEmpty();
         }
 
         private static Map<Goal, Integer> threeGoals() {
@@ -114,8 +124,7 @@ final class WaitForItRound {
     }
 
     private static final int TICKS_PER_SECOND = 20;
-    private static final List<Task> POOL = List.of(Task.values());
-    static final int TASK_COUNT = 6;
+    static final int TASK_COUNT = 12;
     static final int DURATION_SECONDS = 180;
     private static final int RACE_TICKS = DURATION_SECONDS * TICKS_PER_SECOND;
 
@@ -136,18 +145,29 @@ final class WaitForItRound {
     }
 
     static List<Task> selectTasks(Random random) {
-        var remaining = new ArrayList<>(POOL);
-        var selected = new ArrayList<Task>(TASK_COUNT);
-        for (Family family : Family.values()) {
-            List<Task> options = remaining.stream().filter(task -> task.family == family).toList();
-            Task drawn = options.get(random.nextInt(options.size()));
-            selected.add(drawn);
-            remaining.remove(drawn);
-        }
-        Collections.shuffle(remaining, random);
-        selected.addAll(remaining.subList(0, TASK_COUNT - selected.size()));
-        Collections.shuffle(selected, random);
-        return List.copyOf(selected);
+        // Alternate controls and keep the longer, precision-heavy tasks towards the finish.
+        Task switches = pick(random, Task.GATES, Task.LEVERS);
+        Task place = pick(random, Task.PLANT, Task.LIGHT);
+        boolean switchesFirst = random.nextBoolean();
+        Task recipe = pick(random, Task.BOOTS, Task.LADDER, Task.CRAFT, Task.STAIRS);
+        boolean craftFirst = random.nextBoolean();
+        return List.of(
+                switchesFirst ? switches : place,
+                pick(random, Task.WEBS, Task.VINES, Task.EXCAVATE),
+                switchesFirst ? place : switches,
+                Task.CHECKPOINTS,
+                pick(random, Task.LOGS, Task.ORES),
+                pick(random, Task.BOOKS, Task.CANDLES),
+                pick(random, Task.FLOWER, Task.CROP),
+                pick(random, Task.BUTTON, Task.TREASURE),
+                craftFirst ? recipe : Task.STACK,
+                pick(random, Task.PARKOUR, Task.TARGETS),
+                craftFirst ? Task.STACK : recipe,
+                Task.SLALOM);
+    }
+
+    private static Task pick(Random random, Task... choices) {
+        return choices[random.nextInt(choices.length)];
     }
 
     void start() {
@@ -195,18 +215,18 @@ final class WaitForItRound {
         return counts == null ? 0 : counts.values().stream().mapToInt(Integer::intValue).sum();
     }
 
+    Goal nextGoal(UUID player) {
+        Task current = task(player);
+        return current == null || !current.ordered() ? null : current.route.get(collected(player));
+    }
+
     boolean canRecord(UUID player, Goal goal, long tick) {
         Task task = task(player);
         if (goal == null
                 || task == null
                 || !running(tick)
                 || count(player, goal) >= task.required(goal)) return false;
-        return !task.ordered()
-                || switch (goal) {
-                    case SECOND -> count(player, FIRST) > 0;
-                    case THIRD -> count(player, SECOND) > 0;
-                    default -> true;
-                };
+        return !task.ordered() || goal == nextGoal(player);
     }
 
     Progress record(UUID player, Goal goal, long tick) {

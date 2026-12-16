@@ -4,10 +4,13 @@ import static me.petr1furious.potatominigames.games.party.WaitForItRound.Goal.*;
 import static me.petr1furious.potatominigames.games.party.WaitForItRound.Progress.*;
 import static me.petr1furious.potatominigames.games.party.WaitForItRound.Task.*;
 
+import me.petr1furious.potatominigames.i18n.I18n;
+
 import org.bukkit.Material;
 
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
@@ -24,7 +27,13 @@ public final class WaitForItCheck {
         sharedGoalCannotSkipTransition();
         oneClockAndExclusiveCutoff();
         standingsByTimeAndCompletedTasks();
-        variedSamplesKeepTheRaceShort();
+        coursesBuildDifficultyWithoutPauses();
+        I18n.register();
+        try {
+            readablePromptsTrackTheCurrentGoal();
+        } finally {
+            I18n.unregister();
+        }
         orderedTasksRequireTheFullRoute();
         allGoalsCountExactlyOncePerTask();
         advancingRebuildsOnlyTheRacersBay();
@@ -47,12 +56,20 @@ public final class WaitForItCheck {
                 "No task fixture exists until a bay opens");
         arena.prepare(0, CHECKPOINTS, new Random(5));
         arena.prepare(1, CHECKPOINTS, new Random(7));
+        var cue = arena.guide(0, FIRST);
+        check(
+                cue.getX() == 4
+                        && cue.getZ() == 11
+                        && cue.getY() == floor + 1.3
+                        && arena.guide(1, FIRST).getX() == secondBay + 4,
+                "Each racer sees the center of their own pad");
         check(
                 blocks.block(3, floor, 10).getType() == Material.LIME_CONCRETE
                         && blocks.block(secondBay + 3, floor, 10).getType()
                                 == Material.LIME_CONCRETE,
                 "Both bays see the same task");
         arena.prepare(0, STAIRS, new Random(8));
+        check(arena.guide(0, FIRST) == null, "New tasks clear old cues");
         check(
                 firstWorkbench.getType() == Material.CRAFTING_TABLE
                         && secondWorkbench.getType() == Material.AIR,
@@ -239,11 +256,26 @@ public final class WaitForItCheck {
                 "Withdrawn racers and spectators cannot place");
     }
 
-    private static void variedSamplesKeepTheRaceShort() {
+    private static void coursesBuildDifficultyWithoutPauses() {
         Set<WaitForItRound.Task> seen = EnumSet.noneOf(WaitForItRound.Task.class);
-        for (int seed = 0; seed < 256; seed++) {
-            var sample = WaitForItRound.selectTasks(new Random(seed));
-            check(sample.size() == 6 && Set.copyOf(sample).size() == 6, "Six distinct tasks");
+        var random = new Random(127);
+        for (int race = 0; race < 256; race++) {
+            var sample = WaitForItRound.selectTasks(random);
+            check(sample.size() == 12 && Set.copyOf(sample).size() == 12, "Twelve distinct tasks");
+            for (int i = 1; i < sample.size(); i++)
+                check(sample.get(i).action != sample.get(i - 1).action, "Alternate controls");
+            check(
+                    sample.get(3) == CHECKPOINTS
+                            && sample.getLast() == SLALOM
+                            && sample.indexOf(STACK) >= 8
+                            && Set.of(PARKOUR, TARGETS).contains(sample.get(9)),
+                    "Learn the colors early, then finish with precision tasks and a return leg");
+            check(
+                    sample.stream()
+                                    .filter(task -> task.action == WaitForItRound.Action.CRAFT)
+                                    .count()
+                            == 1,
+                    "Only one recipe interrupts movement");
             check(
                     sample.stream().map(task -> task.family).distinct().count()
                             == WaitForItRound.Family.values().length,
@@ -267,8 +299,8 @@ public final class WaitForItCheck {
             check(
                     round.finished(ALICE)
                             && round.finished(BOB)
-                            && round.finishTime(ALICE) == 10
-                            && round.finishTime(BOB) == 50,
+                            && round.finishTime(ALICE) == 22
+                            && round.finishTime(BOB) == 62,
                     "The last goal, without a forced wait, records each racer’s time");
         }
         check(
@@ -278,7 +310,7 @@ public final class WaitForItCheck {
     }
 
     private static void orderedTasksRequireTheFullRoute() {
-        for (var task : List.of(CHECKPOINTS, PARKOUR, STACK, SLALOM)) {
+        for (var task : List.of(CHECKPOINTS, PARKOUR, STACK)) {
             var round = new WaitForItRound(PLAYERS, List.of(task));
             round.start();
             check(
@@ -293,6 +325,23 @@ public final class WaitForItCheck {
             check(round.record(ALICE, SECOND, 2) == PARTIAL, "Second step counts");
             check(round.record(ALICE, THIRD, 3) == COMPLETE, "All ordered steps complete the task");
         }
+        var slalom = new WaitForItRound(PLAYERS, List.of(SLALOM));
+        slalom.start();
+        check(
+                slalom.record(ALICE, FIRST, 0) == PARTIAL
+                        && slalom.record(ALICE, SECOND, 1) == PARTIAL
+                        && slalom.record(ALICE, THIRD, 2) == PARTIAL
+                        && slalom.nextGoal(ALICE) == SECOND
+                        && slalom.nextGoal(BOB) == FIRST,
+                "Red starts the return leg only for the racer who reached it");
+        check(
+                slalom.record(ALICE, THIRD, 3) == IGNORED
+                        && slalom.record(ALICE, FIRST, 4) == IGNORED
+                        && slalom.record(ALICE, SECOND, 5) == PARTIAL
+                        && slalom.nextGoal(ALICE) == FIRST
+                        && slalom.record(ALICE, FIRST, 6) == COMPLETE
+                        && slalom.nextGoal(ALICE) == null,
+                "Finish on green only after returning via yellow");
         var targets = new WaitForItRound(PLAYERS, List.of(TARGETS));
         targets.start();
         check(
@@ -301,6 +350,38 @@ public final class WaitForItCheck {
         check(
                 targets.record(ALICE, THIRD, 1) == IGNORED,
                 "One target cannot be hit repeatedly for credit");
+    }
+
+    private static void readablePromptsTrackTheCurrentGoal() {
+        for (Locale locale : List.of(Locale.US, Locale.forLanguageTag("ru-RU"))) {
+            for (var task : WaitForItRound.Task.values()) {
+                String key = "party.wait_for_it.task." + task.key + ".";
+                for (String part : List.of("name", "hint", "detail")) {
+                    String text = I18n.plain(I18n.tr(key + part), locale);
+                    check(I18n.has(key + part) && !text.isBlank(), key + part);
+                    if (part.equals("name")) check(text.length() <= 16, text);
+                    if (part.equals("hint")) check(text.length() <= 30, text);
+                }
+                var round = new WaitForItRound(PLAYERS, List.of(task));
+                round.start();
+                String previous = "";
+                for (int i = 0; i < task.requiredTotal(); i++) {
+                    String line =
+                            I18n.plain(WaitForItSession.objective(round, ALICE, task), locale);
+                    check(
+                            !line.isBlank()
+                                    && !line.contains("party.wait_for_it")
+                                    && !line.equals(previous),
+                            line);
+                    previous = line;
+                    if (!task.ordered()) break;
+                    check(line.contains(i + "/" + task.requiredTotal()), line);
+                    if (task == SLALOM && i == 3)
+                        check(line.contains(I18n.plain(I18n.tr(key + "turn"), locale)), line);
+                    round.record(ALICE, round.nextGoal(ALICE), i);
+                }
+            }
+        }
     }
 
     private static void allGoalsCountExactlyOncePerTask() {
@@ -324,6 +405,15 @@ public final class WaitForItCheck {
             WaitForItRound round, UUID player, WaitForItRound.Task task, long tick) {
         check(round.task(player) == task, "Expected active task " + task);
         int remaining = task.requiredTotal();
+        if (task.ordered()) {
+            while (remaining > 0) {
+                var progress = --remaining == 0 ? COMPLETE : PARTIAL;
+                check(
+                        round.record(player, round.nextGoal(player), tick) == progress,
+                        "Route " + task);
+            }
+            return;
+        }
         for (var goal : WaitForItRound.Goal.values()) {
             for (int i = 0; i < task.required(goal); i++) {
                 var progress = --remaining == 0 ? COMPLETE : PARTIAL;

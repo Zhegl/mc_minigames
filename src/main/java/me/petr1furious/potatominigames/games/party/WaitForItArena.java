@@ -235,6 +235,42 @@ final class WaitForItArena {
         return new Location(world, originX(bay) + 7.5, FLOOR + 1, originZ(bay) + 13.5, 180, 0);
     }
 
+    // Derive the cue from the same tiles that award credit, including the return leg.
+    Location guide(int bay, WaitForItRound.Goal goal) {
+        var setup = current[bay];
+        if (goal == null || setup == null || !setup.task().ordered()) return null;
+        var layout = setup.layout();
+        if (setup.task() == STACK) {
+            for (var entry : layout.placements.entrySet()) {
+                if (entry.getValue().goal() != goal) continue;
+                var pos = entry.getKey();
+                return new Location(
+                        world,
+                        originX(bay) + pos.x() + .5,
+                        FLOOR + pos.y() + .3,
+                        originZ(bay) + pos.z() + .5);
+            }
+            return null;
+        }
+        double x = 0, y = 0, z = 0;
+        int tiles = 0;
+        for (var entry : layout.tiles.entrySet()) {
+            if (entry.getValue().goal() != goal) continue;
+            var pos = entry.getKey();
+            x += pos.x() + .5;
+            y += pos.y() + 1.3;
+            z += pos.z() + .5;
+            tiles++;
+        }
+        return tiles == 0
+                ? null
+                : new Location(
+                        world,
+                        originX(bay) + x / tiles,
+                        FLOOR + y / tiles,
+                        originZ(bay) + z / tiles);
+    }
+
     Location viewpoint() {
         int columns = Math.min(count, COLUMNS);
         int rows = (count + COLUMNS - 1) / COLUMNS;
