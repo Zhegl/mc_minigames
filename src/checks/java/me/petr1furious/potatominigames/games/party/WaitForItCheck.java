@@ -20,6 +20,8 @@ public final class WaitForItCheck {
 
     public static void main(String[] args) {
         synchronizedCommands();
+        completionPace();
+        sharedFields();
         topThreeOnly();
         quantityAndTies();
         sampleDecks();
@@ -43,7 +45,8 @@ public final class WaitForItCheck {
         check(!game.record(OBSERVER, 5) && !game.record(BOB, 4), "Roster and start tick");
         for (var player : PLAYERS) {
             check(game.record(player, 5), "First jump");
-            if (player != DAVE) check(game.record(player, 6), "Second jump");
+            check(game.record(player, 6), "Second stripe");
+            if (player != DAVE) check(game.record(player, 7), "Third stripe");
         }
         check(
                 !game.record(ALICE, 7) && !game.advance(8) && !game.settle(8, PLAYERS),
@@ -72,6 +75,105 @@ public final class WaitForItCheck {
         check(
                 !game.advance(deadline + 42) && game.result(Set.copyOf(PLAYERS)).place(DAVE) == 4,
                 "End of deck");
+    }
+
+    private static void completionPace() {
+        var pace = new WaitForItRound.Pace();
+        for (int i = 0; i < 30; i++) {
+            pace.observe(NOD, 8, 12);
+            pace.observe(SKY, 1, 1);
+            pace.observe(BELL, 0, 6);
+            pace.observe(GRASS, 6, 6);
+        }
+        check(
+                pace.seconds(NOD) == NOD.seconds
+                        && pace.seconds(SKY) == SKY.seconds
+                        && pace.seconds(BELL) == BELL.seconds
+                        && pace.seconds(GRASS) == GRASS.seconds,
+                "Neutral target, solo, speed and most");
+        for (int i = 0; i < 20; i++) {
+            var game = new WaitForItRound(PLAYERS, List.of(SKY), pace);
+            game.advance(0);
+            for (var id : PLAYERS) game.record(id, 1);
+            check(
+                    game.settle(2, PLAYERS) && PLAYERS.stream().allMatch(id -> game.award(id) == 1),
+                    "No cap on winners");
+            pace.observe(DIVE, 0, 12);
+        }
+        check(
+                pace.seconds(SKY) == 3 && pace.seconds(DIVE) == DIVE.seconds + 2,
+                "Adjusted clocks stay bounded");
+        var game = new WaitForItRound(PLAYERS, List.of(SKY), pace);
+        game.advance(0);
+        for (int i = 0; i < 10; i++) pace.observe(SKY, 0, 12);
+        check(
+                game.left(0) == 3 && game.accepts(ALICE, 59) && !game.accepts(BOB, 60),
+                "Concurrent matches never change an active deadline");
+        var next = new WaitForItRound(PLAYERS, List.of(SKY), pace);
+        check(next.advance(0) && next.left(0) == SKY.seconds + 2, "Next match takes the new limit");
+    }
+
+    private static void sharedFields() {
+        var random = new Random(94);
+        for (int players = 1; players <= 12; players++) {
+            var blocks = new PartyArenaCheck.WorldMap();
+            var arena = new WaitForItArena(blocks.world, players);
+            int floor = WaitForItArena.FLOOR;
+            for (Task task : List.of(GRASS, SNOW, WHEAT, PAINT, GARDEN)) {
+                var map = WaitForItLayout.generate(task, players, random);
+                int size = 2 * map.fieldRadius + 1;
+                check(
+                        size <= 13 && size * size >= players * 12,
+                        "Enough shared tiles for " + players);
+                int stock =
+                        task == GARDEN
+                                ? map.placements.size()
+                                : task == PAINT ? map.targets.size() : map.breakable.size();
+                check(stock == size * size, "Single field for " + task);
+                // Ageable block data is covered by the native server check.
+                if (task == WHEAT) continue;
+                arena.prepare(task, random);
+                Set<Integer> starts = new HashSet<>();
+                for (int i = 0; i < players; i++) {
+                    var start = arena.spawn(i);
+                    check(
+                            arena.contains(0, start)
+                                    && starts.add(start.getBlockX() * 100 + start.getBlockZ()),
+                            "Shared, unique start");
+                    check(
+                            !map.tiles.containsKey(
+                                    new WaitForItLayout.Point(
+                                            start.getBlockX(), 0, start.getBlockZ())),
+                            "Clear outside edge");
+                    var tile = blocks.block(0, floor + 1, 7);
+                    if (task == PAINT)
+                        check(arena.target(i, blocks.block(0, floor, 7)), "Common paint square");
+                    else if (task == GARDEN)
+                        check(arena.canPlace(i, tile, Material.OAK_SAPLING), "Common garden");
+                    else check(arena.canBreak(i, tile), "Every player can harvest the center");
+                }
+                if (task == GRASS || task == SNOW) {
+                    var center = blocks.block(0, floor + 1, 7);
+                    center.setType(Material.AIR, false);
+                    check(
+                            !arena.canBreak(players - 1, center),
+                            "A harvested block cannot be scored twice");
+                }
+                arena.prepare(SKY, random);
+                check(
+                        blocks.block(0, floor, 7).getType() == Material.SMOOTH_STONE
+                                && blocks.block(0, floor + 1, 7).getType() == Material.AIR,
+                        "Reset shared field");
+            }
+            for (var task : List.of(MELON, PUMPKIN, LIGHT, DIAMOND, LOGS)) {
+                var map = WaitForItLayout.generate(task, players, random);
+                int stock = map.breakable.size() + map.targets.size() + map.placements.size();
+                int required =
+                        task.needed
+                                * (task.scoring == Scoring.SPEED ? Math.min(3, players) : players);
+                check(stock >= required, task + " has enough for all available awards");
+            }
+        }
     }
 
     private static void topThreeOnly() {
@@ -152,11 +254,11 @@ public final class WaitForItCheck {
                 "Entire catalog available");
         for (Task task : Task.values()) {
             check(
-                    task.seconds >= 5
+                    task.seconds >= 4
                             && task.seconds <= 14
                             && (task.needed == 0) == (task.scoring == Scoring.MOST),
                     task.key);
-            var layout = WaitForItLayout.generate(task, random);
+            var layout = WaitForItLayout.generate(task, 12, random);
             if (!layout.route.isEmpty())
                 check(layout.route.size() == task.needed, "All route steps");
             if (task.family == WaitForItRound.Family.BUILD)
@@ -166,8 +268,22 @@ public final class WaitForItCheck {
                     check(
                             Math.abs(p.x()) <= 4 && p.z() >= 0 && p.z() <= 8,
                             "Within the plot " + task);
-            if (!layout.placements.isEmpty() || !layout.breakable.isEmpty())
-                check(task.personal(), "No shared edits");
+            check(
+                    task.personal() == (task.family == WaitForItRound.Family.BUILD),
+                    "Only construction uses personal plots");
+            if (task.family == WaitForItRound.Family.TOOLS)
+                check(
+                        new HashSet<>(WaitForItSession.toolSequence(task)).size() == task.needed,
+                        "Three distinct tools");
+            if (task.family == WaitForItRound.Family.MATERIAL) {
+                var first = WaitForItSession.padMaterial(task, 0);
+                var second = WaitForItSession.padMaterial(task, 1);
+                check(
+                        first != second
+                                && layout.tiles.containsValue(first)
+                                && layout.tiles.containsValue(second),
+                        "Both required surfaces exist");
+            }
         }
     }
 
