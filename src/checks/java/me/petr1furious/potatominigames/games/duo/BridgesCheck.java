@@ -56,17 +56,19 @@ public final class BridgesCheck {
                 "Viaduct has headroom below the crossing");
         require(!Layout.MOSAIC.deck(4, 0) && Layout.MOSAIC.deck(4, -5), "Side crossing");
         checkCrossroads();
-        require(Layout.STRAIT.buildable(EDGE, FLOOR + 4, -9), "Last legal ledge");
-        require(Layout.STRAIT.buildable(-EDGE, FLOOR - 1, 9), "Recovery under the deck");
-        require(
-                !Layout.STRAIT.buildable(EDGE + 1, FLOOR, 0)
-                        && !Layout.STRAIT.buildable(-EDGE - 1, FLOOR, 0),
-                "Bases protected");
-        require(
-                !Layout.STRAIT.buildable(0, FLOOR + 5, 0)
-                        && !Layout.STRAIT.buildable(0, FLOOR - 2, 0)
-                        && !Layout.STRAIT.buildable(0, FLOOR, 10),
-                "No towers, tunnels or outside paths");
+        for (Layout layout : Layout.values()) {
+            require(layout.buildable(-EDGE, layout.minBuildY(), 9), "Lowest recovery ledge");
+            require(!layout.buildable(0, layout.minBuildY() - 1, 0), "No tunnels below the bridge");
+            for (int y : new int[] {FLOOR, FLOOR + 5, FLOOR + 128}) {
+                require(layout.buildable(EDGE, y, -9), "Build above the bridge in " + layout);
+                require(
+                        !layout.buildable(EDGE + 1, y, 0) && !layout.buildable(-EDGE - 1, y, 0),
+                        "Bases protected at every height");
+                require(
+                        !layout.buildable(0, y, 10) && !layout.buildable(0, y, -10),
+                        "Side boundaries apply at every height");
+            }
+        }
         checkPlatforms(random);
         var match = new BridgesRound();
         require(match.leader() == -1, "Tied at start");
