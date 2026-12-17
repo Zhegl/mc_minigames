@@ -5,7 +5,9 @@ import static org.bukkit.Material.*;
 import org.bukkit.Material;
 
 /** Local origins are at the foot of the subject. A viewer at negative Z sees the front. */
-final class Landmarks {
+public final class Landmarks {
+    private Landmarks() {}
+
     /** A hollow, terraced cliff around the void. Only the top and exposed faces need blocks. */
     static void coast(
             Scenery b, int clear, int outer, Material rock, Material band, Material surface) {
@@ -56,7 +58,7 @@ final class Landmarks {
             }
     }
 
-    static void crag(Scenery b, int radius, int height, Material rock, Material turf) {
+    public static void crag(Scenery b, int radius, int height, Material rock, Material turf) {
         for (int x = -radius; x <= radius; x++)
             for (int z = -radius; z <= radius; z++) {
                 double r = Math.hypot(x, z) / radius;
@@ -79,7 +81,7 @@ final class Landmarks {
         b.at(0, height + 2, 0).shell(5, 2, 4, crown);
     }
 
-    static void palm(Scenery b, int h) {
+    public static void palm(Scenery b, int h) {
         b.line(0, 0, 0, 1, h / 2, 0, STRIPPED_JUNGLE_WOOD);
         b.line(1, h / 2, 0, 3, h, 0, JUNGLE_LOG);
         for (int i = 0; i < 7; i++) {
@@ -104,7 +106,7 @@ final class Landmarks {
         }
     }
 
-    static void turret(Scenery b, int h, Material brick, Material roof) {
+    public static void turret(Scenery b, int h, Material brick, Material roof) {
         for (int y = -5; y < h; y++)
             for (int x = -3; x <= 3; x++)
                 for (int z = -3; z <= 3; z++) {
@@ -165,7 +167,7 @@ final class Landmarks {
         }
     }
 
-    static void airship(Scenery b, Material body, Material fin) {
+    public static void airship(Scenery b, Material body, Material fin) {
         b.shell(12, 5, 5, body);
         for (int x : new int[] {-7, 0, 7})
             for (int n = 0; n < 64; n++) {

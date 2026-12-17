@@ -66,7 +66,6 @@ public final class DuelsGame implements RankedGame {
     public Component description(String mode) {
         return switch (mode) {
             case "pillars" -> I18n.tr("pillars.play.description.chaos");
-            case "bridges" -> I18n.tr("duo.menu.hint.bridges");
             case "rounds" -> I18n.tr("rounds.mode.duel.description");
             default -> I18n.tr("core.duels.rules." + mode);
         };

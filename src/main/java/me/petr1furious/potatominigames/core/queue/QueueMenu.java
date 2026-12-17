@@ -433,11 +433,14 @@ public final class QueueMenu implements Listener {
         queues.find(party, "magic_battle")
                 .filter(QueueService.Queue::enabled)
                 .ifPresent(queue -> entries.add(queueEntry(queue, false)));
+        for (var queue : queues.queuesOf(sessions.game("duo"))) {
+            if (queue.game().standaloneMode(queue.mode())) entries.add(queueEntry(queue, false));
+        }
     }
 
     private boolean inArcade(QueueService.Queue queue) {
-        return queue.game().id().equals("duo")
-                || queue.game().id().equals("party") && !queue.game().standaloneMode(queue.mode());
+        return (queue.game().id().equals("duo") || queue.game().id().equals("party"))
+                && !queue.game().standaloneMode(queue.mode());
     }
 
     private ItemStack arcadeIcon(Player viewer) {
@@ -591,10 +594,10 @@ public final class QueueMenu implements Listener {
                 clicker -> {
                     if (queue.game().showModes()) {
                         var group = modeGroup(queue.game(), queue.mode());
-                        if (queue.game().id().equals("party")) {
-                            if (group.isPresent()) openBoard(clicker, Board.PVP);
-                            else if (queue.mode().equals("magic_battle")) open(clicker);
-                            else openBoard(clicker, Board.ARCADE);
+                        if (queue.game().standaloneMode(queue.mode()) && group.isEmpty()) {
+                            open(clicker);
+                        } else if (queue.game().id().equals("party")) {
+                            openBoard(clicker, group.isPresent() ? Board.PVP : Board.ARCADE);
                         } else if (group.isPresent()) openGroup(clicker, queue.game(), group.get());
                         else open(clicker, queue.game());
                     } else {
@@ -920,11 +923,10 @@ public final class QueueMenu implements Listener {
                             NamedTextColor.LIGHT_PURPLE));
         var duo = sessions.game("duo");
         if (duo == null) return;
-        var groups = duo.modes();
         arcadeRow(
                 holder,
                 duo,
-                groups.subList(0, 3),
+                List.of("cut", "hotline"),
                 18,
                 Material.GOLDEN_SWORD,
                 "duo.menu.duels",
@@ -932,7 +934,7 @@ public final class QueueMenu implements Listener {
         arcadeRow(
                 holder,
                 duo,
-                groups.subList(3, groups.size()),
+                List.of("kitchen", "mechanic"),
                 27,
                 Material.TOTEM_OF_UNDYING,
                 "duo.menu.coop",

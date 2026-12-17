@@ -1,5 +1,6 @@
 package me.petr1furious.potatominigames.games.duo;
 
+import me.petr1furious.potatominigames.core.game.RankedGame;
 import me.petr1furious.potatominigames.core.game.SessionServices;
 import me.petr1furious.potatominigames.core.text.TimeFormat;
 import me.petr1furious.potatominigames.games.party.SumoCombat;
@@ -44,12 +45,15 @@ final class BridgesSession extends DuoSession {
     void buildArena() {
         runners = List.copyOf(names.keySet());
         world.setGameRule(GameRules.PVP, true);
-        String variant = services.option("variant");
+        // The Classic wool bridge uses "straight". The legacy "classic" ID selects Casual.
+        String variant =
+                services.session().game() instanceof RankedGame
+                        ? "straight"
+                        : services.option("variant");
         persistent = "persistent".equals(variant);
         layout = BridgesRound.Layout.initial(variant, random);
         platform = platforms.choose(layout, random);
-        arena = new BridgesArena(world, platform);
-        arena.reset(layout);
+        arena = new BridgesArena(world, platform, layout);
     }
 
     @Override

@@ -5,7 +5,7 @@ import org.bukkit.World;
 
 /** Block sink shared by immediate arena builders and the sliced parkour queue. */
 @FunctionalInterface
-interface Scenery {
+public interface Scenery {
     void put(int x, int y, int z, Material tile);
 
     static Scenery in(World world) {

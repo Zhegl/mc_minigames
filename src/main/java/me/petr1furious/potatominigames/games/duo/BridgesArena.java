@@ -2,12 +2,16 @@ package me.petr1furious.potatominigames.games.duo;
 
 import static me.petr1furious.potatominigames.games.duo.BridgesRound.*;
 
+import me.petr1furious.potatominigames.games.party.Scenery;
+
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.type.Leaves;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -22,12 +26,31 @@ final class BridgesArena {
     private final Set<Block> wool = new HashSet<>();
     private final List<Block> span = new ArrayList<>();
 
-    BridgesArena(World world, BridgesPlatform platform) {
+    BridgesArena(World world, BridgesPlatform platform, Layout layout) {
         this.world = world;
         this.platform = platform;
         island(-1, Material.RED_CONCRETE, Material.RED_STAINED_GLASS);
         island(1, Material.BLUE_CONCRETE, Material.BLUE_STAINED_GLASS);
+        if (layout == Layout.STRAIGHT) decorate();
+        reset(layout);
         world.setSpawnLocation(-20, FLOOR + 1, 0);
+    }
+
+    private void decorate() {
+        var leaves = new EnumMap<Material, Leaves>(Material.class);
+        for (Material type :
+                List.of(Material.CHERRY_LEAVES, Material.SPRUCE_LEAVES, Material.JUNGLE_LEAVES)) {
+            var foliage = (Leaves) type.createBlockData();
+            foliage.setPersistent(true);
+            leaves.put(type, foliage);
+        }
+        Scenery scenery =
+                (x, y, z, type) -> {
+                    var foliage = leaves.get(type);
+                    if (foliage == null) set(x, y, z, type);
+                    else world.getBlockAt(x, y, z).setBlockData(foliage, false);
+                };
+        BridgesDecor.draw(scenery.at(0, FLOOR, 0), platform);
     }
 
     Location spawn(int side) {
