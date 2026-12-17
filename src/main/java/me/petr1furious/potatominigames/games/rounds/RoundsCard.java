@@ -20,11 +20,11 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Full ROUNDS card catalog (63 active v3 cards: 13 starter weapons + 50 perks, plus 45 preserved
+ * Full ROUNDS card catalog (74 active v4 cards: 20 starter weapons + 54 perks, plus 36 preserved
  * legacy IDs with {@code activePool = false}).
  */
 enum RoundsCard {
-    // ── A. WEAPONS & GADGETS (18: 13 active + 5 inactive) ─────────────────────
+    // ── A. WEAPONS & GADGETS (20 active) ──────────────────────────────────────
     W_MACE_WIND(
             Material.MACE,
             List.of(CardCategory.MELEE, CardCategory.MOBILITY),
@@ -118,10 +118,10 @@ enum RoundsCard {
             AIRBORNE),
     W_VOID_PEARLS(
             Material.ENDER_PEARL,
-            List.of(CardCategory.MOBILITY),
+            List.of(CardCategory.MOBILITY, CardCategory.MELEE),
             RARE,
             true,
-            false,
+            true,
             1,
             true,
             true,
@@ -172,10 +172,10 @@ enum RoundsCard {
             BLOOD),
     W_GRAVITY_STAFF(
             Material.ENDER_EYE,
-            List.of(CardCategory.HELPER),
+            List.of(CardCategory.HELPER, CardCategory.RANGED),
             EPIC,
             true,
-            false,
+            true,
             1,
             true,
             true,
@@ -188,7 +188,7 @@ enum RoundsCard {
             List.of(CardCategory.MELEE, CardCategory.MOBILITY),
             COMMON,
             true,
-            false,
+            true,
             1,
             true,
             true,
@@ -224,10 +224,10 @@ enum RoundsCard {
             STANCE),
     W_CHAOS_DIE(
             Material.AMETHYST_SHARD,
-            List.of(CardCategory.BUFF),
+            List.of(CardCategory.BUFF, CardCategory.HELPER),
             EPIC,
             true,
-            false,
+            true,
             1,
             true,
             true,
@@ -237,10 +237,10 @@ enum RoundsCard {
             CHAOS),
     W_LIGHTNING_ROD(
             Material.LIGHTNING_ROD,
-            List.of(CardCategory.EFFECT, CardCategory.HELPER),
+            List.of(CardCategory.RANGED, CardCategory.EFFECT),
             EPIC,
             true,
-            false,
+            true,
             1,
             true,
             true,
@@ -262,6 +262,32 @@ enum RoundsCard {
             CardTag.MELEE,
             CardTag.MOBILITY,
             STEALTH),
+    W_SHOTGUN_CROSSBOW(
+            Material.CROSSBOW,
+            List.of(CardCategory.RANGED, CardCategory.MELEE),
+            EPIC,
+            true,
+            true,
+            1,
+            true,
+            true,
+            false,
+            false,
+            PROJECTILE,
+            CardTag.MELEE),
+    W_FANG_STAFF(
+            Material.BLAZE_ROD,
+            List.of(CardCategory.RANGED, CardCategory.HELPER),
+            RARE,
+            true,
+            true,
+            1,
+            true,
+            true,
+            false,
+            false,
+            CONTROL,
+            TRAP),
 
     // ── B. AIRBORNE & GRAVITY (12: 5 active + 7 inactive) ─────────────────────
     AIR_DOUBLE_JUMP(
@@ -702,7 +728,7 @@ enum RoundsCard {
             true,
             true,
             false,
-            true,
+            false,
             PROJECTILE,
             PRECISION),
     POS_POINT_BLANK(
@@ -813,10 +839,10 @@ enum RoundsCard {
             CardTag.DEFENSE),
     BLD_VAMP_FEAST(
             Material.GHAST_TEAR,
-            List.of(CardCategory.DEFENSE, CardCategory.MELEE),
-            RARE,
+            List.of(CardCategory.MELEE, CardCategory.DEFENSE),
+            EPIC,
             false,
-            false,
+            true,
             1,
             true,
             true,
@@ -1018,7 +1044,7 @@ enum RoundsCard {
             true,
             true,
             true,
-            true,
+            false,
             PROJECTILE,
             COMBO),
     PHY_MULTISHOT(
@@ -1031,7 +1057,7 @@ enum RoundsCard {
             true,
             true,
             true,
-            true,
+            false,
             PROJECTILE,
             COMBO),
     PHY_BOUNCE_PAD(
@@ -1106,7 +1132,7 @@ enum RoundsCard {
             List.of(CardCategory.BUFF),
             LEGENDARY,
             false,
-            false,
+            true,
             1,
             true,
             true,
@@ -1119,7 +1145,7 @@ enum RoundsCard {
             List.of(CardCategory.BUFF),
             LEGENDARY,
             false,
-            false,
+            true,
             1,
             true,
             true,
@@ -1197,7 +1223,7 @@ enum RoundsCard {
             List.of(CardCategory.BUFF),
             RARE,
             false,
-            false,
+            true,
             1,
             true,
             true,
@@ -1545,26 +1571,36 @@ enum RoundsCard {
     }
 
     boolean supportsLongshot() {
-        return this == W_FLAME_BOW || this == W_RAIL_CROSSBOW || this == W_HARPOON;
+        return this == W_FLAME_BOW
+                || this == W_RAIL_CROSSBOW
+                || this == W_HARPOON
+                || this == W_SHOTGUN_CROSSBOW;
     }
 
     boolean supportsRecoilFlight() {
-        return this == W_FLAME_BOW || this == W_RAIL_CROSSBOW || this == W_FROST_ORBS;
+        return this == W_FLAME_BOW
+                || this == W_RAIL_CROSSBOW
+                || this == W_FROST_ORBS
+                || this == W_SHOTGUN_CROSSBOW;
     }
 
     boolean supportsEnderShot() {
-        return this == W_FLAME_BOW || this == W_RAIL_CROSSBOW || this == W_FROST_ORBS;
+        return this == W_FLAME_BOW
+                || this == W_RAIL_CROSSBOW
+                || this == W_FROST_ORBS
+                || this == W_SHOTGUN_CROSSBOW;
     }
 
     boolean supportsWoolPierce() {
-        return this == W_FLAME_BOW || this == W_RAIL_CROSSBOW;
+        return this == W_FLAME_BOW || this == W_RAIL_CROSSBOW || this == W_SHOTGUN_CROSSBOW;
     }
 
     boolean isPrimaryProjectileWeapon() {
         return this == W_FLAME_BOW
                 || this == W_RAIL_CROSSBOW
                 || this == W_FROST_ORBS
-                || this == W_HARPOON;
+                || this == W_HARPOON
+                || this == W_SHOTGUN_CROSSBOW;
     }
 
     boolean hasAccelerableCd() {
@@ -1577,6 +1613,13 @@ enum RoundsCard {
                     W_GRAPPLE_HOOK,
                     W_SPIDER_COCOON,
                     W_TNT_SATCHEL,
+                    W_CHARGE_SPEAR,
+                    W_GRAVITY_STAFF,
+                    W_LIGHTNING_ROD,
+                    W_VOID_PEARLS,
+                    W_CHAOS_DIE,
+                    W_FANG_STAFF,
+                    BLD_VAMP_FEAST,
                     PHY_BOUNCE_PAD,
                     AIR_GLIDE_DASH,
                     POS_BACKSTAB,
@@ -1613,6 +1656,8 @@ enum RoundsCard {
                     W_GRAPPLE_HOOK,
                     W_MACE_WIND,
                     W_TNT_SATCHEL,
+                    W_CHARGE_SPEAR,
+                    W_VOID_PEARLS,
                     AIR_DOUBLE_JUMP,
                     AIR_GLIDE_DASH,
                     AIR_RECOIL_FLIGHT,
@@ -1635,6 +1680,8 @@ enum RoundsCard {
                     W_HARPOON,
                     W_RAIL_CROSSBOW,
                     W_SPIDER_COCOON,
+                    W_LIGHTNING_ROD,
+                    EL_PYRO_SKIN,
                     EL_IGNITE_CRIT,
                     EL_VENOM_TIPS,
                     PHY_WALL_SLAM,
@@ -1684,7 +1731,8 @@ enum RoundsCard {
         return this == W_RAIL_CROSSBOW
                 || this == W_FLAME_BOW
                 || this == W_FROST_ORBS
-                || this == W_HARPOON;
+                || this == W_HARPOON
+                || this == W_SHOTGUN_CROSSBOW;
     }
 
     Component title() {

@@ -14,10 +14,39 @@ import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 
-/** Pure Java card draft engine managing decks, structured offers, threat snapshots, and rerolls. */
+/** Pure Java card draft engine managing decks, structured offers, and shared-pool drafts. */
 final class RoundsDraftEngine {
     static final int CHOICE_COUNT = 4;
     static final double COUNTERPICK_CHANCE = 0.60;
+
+    /** Sequential shared-pool draft state where N players pick from N + 1 cards in turn order. */
+    static final class SharedDraftState {
+        final List<UUID> pickOrder;
+        int currentIndex;
+        final List<RoundsCard> pool;
+        final Map<Integer, UUID> claimedBy = new LinkedHashMap<>();
+
+        SharedDraftState(List<UUID> pickOrder, List<RoundsCard> pool) {
+            this.pickOrder = List.copyOf(pickOrder);
+            this.pool = List.copyOf(pool);
+        }
+
+        UUID currentPicker() {
+            return isDone() ? null : pickOrder.get(currentIndex);
+        }
+
+        boolean isDone() {
+            return currentIndex >= pickOrder.size();
+        }
+
+        boolean isAvailable(int slotIndex) {
+            return slotIndex >= 0 && slotIndex < pool.size() && !claimedBy.containsKey(slotIndex);
+        }
+
+        int remainingCount() {
+            return Math.max(0, pool.size() - claimedBy.size());
+        }
+    }
 
     enum LobbyThreat {
         FIRE(
@@ -300,6 +329,7 @@ final class RoundsDraftEngine {
     private final Map<UUID, PlayerDeck> decks = new LinkedHashMap<>();
     private final Map<UUID, DraftState> states = new LinkedHashMap<>();
     private boolean starterPhase;
+    private SharedDraftState sharedState;
 
     RoundsDraftEngine(RoundsMode mode, Random random) {
         this.mode = Objects.requireNonNull(mode, "mode");
@@ -314,15 +344,20 @@ final class RoundsDraftEngine {
         return states.get(id);
     }
 
+    SharedDraftState sharedState() {
+        return sharedState;
+    }
+
     void beginStarterDraft(Collection<UUID> players) {
         starterPhase = true;
+        sharedState = null;
         for (UUID id : players) {
             if (id == null) continue;
             PlayerDeck deck = deck(id);
             DraftState state = new DraftState(id);
             state.totalPicks = mode.starterTotalPicks();
             state.picksRemaining = state.totalPicks;
-            state.rerollsRemaining = 1;
+            state.rerollsRemaining = 0;
             state.weaponOnlyCurrentPick = mode.starterWeaponPicks > 0;
             state.threatSnapshot = Map.of();
             state.offerCounterHints.clear();
@@ -333,7 +368,7 @@ final class RoundsDraftEngine {
                             true,
                             false,
                             false,
-                            CHOICE_COUNT,
+                            RoundsBalance.STARTER_CHOICE_COUNT,
                             Set.of(),
                             state.threatSnapshot,
                             state.offerCounterHints);
@@ -341,8 +376,109 @@ final class RoundsDraftEngine {
         }
     }
 
+    SharedDraftState beginSharedBetweenDraft(List<UUID> pickOrder, RoundsStandings standings) {
+        starterPhase = false;
+        List<UUID> order = new ArrayList<>();
+        if (pickOrder != null) {
+            for (UUID id : pickOrder) {
+                if (id != null && !order.contains(id)) {
+                    deck(id);
+                    order.add(id);
+                }
+            }
+        }
+        int n = order.size();
+        if (n == 0) {
+            sharedState = new SharedDraftState(List.of(), List.of());
+            return sharedState;
+        }
+
+        int poolSize = n + 1;
+        boolean disallowNonDuel = mode.duel || n == 2;
+        List<RoundsCard> eligiblePerks = new ArrayList<>();
+        List<RoundsCard> eligibleWeapons = new ArrayList<>();
+
+        for (RoundsCard card : RoundsCard.activeValues()) {
+            if (disallowNonDuel && !card.duelAllowed) continue;
+            if (card.isWeapon()) {
+                if (anyCanDraftWeapon(order, card)) {
+                    eligibleWeapons.add(card);
+                }
+            } else if (isSharedPerkEligible(order, card)) {
+                eligiblePerks.add(card);
+            }
+        }
+
+        List<RoundsCard> pool = new ArrayList<>(poolSize);
+        boolean includeWeapon =
+                !eligibleWeapons.isEmpty() && (n >= 4 || (n == 3 && random.nextBoolean()));
+        if (includeWeapon) {
+            RoundsCard weapon = pickSharedCard(order, eligibleWeapons);
+            if (weapon != null) {
+                pool.add(weapon);
+            }
+        }
+
+        int maxCursedInPool = Math.max(1, poolSize / 4);
+        int cursedCount = 0;
+        while (pool.size() < poolSize && !eligiblePerks.isEmpty()) {
+            List<RoundsCard> candidates = new ArrayList<>(eligiblePerks.size());
+            for (RoundsCard perk : eligiblePerks) {
+                if (perk.isCursed() && cursedCount >= maxCursedInPool) continue;
+                candidates.add(perk);
+            }
+            if (candidates.isEmpty()) {
+                candidates = eligiblePerks;
+            }
+            RoundsCard picked = pickSharedCard(order, candidates);
+            if (picked == null) break;
+            pool.add(picked);
+            eligiblePerks.remove(picked);
+            if (picked.isCursed()) {
+                cursedCount++;
+            }
+        }
+
+        Collections.shuffle(pool, random);
+        sharedState = new SharedDraftState(order, pool);
+        return sharedState;
+    }
+
+    RoundsCard pickShared(UUID playerId, int slotIndex) {
+        if (sharedState == null || sharedState.isDone() || playerId == null) return null;
+        if (!playerId.equals(sharedState.currentPicker())) return null;
+        if (!sharedState.isAvailable(slotIndex)) return null;
+        RoundsCard chosen = sharedState.pool.get(slotIndex);
+        sharedState.claimedBy.put(slotIndex, playerId);
+        deck(playerId).addCard(chosen);
+        sharedState.currentIndex++;
+        return chosen;
+    }
+
+    RoundsCard autoPickCurrentShared() {
+        if (sharedState == null || sharedState.isDone()) return null;
+        UUID picker = sharedState.currentPicker();
+        if (picker == null) return null;
+        List<Integer> nonCursed = new ArrayList<>();
+        List<Integer> available = new ArrayList<>();
+        for (int i = 0; i < sharedState.pool.size(); i++) {
+            if (!sharedState.isAvailable(i)) continue;
+            available.add(i);
+            if (!sharedState.pool.get(i).isCursed()) {
+                nonCursed.add(i);
+            }
+        }
+        if (available.isEmpty()) return null;
+        int slot =
+                !nonCursed.isEmpty()
+                        ? nonCursed.get(random.nextInt(nonCursed.size()))
+                        : available.getFirst();
+        return pickShared(picker, slot);
+    }
+
     void beginBetweenDraft(Collection<UUID> players, RoundsStandings standings) {
         starterPhase = false;
+        sharedState = null;
         Map<UUID, Map<LobbyThreat, Integer>> snapshots = new LinkedHashMap<>();
         for (UUID id : players) {
             if (id == null) continue;
@@ -367,12 +503,7 @@ final class RoundsDraftEngine {
             DraftState state = new DraftState(id);
             state.totalPicks = mode.betweenRoundPicks;
             state.picksRemaining = state.totalPicks;
-            int rerolls =
-                    1
-                            + (underdog ? 1 : 0)
-                            + deck.stacks(RoundsCard.META_GAMBLER_LUCK)
-                            + deck.stacks(RoundsCard.META_CURSE_COLLECTOR);
-            state.rerollsRemaining = Math.min(4, rerolls);
+            state.rerollsRemaining = 0;
             state.weaponOnlyCurrentPick = false;
             state.threatSnapshot = snapshots.getOrDefault(id, Map.of());
             state.offerCounterHints.clear();
@@ -410,6 +541,8 @@ final class RoundsDraftEngine {
 
         state.weaponOnlyCurrentPick =
                 starterPhase && state.currentPickNumber() <= mode.starterWeaponPicks;
+        int offerCount =
+                state.weaponOnlyCurrentPick ? RoundsBalance.STARTER_CHOICE_COUNT : CHOICE_COUNT;
         state.currentOffer =
                 rollOfferInternal(
                         deck,
@@ -417,7 +550,7 @@ final class RoundsDraftEngine {
                         starterPhase,
                         underdog,
                         topHalf,
-                        CHOICE_COUNT,
+                        offerCount,
                         Set.of(),
                         state.threatSnapshot,
                         state.offerCounterHints);
@@ -425,22 +558,7 @@ final class RoundsDraftEngine {
     }
 
     boolean reroll(UUID id, boolean underdog, boolean topHalf) {
-        DraftState state = states.get(id);
-        if (state == null || state.done() || state.rerollsRemaining <= 0) return false;
-        state.rerollsRemaining--;
-        Set<RoundsCard> avoid = Set.copyOf(state.currentOffer);
-        state.currentOffer =
-                rollOfferInternal(
-                        deck(id),
-                        state.weaponOnlyCurrentPick,
-                        starterPhase,
-                        underdog,
-                        topHalf,
-                        CHOICE_COUNT,
-                        avoid,
-                        state.threatSnapshot,
-                        state.offerCounterHints);
-        return true;
+        return false;
     }
 
     Map<UUID, List<RoundsCard>> autoFinishAll(RoundsStandings standings) {
@@ -517,9 +635,6 @@ final class RoundsDraftEngine {
         if (card == RoundsCard.PHY_TINY_BUG && deck.has(RoundsCard.PHY_GOLIATH)) return false;
 
         return switch (card) {
-            case PHY_MULTISHOT -> deck.supportsMultishot();
-            case PHY_RICOCHET -> deck.supportsRicochet();
-            case POS_LONGSHOT -> deck.supportsLongshot();
             case AIR_RECOIL_FLIGHT -> deck.supportsRecoilFlight();
             case PERK_ENDER_SHOT -> deck.supportsEnderShot();
             case PERK_WOOL_PIERCE -> deck.supportsWoolPierce();
@@ -531,6 +646,116 @@ final class RoundsDraftEngine {
             case EL_CATALYST -> deck.hasStatusSource();
             default -> true;
         };
+    }
+
+    private boolean anyCanDraftWeapon(List<UUID> order, RoundsCard weapon) {
+        for (UUID id : order) {
+            PlayerDeck deck = deck(id);
+            if (!deck.has(weapon)
+                    && !(weapon.isHeavyCurseIncompatible()
+                            && deck.has(RoundsCard.PHY_HEAVY_CURSE))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isSharedPerkEligible(List<UUID> order, RoundsCard perk) {
+        boolean anyStackSlot = false;
+        boolean anyCursedSlot = !perk.isCursed();
+        for (UUID id : order) {
+            PlayerDeck deck = deck(id);
+            if (deck.stacks(perk) < perk.maxStacks) {
+                anyStackSlot = true;
+            }
+            if (perk.isCursed() && deck.cursedCount() < RoundsBalance.MAX_CURSED_CARDS) {
+                anyCursedSlot = true;
+            }
+        }
+        if (!anyStackSlot || !anyCursedSlot) return false;
+
+        return switch (perk) {
+            case PERK_WOOL_PIERCE -> anyDeckMatches(order, PlayerDeck::supportsWoolPierce);
+            case PERK_ENDER_SHOT -> anyDeckMatches(order, PlayerDeck::supportsEnderShot);
+            case AIR_RECOIL_FLIGHT -> anyDeckMatches(order, PlayerDeck::supportsRecoilFlight);
+            case PERK_BOARDING_MARK ->
+                    anyDeckMatches(order, PlayerDeck::hasPrimaryProjectileWeapon);
+            case PERK_HYBRID_PULL ->
+                    anyDeckMatches(
+                            order,
+                            d ->
+                                    d.hasPrimaryProjectileWeapon()
+                                            || d.has(RoundsCard.W_SPIDER_COCOON));
+            case BLD_BERSERK_TEMPO, PERK_BLOOD_OFFERING ->
+                    anyDeckMatches(order, PlayerDeck::hasAccelerableCd);
+            case POS_SHADOW_STEP, PERK_FLAME_DASH ->
+                    anyDeckMatches(order, PlayerDeck::hasMobilitySource);
+            case EL_CATALYST -> anyDeckMatches(order, PlayerDeck::hasStatusSource);
+            default -> true;
+        };
+    }
+
+    private boolean anyDeckMatches(
+            List<UUID> order, java.util.function.Predicate<PlayerDeck> predicate) {
+        for (UUID id : order) {
+            if (predicate.test(deck(id))) return true;
+        }
+        return false;
+    }
+
+    private RoundsCard pickSharedCard(List<UUID> order, List<RoundsCard> candidates) {
+        if (candidates == null || candidates.isEmpty()) return null;
+        EnumSet<CardRarity> unique = EnumSet.noneOf(CardRarity.class);
+        for (RoundsCard card : candidates) {
+            unique.add(card.rarity);
+        }
+        int totalWeight = 0;
+        for (CardRarity rarity : unique) {
+            int w = rarity.weight(true, mode.chaos, true);
+            if (rarity == CardRarity.EPIC) w += 4;
+            else if (rarity == CardRarity.LEGENDARY) w += 3;
+            totalWeight += Math.max(0, w);
+        }
+        CardRarity chosenRarity = null;
+        if (totalWeight <= 0) {
+            List<CardRarity> list = List.copyOf(unique);
+            chosenRarity = list.get(random.nextInt(list.size()));
+        } else {
+            int roll = random.nextInt(totalWeight);
+            int acc = 0;
+            for (CardRarity rarity : unique) {
+                chosenRarity = rarity;
+                int w = rarity.weight(true, mode.chaos, true);
+                if (rarity == CardRarity.EPIC) w += 4;
+                else if (rarity == CardRarity.LEGENDARY) w += 3;
+                acc += Math.max(0, w);
+                if (roll < acc) break;
+            }
+        }
+
+        List<WeightedCard> tier = new ArrayList<>();
+        double tierWeight = 0.0;
+        for (RoundsCard card : candidates) {
+            if (card.rarity != chosenRarity) continue;
+            boolean anySynergy = false;
+            for (UUID id : order) {
+                if (hasDirectSynergy(deck(id), card)) {
+                    anySynergy = true;
+                    break;
+                }
+            }
+            double w = anySynergy ? RoundsBalance.AFFINITY_BIAS : 1.0;
+            tier.add(new WeightedCard(card, w));
+            tierWeight += w;
+        }
+        if (tier.isEmpty()) return candidates.get(random.nextInt(candidates.size()));
+        double roll = random.nextDouble() * tierWeight;
+        double acc = 0.0;
+        for (WeightedCard wc : tier) {
+            acc += wc.weight();
+            if (roll < acc) return wc.card();
+        }
+        return tier.getLast().card();
     }
 
     List<RoundsCard> rollOffer(
