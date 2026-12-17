@@ -94,6 +94,30 @@ final class RoundsDraftMenu {
             Map<RoundsCard, Integer> ownedStacks,
             List<RoundsCard> ownedWeapons,
             boolean weaponOnly) {
+        open(
+                player,
+                offer,
+                pickNumber,
+                totalPicks,
+                rerolls,
+                underdog,
+                ownedStacks,
+                ownedWeapons,
+                weaponOnly,
+                Map.of());
+    }
+
+    void open(
+            Player player,
+            List<RoundsCard> offer,
+            int pickNumber,
+            int totalPicks,
+            int rerolls,
+            boolean underdog,
+            Map<RoundsCard, Integer> ownedStacks,
+            List<RoundsCard> ownedWeapons,
+            boolean weaponOnly,
+            Map<RoundsCard, String> counterHints) {
         Holder holder = new Holder(this, player.getUniqueId(), rerolls > 0);
         Component title =
                 totalPicks == 1
@@ -119,8 +143,9 @@ final class RoundsDraftMenu {
             RoundsCard card = offer.get(i);
             int slot = slots[i];
             int current = ownedStacks != null ? ownedStacks.getOrDefault(card, 0) : 0;
+            String hintKey = counterHints != null ? counterHints.get(card) : null;
             holder.choiceSlots.put(slot, i);
-            holder.inventory.setItem(slot, buildCardItem(card, current, player));
+            holder.inventory.setItem(slot, buildCardItem(card, current, hintKey, player));
             holder.inventory.setItem(slot + 9, buildRarityPane(card.rarity, player));
         }
 
@@ -189,7 +214,8 @@ final class RoundsDraftMenu {
         return viewer != null ? I18n.item(pane, viewer) : I18n.item(pane, Locale.ENGLISH);
     }
 
-    private static ItemStack buildCardItem(RoundsCard card, int currentStacks, Player viewer) {
+    private static ItemStack buildCardItem(
+            RoundsCard card, int currentStacks, String counterHintKey, Player viewer) {
         ItemStack icon = new ItemStack(card.icon);
         boolean glint =
                 card.rarity == CardRarity.EPIC
@@ -202,7 +228,7 @@ final class RoundsDraftMenu {
                             card.rarity
                                     .label()
                                     .append(Component.text(" • ", NamedTextColor.DARK_GRAY))
-                                    .append(card.category.label());
+                                    .append(card.rolesLabel());
                     if (currentStacks > 0) {
                         header =
                                 header.append(Component.text(" • ", NamedTextColor.DARK_GRAY))
@@ -222,6 +248,15 @@ final class RoundsDraftMenu {
                                     viewer,
                                     RoundsText.DEFAULT_LORE_WIDTH,
                                     NamedTextColor.GRAY));
+                    if (counterHintKey != null && !counterHintKey.isBlank()) {
+                        lore.add(Component.empty());
+                        lore.addAll(
+                                RoundsText.wrapLore(
+                                        I18n.tr(counterHintKey),
+                                        viewer,
+                                        RoundsText.DEFAULT_LORE_WIDTH,
+                                        NamedTextColor.YELLOW));
+                    }
                     lore.add(Component.empty());
                     lore.add(
                             I18n.tr("rounds.draft.click")

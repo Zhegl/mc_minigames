@@ -5,15 +5,15 @@ import me.petr1furious.potatominigames.i18n.I18n;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 
-/** Broad thematic family for a ROUNDS card. */
+/** Visible functional roles for ROUNDS cards (1 primary + up to 2 secondary). */
 enum CardCategory {
-    WEAPON("weapon", NamedTextColor.GOLD),
-    AIRBORNE("airborne", NamedTextColor.AQUA),
-    ELEMENTAL("elemental", NamedTextColor.YELLOW),
-    POSITION("position", NamedTextColor.GREEN),
-    BLOOD("blood", NamedTextColor.RED),
-    PHYSICS("physics", NamedTextColor.BLUE),
-    META("meta", NamedTextColor.LIGHT_PURPLE);
+    MELEE("melee", NamedTextColor.GOLD),
+    RANGED("ranged", NamedTextColor.AQUA),
+    MOBILITY("mobility", NamedTextColor.GREEN),
+    HELPER("helper", NamedTextColor.BLUE),
+    BUFF("buff", NamedTextColor.LIGHT_PURPLE),
+    DEFENSE("defense", NamedTextColor.YELLOW),
+    EFFECT("effect", NamedTextColor.RED);
 
     final String id;
     final NamedTextColor color;

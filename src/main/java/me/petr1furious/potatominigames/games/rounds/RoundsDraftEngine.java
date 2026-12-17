@@ -3,18 +3,82 @@ package me.petr1furious.potatominigames.games.rounds;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 
-/** Pure Java card draft engine managing decks, weighted offers, rerolls, and auto-picks. */
+/** Pure Java card draft engine managing decks, structured offers, threat snapshots, and rerolls. */
 final class RoundsDraftEngine {
     static final int CHOICE_COUNT = 4;
+    static final double COUNTERPICK_CHANCE = 0.60;
+
+    enum LobbyThreat {
+        FIRE(
+                RoundsCard.EL_PYRO_SKIN,
+                RoundsCard.W_FLAME_BOW,
+                RoundsCard.EL_IGNITE_CRIT,
+                RoundsCard.PERK_FLAME_DASH),
+        RANGED_SPAM(
+                RoundsCard.META_ADAPTIVE_ARMOR,
+                RoundsCard.W_FLAME_BOW,
+                RoundsCard.W_RAIL_CROSSBOW,
+                RoundsCard.W_FROST_ORBS,
+                RoundsCard.W_HARPOON,
+                RoundsCard.PHY_MULTISHOT),
+        HEAVY_BURST(
+                RoundsCard.BLD_REVENGE,
+                RoundsCard.W_MACE_WIND,
+                RoundsCard.W_BLOOD_AXE,
+                RoundsCard.W_RAIL_CROSSBOW,
+                RoundsCard.AIR_METEOR,
+                RoundsCard.PHY_WALL_SLAM,
+                RoundsCard.BLD_GLASS_CANNON),
+        TRAPS_CONTROL(
+                RoundsCard.PHY_BREAKER,
+                RoundsCard.W_SPIDER_COCOON,
+                RoundsCard.PHY_MINE_WOOL,
+                RoundsCard.W_TNT_SATCHEL,
+                RoundsCard.W_FROST_ORBS),
+        SUSTAIN_HEAL(
+                RoundsCard.EL_VENOM_TIPS,
+                RoundsCard.W_SOUL_SCYTHE,
+                RoundsCard.W_BLOOD_AXE,
+                RoundsCard.BLD_SANGUINE_SHIELD),
+        BUFFS_ABS(
+                RoundsCard.META_DISPELLER,
+                RoundsCard.W_BLINK_DAGGER,
+                RoundsCard.W_KATANA,
+                RoundsCard.BLD_SANGUINE_SHIELD,
+                RoundsCard.POS_SHADOW_STEP),
+        PHYSICAL_SHIELD(RoundsCard.PHY_PIERCE_SHOT, RoundsCard.W_AEGIS_SHIELD);
+
+        final RoundsCard counterCard;
+        final String hintKey;
+        final Set<RoundsCard> triggers;
+
+        LobbyThreat(RoundsCard counterCard, RoundsCard... triggers) {
+            this.counterCard = counterCard;
+            this.hintKey = "rounds.counter." + name().toLowerCase(Locale.ROOT);
+            EnumSet<RoundsCard> set = EnumSet.noneOf(RoundsCard.class);
+            Collections.addAll(set, triggers);
+            this.triggers = Set.copyOf(set);
+        }
+
+        boolean matches(PlayerDeck deck) {
+            if (deck == null) return false;
+            for (RoundsCard card : triggers) {
+                if (deck.has(card)) return true;
+            }
+            return false;
+        }
+    }
 
     /** Player's drafted weapons (capped at {@link RoundsBalance#MAX_WEAPONS}) and stacked perks. */
     static final class PlayerDeck {
@@ -61,12 +125,27 @@ final class RoundsDraftEngine {
             return weapons.size();
         }
 
+        int activeGadgetPerkCount() {
+            int count = 0;
+            for (RoundsCard perk : perks.keySet()) {
+                if (perk.isActiveGadgetPerk()) count++;
+            }
+            return count;
+        }
+
         int totalCardCount() {
             int total = weapons.size();
             for (int count : perks.values()) {
                 total += count;
             }
             return total;
+        }
+
+        boolean hasCheatDeath() {
+            for (RoundsCard perk : perks.keySet()) {
+                if (perk.isCheatDeath()) return true;
+            }
+            return false;
         }
 
         boolean hasMeleeWeapon() {
@@ -79,6 +158,83 @@ final class RoundsDraftEngine {
         boolean hasProjectileWeapon() {
             for (RoundsCard w : weapons) {
                 if (w.isProjectileWeapon()) return true;
+            }
+            return false;
+        }
+
+        boolean hasPrimaryProjectileWeapon() {
+            for (RoundsCard w : weapons) {
+                if (w.isPrimaryProjectileWeapon()) return true;
+            }
+            return false;
+        }
+
+        boolean supportsMultishot() {
+            for (RoundsCard w : weapons) {
+                if (w.supportsMultishot()) return true;
+            }
+            return false;
+        }
+
+        boolean supportsRicochet() {
+            for (RoundsCard w : weapons) {
+                if (w.supportsRicochet()) return true;
+            }
+            return false;
+        }
+
+        boolean supportsLongshot() {
+            for (RoundsCard w : weapons) {
+                if (w.supportsLongshot()) return true;
+            }
+            return false;
+        }
+
+        boolean supportsRecoilFlight() {
+            for (RoundsCard w : weapons) {
+                if (w.supportsRecoilFlight()) return true;
+            }
+            return false;
+        }
+
+        boolean supportsEnderShot() {
+            for (RoundsCard w : weapons) {
+                if (w.supportsEnderShot()) return true;
+            }
+            return false;
+        }
+
+        boolean supportsWoolPierce() {
+            for (RoundsCard w : weapons) {
+                if (w.supportsWoolPierce()) return true;
+            }
+            return false;
+        }
+
+        boolean hasAccelerableCd() {
+            for (RoundsCard card : allCards()) {
+                if (card.hasAccelerableCd()) return true;
+            }
+            return false;
+        }
+
+        boolean hasMobilitySource() {
+            for (RoundsCard card : allCards()) {
+                if (card.isMobilitySource()) return true;
+            }
+            return false;
+        }
+
+        boolean hasStatusSource() {
+            for (RoundsCard card : allCards()) {
+                if (card.isStatusSource()) return true;
+            }
+            return false;
+        }
+
+        boolean hasHeavyCurseIncompatible() {
+            for (RoundsCard card : allCards()) {
+                if (card.isHeavyCurseIncompatible()) return true;
             }
             return false;
         }
@@ -119,6 +275,8 @@ final class RoundsDraftEngine {
         int rerollsRemaining;
         boolean weaponOnlyCurrentPick;
         List<RoundsCard> currentOffer = List.of();
+        Map<LobbyThreat, Integer> threatSnapshot = Map.of();
+        final Map<RoundsCard, String> offerCounterHints = new LinkedHashMap<>();
 
         DraftState(UUID playerId) {
             this.playerId = Objects.requireNonNull(playerId, "playerId");
@@ -134,6 +292,8 @@ final class RoundsDraftEngine {
     }
 
     private record WeightedCard(RoundsCard card, double weight) {}
+
+    private record CounterOption(LobbyThreat threat, RoundsCard card, int votes) {}
 
     private final RoundsMode mode;
     private final Random random;
@@ -164,21 +324,41 @@ final class RoundsDraftEngine {
             state.picksRemaining = state.totalPicks;
             state.rerollsRemaining = 1;
             state.weaponOnlyCurrentPick = mode.starterWeaponPicks > 0;
+            state.threatSnapshot = Map.of();
+            state.offerCounterHints.clear();
             state.currentOffer =
-                    rollOffer(
+                    rollOfferInternal(
                             deck,
                             state.weaponOnlyCurrentPick,
                             true,
                             false,
                             false,
                             CHOICE_COUNT,
-                            Set.of());
+                            Set.of(),
+                            state.threatSnapshot,
+                            state.offerCounterHints);
             states.put(id, state);
         }
     }
 
     void beginBetweenDraft(Collection<UUID> players, RoundsStandings standings) {
         starterPhase = false;
+        Map<UUID, Map<LobbyThreat, Integer>> snapshots = new LinkedHashMap<>();
+        for (UUID id : players) {
+            if (id == null) continue;
+            EnumMap<LobbyThreat, Integer> counts = new EnumMap<>(LobbyThreat.class);
+            for (UUID other : players) {
+                if (other == null || other.equals(id)) continue;
+                PlayerDeck otherDeck = deck(other);
+                for (LobbyThreat threat : LobbyThreat.values()) {
+                    if (threat.matches(otherDeck)) {
+                        counts.merge(threat, 1, Integer::sum);
+                    }
+                }
+            }
+            snapshots.put(id, Map.copyOf(counts));
+        }
+
         for (UUID id : players) {
             if (id == null) continue;
             PlayerDeck deck = deck(id);
@@ -194,8 +374,19 @@ final class RoundsDraftEngine {
                             + deck.stacks(RoundsCard.META_CURSE_COLLECTOR);
             state.rerollsRemaining = Math.min(4, rerolls);
             state.weaponOnlyCurrentPick = false;
+            state.threatSnapshot = snapshots.getOrDefault(id, Map.of());
+            state.offerCounterHints.clear();
             state.currentOffer =
-                    rollOffer(deck, false, false, underdog, topHalf, CHOICE_COUNT, Set.of());
+                    rollOfferInternal(
+                            deck,
+                            false,
+                            false,
+                            underdog,
+                            topHalf,
+                            CHOICE_COUNT,
+                            Set.of(),
+                            state.threatSnapshot,
+                            state.offerCounterHints);
             states.put(id, state);
         }
     }
@@ -213,20 +404,23 @@ final class RoundsDraftEngine {
         if (state.done()) {
             state.weaponOnlyCurrentPick = false;
             state.currentOffer = List.of();
+            state.offerCounterHints.clear();
             return chosen;
         }
 
         state.weaponOnlyCurrentPick =
                 starterPhase && state.currentPickNumber() <= mode.starterWeaponPicks;
         state.currentOffer =
-                rollOffer(
+                rollOfferInternal(
                         deck,
                         state.weaponOnlyCurrentPick,
                         starterPhase,
                         underdog,
                         topHalf,
                         CHOICE_COUNT,
-                        Set.of());
+                        Set.of(),
+                        state.threatSnapshot,
+                        state.offerCounterHints);
         return chosen;
     }
 
@@ -236,14 +430,16 @@ final class RoundsDraftEngine {
         state.rerollsRemaining--;
         Set<RoundsCard> avoid = Set.copyOf(state.currentOffer);
         state.currentOffer =
-                rollOffer(
+                rollOfferInternal(
                         deck(id),
                         state.weaponOnlyCurrentPick,
                         starterPhase,
                         underdog,
                         topHalf,
                         CHOICE_COUNT,
-                        avoid);
+                        avoid,
+                        state.threatSnapshot,
+                        state.offerCounterHints);
         return true;
     }
 
@@ -278,6 +474,65 @@ final class RoundsDraftEngine {
         return true;
     }
 
+    boolean isEligible(
+            PlayerDeck deck,
+            RoundsCard card,
+            boolean weaponOnly,
+            boolean starter,
+            boolean allowWeapons) {
+        if (card == null || !card.activePool) return false;
+        if (mode.duel && !card.duelAllowed) return false;
+        if (starter && !card.starterAllowed) return false;
+        if (deck.stacks(card) >= card.maxStacks) return false;
+
+        if (weaponOnly) {
+            if (!card.isWeapon()) return false;
+        } else if (card.isWeapon()) {
+            if (!allowWeapons || deck.weaponCount() >= RoundsBalance.MAX_WEAPONS) return false;
+        }
+
+        if (card.isActiveGadgetPerk()
+                && deck.activeGadgetPerkCount() >= RoundsBalance.MAX_ACTIVE_PERK_GADGETS) {
+            return false;
+        }
+        if (card.isCursed() && deck.cursedCount() >= RoundsBalance.MAX_CURSED_CARDS) {
+            return false;
+        }
+        if (card.isCheatDeath() && deck.hasCheatDeath()) {
+            return false;
+        }
+
+        if (card == RoundsCard.PHY_HEAVY_CURSE && deck.hasHeavyCurseIncompatible()) return false;
+        if (card.isHeavyCurseIncompatible() && deck.has(RoundsCard.PHY_HEAVY_CURSE)) return false;
+
+        if (card == RoundsCard.BLD_GLASS_CANNON
+                && (deck.has(RoundsCard.PHY_GOLIATH) || deck.has(RoundsCard.PHY_TINY_BUG))) {
+            return false;
+        }
+        if ((card == RoundsCard.PHY_GOLIATH || card == RoundsCard.PHY_TINY_BUG)
+                && deck.has(RoundsCard.BLD_GLASS_CANNON)) {
+            return false;
+        }
+        if (card == RoundsCard.PHY_GOLIATH && deck.has(RoundsCard.PHY_TINY_BUG)) return false;
+        if (card == RoundsCard.PHY_TINY_BUG && deck.has(RoundsCard.PHY_GOLIATH)) return false;
+
+        return switch (card) {
+            case PHY_MULTISHOT -> deck.supportsMultishot();
+            case PHY_RICOCHET -> deck.supportsRicochet();
+            case POS_LONGSHOT -> deck.supportsLongshot();
+            case AIR_RECOIL_FLIGHT -> deck.supportsRecoilFlight();
+            case PERK_ENDER_SHOT -> deck.supportsEnderShot();
+            case PERK_WOOL_PIERCE -> deck.supportsWoolPierce();
+            case PERK_BOARDING_MARK -> deck.hasPrimaryProjectileWeapon();
+            case PERK_HYBRID_PULL ->
+                    deck.hasPrimaryProjectileWeapon() || deck.has(RoundsCard.W_SPIDER_COCOON);
+            case BLD_BERSERK_TEMPO, PERK_BLOOD_OFFERING -> deck.hasAccelerableCd();
+            case POS_SHADOW_STEP, PERK_FLAME_DASH -> deck.hasMobilitySource();
+            case EL_CATALYST -> deck.hasStatusSource();
+            default -> true;
+        };
+    }
+
     List<RoundsCard> rollOffer(
             PlayerDeck deck,
             boolean weaponOnly,
@@ -286,53 +541,503 @@ final class RoundsDraftEngine {
             boolean topHalf,
             int count,
             Set<RoundsCard> avoid) {
+        return rollOfferInternal(
+                deck, weaponOnly, starter, underdog, topHalf, count, avoid, Map.of(), null);
+    }
+
+    private List<RoundsCard> rollOfferInternal(
+            PlayerDeck deck,
+            boolean weaponOnly,
+            boolean starter,
+            boolean underdog,
+            boolean topHalf,
+            int count,
+            Set<RoundsCard> avoid,
+            Map<LobbyThreat, Integer> threatSnapshot,
+            Map<RoundsCard, String> outCounterHints) {
+        if (outCounterHints != null) outCounterHints.clear();
         if (count <= 0) return List.of();
         Set<RoundsCard> avoidSet = avoid == null ? Set.of() : avoid;
-        Set<CardTag> ownedTags = deck.ownedTags();
-        boolean hasProjectile = deck.hasProjectileWeapon();
-        boolean luckBonus = deck.has(RoundsCard.META_GAMBLER_LUCK) && !topHalf;
-        boolean allowWeapons = !weaponOnly && deck.weaponCount() < RoundsBalance.MAX_WEAPONS;
+        if (weaponOnly) {
+            return rollStarterWeaponOffer(deck, starter, count, avoidSet);
+        }
+        return rollBetweenRoundOffer(
+                deck, starter, underdog, topHalf, count, avoidSet, threatSnapshot, outCounterHints);
+    }
 
-        List<WeightedCard> primary = new ArrayList<>();
-        List<WeightedCard> fallback = new ArrayList<>();
-
-        for (RoundsCard card : RoundsCard.values()) {
-            if (mode.duel && !card.duelAllowed) continue;
-            if (starter && !card.starterAllowed) continue;
-            if (card.requiresProjectile && !hasProjectile) continue;
-            if (deck.stacks(card) >= card.maxStacks) continue;
-
-            if (weaponOnly) {
-                if (!card.isWeapon()) continue;
-            } else if (card.isWeapon() && !allowWeapons) {
-                continue;
-            }
-
-            double weight = card.rarity.weight(underdog, mode.chaos, luckBonus);
-            if (hasSharedTag(card.tags, ownedTags)) {
-                weight *= RoundsBalance.AFFINITY_BIAS;
-            }
-            if (!starter && !weaponOnly && card.isWeapon() && deck.weaponCount() <= 1) {
-                weight *= 1.4;
-            }
-
-            WeightedCard entry = new WeightedCard(card, weight);
+    private List<RoundsCard> rollStarterWeaponOffer(
+            PlayerDeck deck, boolean starter, int count, Set<RoundsCard> avoidSet) {
+        List<RoundsCard> primary = new ArrayList<>();
+        List<RoundsCard> fallback = new ArrayList<>();
+        for (RoundsCard card : RoundsCard.activeValues()) {
+            if (!isEligible(deck, card, true, starter, true)) continue;
             if (avoidSet.contains(card)) {
-                fallback.add(entry);
+                fallback.add(card);
             } else {
-                primary.add(entry);
+                primary.add(card);
+            }
+        }
+
+        if (primary.size() >= count && canSatisfyMeleeAndRanged(primary, count)) {
+            return sampleUniformStarter(primary, count);
+        }
+        List<RoundsCard> combined = new ArrayList<>(primary);
+        combined.addAll(fallback);
+        if (combined.size() <= count) {
+            Collections.shuffle(combined, random);
+            return List.copyOf(combined);
+        }
+        return sampleUniformStarter(combined, count);
+    }
+
+    private List<RoundsCard> sampleUniformStarter(List<RoundsCard> pool, int count) {
+        if (pool.size() <= count) {
+            List<RoundsCard> copy = new ArrayList<>(pool);
+            Collections.shuffle(copy, random);
+            return List.copyOf(copy);
+        }
+        List<RoundsCard> scratch = new ArrayList<>(pool);
+        for (int attempt = 0; attempt < 64; attempt++) {
+            Collections.shuffle(scratch, random);
+            List<RoundsCard> candidate = scratch.subList(0, count);
+            if (count < 2 || hasDistinctMeleeAndRanged(candidate)) {
+                return List.copyOf(candidate);
+            }
+        }
+
+        // Constructive fallback if random sampling missed (e.g. heavily constrained pool).
+        List<RoundsCard> meleeCandidates = new ArrayList<>();
+        List<RoundsCard> rangedCandidates = new ArrayList<>();
+        for (RoundsCard card : pool) {
+            if (card.hasRole(CardCategory.MELEE)) meleeCandidates.add(card);
+            if (card.hasRole(CardCategory.RANGED)) rangedCandidates.add(card);
+        }
+        Collections.shuffle(meleeCandidates, random);
+        Collections.shuffle(rangedCandidates, random);
+        List<RoundsCard> chosen = new ArrayList<>(count);
+        for (RoundsCard m : meleeCandidates) {
+            for (RoundsCard r : rangedCandidates) {
+                if (m != r) {
+                    chosen.add(m);
+                    chosen.add(r);
+                    break;
+                }
+            }
+            if (!chosen.isEmpty()) break;
+        }
+        List<RoundsCard> rest = new ArrayList<>(pool);
+        rest.removeAll(chosen);
+        Collections.shuffle(rest, random);
+        for (RoundsCard c : rest) {
+            if (chosen.size() >= count) break;
+            chosen.add(c);
+        }
+        Collections.shuffle(chosen, random);
+        return List.copyOf(chosen);
+    }
+
+    private static boolean canSatisfyMeleeAndRanged(List<RoundsCard> pool, int count) {
+        if (count < 2) return true;
+        return hasDistinctMeleeAndRanged(pool);
+    }
+
+    private static boolean hasDistinctMeleeAndRanged(List<RoundsCard> cards) {
+        for (int i = 0; i < cards.size(); i++) {
+            if (!cards.get(i).hasRole(CardCategory.MELEE)) continue;
+            for (int j = 0; j < cards.size(); j++) {
+                if (i != j && cards.get(j).hasRole(CardCategory.RANGED)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private List<RoundsCard> rollBetweenRoundOffer(
+            PlayerDeck deck,
+            boolean starter,
+            boolean underdog,
+            boolean topHalf,
+            int count,
+            Set<RoundsCard> avoidSet,
+            Map<LobbyThreat, Integer> threatSnapshot,
+            Map<RoundsCard, String> outCounterHints) {
+        boolean luckBonus = deck.has(RoundsCard.META_GAMBLER_LUCK) && !topHalf;
+        boolean allowWeapons = deck.weaponCount() < RoundsBalance.MAX_WEAPONS;
+
+        List<RoundsCard> primaryPerks = new ArrayList<>();
+        List<RoundsCard> fallbackPerks = new ArrayList<>();
+        List<RoundsCard> primaryWeapons = new ArrayList<>();
+        List<RoundsCard> fallbackWeapons = new ArrayList<>();
+
+        for (RoundsCard card : RoundsCard.activeValues()) {
+            if (!isEligible(deck, card, false, starter, allowWeapons)) continue;
+            if (card.isWeapon()) {
+                if (avoidSet.contains(card)) {
+                    fallbackWeapons.add(card);
+                } else {
+                    primaryWeapons.add(card);
+                }
+            } else {
+                if (avoidSet.contains(card)) {
+                    fallbackPerks.add(card);
+                } else {
+                    primaryPerks.add(card);
+                }
             }
         }
 
         List<RoundsCard> offer = new ArrayList<>(count);
-        boolean capOneWeapon = !weaponOnly && !starter;
-        List<WeightedCard> overflowWeapons = capOneWeapon ? new ArrayList<>() : null;
-        drawFromPool(primary, count, offer, capOneWeapon, overflowWeapons);
-        drawFromPool(fallback, count, offer, capOneWeapon, overflowWeapons);
-        if (overflowWeapons != null && offer.size() < count) {
-            drawFromPool(overflowWeapons, count, offer, false, null);
+
+        for (int slot = 0; slot < count; slot++) {
+            RoundsCard picked = null;
+            if (slot == 0) {
+                picked =
+                        pickSlot1Synergy(
+                                deck, primaryPerks, fallbackPerks, offer, underdog, luckBonus);
+            } else if (slot == 1) {
+                picked =
+                        pickSlot2Progression(
+                                deck, primaryPerks, fallbackPerks, offer, underdog, luckBonus);
+            } else if (slot == 2) {
+                picked =
+                        pickSlot3CounterOrNormal(
+                                deck,
+                                primaryPerks,
+                                fallbackPerks,
+                                avoidSet,
+                                offer,
+                                underdog,
+                                luckBonus,
+                                threatSnapshot,
+                                outCounterHints);
+            } else {
+                picked =
+                        pickSlot4Free(
+                                deck,
+                                primaryPerks,
+                                fallbackPerks,
+                                primaryWeapons,
+                                fallbackWeapons,
+                                offer,
+                                underdog,
+                                luckBonus);
+            }
+
+            if (picked == null) {
+                List<RoundsCard> any =
+                        remaining(
+                                primaryPerks,
+                                primaryWeapons,
+                                fallbackPerks,
+                                fallbackWeapons,
+                                offer);
+                picked = pickTierFirst(deck, any, underdog, luckBonus);
+            }
+            if (picked == null) break;
+            offer.add(picked);
         }
+
         return List.copyOf(offer);
+    }
+
+    private RoundsCard pickSlot1Synergy(
+            PlayerDeck deck,
+            List<RoundsCard> primaryPerks,
+            List<RoundsCard> fallbackPerks,
+            List<RoundsCard> offer,
+            boolean underdog,
+            boolean luckBonus) {
+        List<RoundsCard> primaryRemaining = remaining(primaryPerks, offer);
+        List<RoundsCard> primarySynergy = new ArrayList<>();
+        for (RoundsCard card : primaryRemaining) {
+            if (hasDirectSynergy(deck, card)) primarySynergy.add(card);
+        }
+        if (!primarySynergy.isEmpty()) {
+            return pickTierFirst(deck, primarySynergy, underdog, luckBonus);
+        }
+        if (!primaryRemaining.isEmpty()) {
+            return pickTierFirst(deck, primaryRemaining, underdog, luckBonus);
+        }
+        List<RoundsCard> fallbackRemaining = remaining(fallbackPerks, offer);
+        List<RoundsCard> fallbackSynergy = new ArrayList<>();
+        for (RoundsCard card : fallbackRemaining) {
+            if (hasDirectSynergy(deck, card)) fallbackSynergy.add(card);
+        }
+        return pickTierFirst(
+                deck,
+                fallbackSynergy.isEmpty() ? fallbackRemaining : fallbackSynergy,
+                underdog,
+                luckBonus);
+    }
+
+    private RoundsCard pickSlot2Progression(
+            PlayerDeck deck,
+            List<RoundsCard> primaryPerks,
+            List<RoundsCard> fallbackPerks,
+            List<RoundsCard> offer,
+            boolean underdog,
+            boolean luckBonus) {
+        List<RoundsCard> pool = remaining(primaryPerks, offer);
+        if (pool.isEmpty()) {
+            pool = remaining(fallbackPerks, offer);
+        }
+        if (pool.isEmpty()) return null;
+        if (!offer.isEmpty()) {
+            CardCategory slot1Role = offer.getFirst().category;
+            List<RoundsCard> distinctRole = new ArrayList<>();
+            for (RoundsCard card : pool) {
+                if (card.category != slot1Role) {
+                    distinctRole.add(card);
+                }
+            }
+            if (!distinctRole.isEmpty()) {
+                pool = distinctRole;
+            }
+        }
+        return pickTierFirst(deck, pool, underdog, luckBonus);
+    }
+
+    private RoundsCard pickSlot3CounterOrNormal(
+            PlayerDeck deck,
+            List<RoundsCard> primaryPerks,
+            List<RoundsCard> fallbackPerks,
+            Set<RoundsCard> avoidSet,
+            List<RoundsCard> offer,
+            boolean underdog,
+            boolean luckBonus,
+            Map<LobbyThreat, Integer> threatSnapshot,
+            Map<RoundsCard, String> outCounterHints) {
+        if (threatSnapshot != null && !threatSnapshot.isEmpty()) {
+            boolean counterAlreadyInSlots12 = false;
+            List<CounterOption> candidates = new ArrayList<>();
+            for (var entry : threatSnapshot.entrySet()) {
+                int votes = entry.getValue() == null ? 0 : entry.getValue();
+                if (votes <= 0) continue;
+                LobbyThreat threat = entry.getKey();
+                RoundsCard counter = threat.counterCard;
+                if (offer.contains(counter)) {
+                    counterAlreadyInSlots12 = true;
+                    break;
+                }
+                if (!avoidSet.contains(counter) && isEligible(deck, counter, false, false, false)) {
+                    candidates.add(new CounterOption(threat, counter, votes));
+                }
+            }
+            if (!counterAlreadyInSlots12
+                    && !candidates.isEmpty()
+                    && random.nextDouble() < COUNTERPICK_CHANCE) {
+                CounterOption picked = pickCounterTierFirst(candidates, underdog, luckBonus);
+                if (picked != null) {
+                    if (outCounterHints != null) {
+                        outCounterHints.put(picked.card(), picked.threat().hintKey);
+                    }
+                    return picked.card();
+                }
+            }
+        }
+        List<RoundsCard> pool = remaining(primaryPerks, offer);
+        if (pool.isEmpty()) {
+            pool = remaining(fallbackPerks, offer);
+        }
+        return pickTierFirst(deck, pool, underdog, luckBonus);
+    }
+
+    private RoundsCard pickSlot4Free(
+            PlayerDeck deck,
+            List<RoundsCard> primaryPerks,
+            List<RoundsCard> fallbackPerks,
+            List<RoundsCard> primaryWeapons,
+            List<RoundsCard> fallbackWeapons,
+            List<RoundsCard> offer,
+            boolean underdog,
+            boolean luckBonus) {
+        List<RoundsCard> pool = new ArrayList<>();
+        pool.addAll(remaining(primaryPerks, offer));
+        pool.addAll(remaining(primaryWeapons, offer));
+        if (pool.isEmpty()) {
+            pool.addAll(remaining(fallbackPerks, offer));
+            pool.addAll(remaining(fallbackWeapons, offer));
+        }
+        return pickTierFirst(deck, pool, underdog, luckBonus);
+    }
+
+    private CounterOption pickCounterTierFirst(
+            List<CounterOption> candidates, boolean underdog, boolean luckBonus) {
+        if (candidates.isEmpty()) return null;
+        CardRarity chosenRarity =
+                rollPresentRarity(
+                        candidates.stream().map(c -> c.card().rarity).toList(),
+                        underdog,
+                        luckBonus);
+        List<CounterOption> tier = new ArrayList<>();
+        int totalVotes = 0;
+        for (CounterOption opt : candidates) {
+            if (opt.card().rarity == chosenRarity) {
+                tier.add(opt);
+                totalVotes += Math.max(1, opt.votes());
+            }
+        }
+        if (tier.isEmpty()) return candidates.get(random.nextInt(candidates.size()));
+        int roll = random.nextInt(totalVotes);
+        int acc = 0;
+        for (CounterOption opt : tier) {
+            acc += Math.max(1, opt.votes());
+            if (roll < acc) return opt;
+        }
+        return tier.getLast();
+    }
+
+    private RoundsCard pickTierFirst(
+            PlayerDeck deck, List<RoundsCard> candidates, boolean underdog, boolean luckBonus) {
+        if (candidates == null || candidates.isEmpty()) return null;
+        List<CardRarity> present = new ArrayList<>(candidates.size());
+        for (RoundsCard card : candidates) {
+            present.add(card.rarity);
+        }
+        CardRarity chosenRarity = rollPresentRarity(present, underdog, luckBonus);
+
+        List<WeightedCard> tier = new ArrayList<>();
+        double totalWeight = 0.0;
+        for (RoundsCard card : candidates) {
+            if (card.rarity != chosenRarity) continue;
+            double w = hasDirectSynergy(deck, card) ? RoundsBalance.AFFINITY_BIAS : 1.0;
+            tier.add(new WeightedCard(card, w));
+            totalWeight += w;
+        }
+        if (tier.isEmpty()) return candidates.get(random.nextInt(candidates.size()));
+        if (totalWeight <= 0.0) return tier.get(random.nextInt(tier.size())).card();
+
+        double roll = random.nextDouble() * totalWeight;
+        double acc = 0.0;
+        for (WeightedCard wc : tier) {
+            acc += wc.weight();
+            if (roll < acc) return wc.card();
+        }
+        return tier.getLast().card();
+    }
+
+    private CardRarity rollPresentRarity(
+            Collection<CardRarity> presentRarities, boolean underdog, boolean luckBonus) {
+        EnumSet<CardRarity> unique = EnumSet.noneOf(CardRarity.class);
+        unique.addAll(presentRarities);
+        int totalWeight = 0;
+        for (CardRarity rarity : unique) {
+            totalWeight += Math.max(0, rarity.weight(underdog, mode.chaos, luckBonus));
+        }
+        if (totalWeight <= 0) {
+            List<CardRarity> list = List.copyOf(unique);
+            return list.get(random.nextInt(list.size()));
+        }
+        int roll = random.nextInt(totalWeight);
+        int acc = 0;
+        CardRarity last = null;
+        for (CardRarity rarity : unique) {
+            last = rarity;
+            acc += Math.max(0, rarity.weight(underdog, mode.chaos, luckBonus));
+            if (roll < acc) return rarity;
+        }
+        return last;
+    }
+
+    static boolean hasDirectSynergy(PlayerDeck deck, RoundsCard candidate) {
+        if (deck == null || candidate == null) return false;
+        for (RoundsCard owned : deck.allCards()) {
+            if (isComboPair(owned, candidate)) return true;
+        }
+        for (RoundsCard weapon : deck.weapons) {
+            if (isWeaponPerkSynergy(weapon, candidate) || isWeaponPerkSynergy(candidate, weapon)) {
+                return true;
+            }
+        }
+        if ((candidate == RoundsCard.POS_SHADOW_STEP || candidate == RoundsCard.PERK_FLAME_DASH)
+                && deck.hasMobilitySource()) {
+            return true;
+        }
+        if (candidate == RoundsCard.EL_CATALYST && deck.hasStatusSource()) {
+            return true;
+        }
+        if ((candidate == RoundsCard.BLD_BERSERK_TEMPO
+                        || candidate == RoundsCard.PERK_BLOOD_OFFERING)
+                && deck.hasAccelerableCd()) {
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean isComboPair(RoundsCard a, RoundsCard b) {
+        return isPair(a, b, RoundsCard.AIR_UPPERCUT, RoundsCard.PERK_THUNDER_SPIKE)
+                || isPair(a, b, RoundsCard.PHY_MULTISHOT, RoundsCard.POS_LONGSHOT)
+                || isPair(a, b, RoundsCard.PHY_TINY_BUG, RoundsCard.PERK_WALL_JUMP)
+                || isGroupPair(
+                        a,
+                        b,
+                        Set.of(RoundsCard.W_HARPOON, RoundsCard.W_FROST_ORBS),
+                        Set.of(RoundsCard.PERK_BOARDING_MARK, RoundsCard.PERK_HYBRID_PULL))
+                || isGroupPair(
+                        a,
+                        b,
+                        Set.of(RoundsCard.W_MACE_WIND, RoundsCard.W_TNT_SATCHEL),
+                        Set.of(RoundsCard.AIR_METEOR, RoundsCard.PHY_MAGNET_PULL))
+                || isGroupPair(
+                        a,
+                        b,
+                        Set.of(RoundsCard.W_SPIDER_COCOON, RoundsCard.PHY_MINE_WOOL),
+                        Set.of(RoundsCard.PERK_WOOL_RETURN))
+                || isGroupPair(
+                        a,
+                        b,
+                        Set.of(RoundsCard.W_FLAME_BOW, RoundsCard.W_RAIL_CROSSBOW),
+                        Set.of(RoundsCard.PERK_WOOL_PIERCE, RoundsCard.PERK_ENDER_SHOT));
+    }
+
+    private static boolean isPair(RoundsCard a, RoundsCard b, RoundsCard x, RoundsCard y) {
+        return (a == x && b == y) || (a == y && b == x);
+    }
+
+    private static boolean isGroupPair(
+            RoundsCard a, RoundsCard b, Set<RoundsCard> left, Set<RoundsCard> right) {
+        return (left.contains(a) && right.contains(b)) || (left.contains(b) && right.contains(a));
+    }
+
+    private static boolean isWeaponPerkSynergy(RoundsCard weapon, RoundsCard perk) {
+        if (!weapon.isWeapon() || perk.isWeapon()) return false;
+        return switch (perk) {
+            case PHY_MULTISHOT -> weapon.supportsMultishot();
+            case PHY_RICOCHET -> weapon.supportsRicochet();
+            case POS_LONGSHOT -> weapon.supportsLongshot();
+            case AIR_RECOIL_FLIGHT -> weapon.supportsRecoilFlight();
+            case PERK_ENDER_SHOT -> weapon.supportsEnderShot();
+            case PERK_WOOL_PIERCE -> weapon.supportsWoolPierce();
+            case PERK_BOARDING_MARK -> weapon.isPrimaryProjectileWeapon();
+            case PERK_HYBRID_PULL ->
+                    weapon.isPrimaryProjectileWeapon() || weapon == RoundsCard.W_SPIDER_COCOON;
+            default -> weapon.hasRole(perk.category);
+        };
+    }
+
+    private static List<RoundsCard> remaining(List<RoundsCard> source, List<RoundsCard> excluded) {
+        List<RoundsCard> out = new ArrayList<>(source.size());
+        for (RoundsCard card : source) {
+            if (!excluded.contains(card)) out.add(card);
+        }
+        return out;
+    }
+
+    private static List<RoundsCard> remaining(
+            List<RoundsCard> a,
+            List<RoundsCard> b,
+            List<RoundsCard> c,
+            List<RoundsCard> d,
+            List<RoundsCard> excluded) {
+        List<RoundsCard> out = new ArrayList<>();
+        out.addAll(remaining(a, excluded));
+        out.addAll(remaining(b, excluded));
+        if (out.isEmpty()) {
+            out.addAll(remaining(c, excluded));
+            out.addAll(remaining(d, excluded));
+        }
+        return out;
     }
 
     private int pickSafeOfferIndex(List<RoundsCard> offer) {
@@ -346,66 +1051,5 @@ final class RoundsDraftEngine {
             return nonCursed.get(random.nextInt(nonCursed.size()));
         }
         return random.nextInt(offer.size());
-    }
-
-    private void drawFromPool(
-            List<WeightedCard> pool,
-            int targetCount,
-            List<RoundsCard> out,
-            boolean capOneWeapon,
-            List<WeightedCard> overflowWeapons) {
-        if (capOneWeapon && containsWeapon(out)) {
-            moveWeapons(pool, overflowWeapons);
-        }
-        while (out.size() < targetCount && !pool.isEmpty()) {
-            double total = 0.0;
-            for (WeightedCard wc : pool) {
-                total += wc.weight();
-            }
-            int chosenIdx;
-            if (total <= 0.0) {
-                chosenIdx = random.nextInt(pool.size());
-            } else {
-                double roll = random.nextDouble() * total;
-                double acc = 0.0;
-                chosenIdx = pool.size() - 1;
-                for (int i = 0; i < pool.size(); i++) {
-                    acc += pool.get(i).weight();
-                    if (roll < acc) {
-                        chosenIdx = i;
-                        break;
-                    }
-                }
-            }
-            RoundsCard chosen = pool.remove(chosenIdx).card();
-            out.add(chosen);
-            if (capOneWeapon && chosen.isWeapon()) {
-                moveWeapons(pool, overflowWeapons);
-            }
-        }
-    }
-
-    private static boolean containsWeapon(List<RoundsCard> cards) {
-        for (RoundsCard card : cards) {
-            if (card.isWeapon()) return true;
-        }
-        return false;
-    }
-
-    private static void moveWeapons(List<WeightedCard> from, List<WeightedCard> to) {
-        from.removeIf(
-                wc -> {
-                    if (!wc.card().isWeapon()) return false;
-                    if (to != null) to.add(wc);
-                    return true;
-                });
-    }
-
-    private static boolean hasSharedTag(Set<CardTag> cardTags, Set<CardTag> ownedTags) {
-        if (ownedTags.isEmpty()) return false;
-        for (CardTag tag : cardTags) {
-            if (ownedTags.contains(tag)) return true;
-        }
-        return false;
     }
 }

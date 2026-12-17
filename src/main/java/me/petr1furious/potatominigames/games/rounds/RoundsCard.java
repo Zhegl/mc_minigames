@@ -1,54 +1,75 @@
 package me.petr1furious.potatominigames.games.rounds;
 
+import static me.petr1furious.potatominigames.games.rounds.CardCategory.*;
 import static me.petr1furious.potatominigames.games.rounds.CardRarity.*;
 import static me.petr1furious.potatominigames.games.rounds.CardTag.*;
 
 import me.petr1furious.potatominigames.i18n.I18n;
 
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 
 import org.bukkit.Material;
 
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Full 96-card catalog for ROUNDS (18 Weapons/Gadgets + 78 Synergy, Elemental, Positional, Blood,
- * Physics, Cursed and Meta cards), incorporating audited balance flags.
+ * Full ROUNDS card catalog (63 active v3 cards: 13 starter weapons + 50 perks, plus 45 preserved
+ * legacy IDs with {@code activePool = false}).
  */
 enum RoundsCard {
-    // ── A. WEAPONS & GADGETS (18) ─────────────────────────────────────────────
+    // ── A. WEAPONS & GADGETS (18: 13 active + 5 inactive) ─────────────────────
     W_MACE_WIND(
-            Material.MACE, CardCategory.WEAPON, RARE, 1, true, true, false, false, AIRBORNE, MELEE),
-    W_GRAPPLE_HOOK(
-            Material.FISHING_ROD,
-            CardCategory.WEAPON,
-            COMMON,
+            Material.MACE,
+            List.of(CardCategory.MELEE, CardCategory.MOBILITY),
+            RARE,
+            true,
+            true,
             1,
             true,
             true,
             false,
             false,
             AIRBORNE,
-            MOBILITY),
-    W_KATANA(
-            Material.IRON_SWORD,
-            CardCategory.WEAPON,
-            RARE,
+            CardTag.MELEE),
+    W_GRAPPLE_HOOK(
+            Material.FISHING_ROD,
+            List.of(CardCategory.MOBILITY, CardCategory.HELPER),
+            COMMON,
+            true,
+            true,
             1,
             true,
             true,
             false,
             false,
-            MELEE,
+            AIRBORNE,
+            CardTag.MOBILITY),
+    W_KATANA(
+            Material.IRON_SWORD,
+            List.of(CardCategory.MELEE),
+            COMMON,
+            true,
+            true,
+            1,
+            true,
+            true,
+            false,
+            false,
+            CardTag.MELEE,
             COMBO),
     W_RAIL_CROSSBOW(
             Material.CROSSBOW,
-            CardCategory.WEAPON,
+            List.of(CardCategory.RANGED),
             EPIC,
+            true,
+            true,
             1,
             true,
             true,
@@ -58,8 +79,10 @@ enum RoundsCard {
             PRECISION),
     W_FLAME_BOW(
             Material.BOW,
-            CardCategory.WEAPON,
+            List.of(CardCategory.RANGED, CardCategory.EFFECT),
             COMMON,
+            true,
+            true,
             1,
             true,
             true,
@@ -69,8 +92,10 @@ enum RoundsCard {
             FIRE),
     W_FROST_ORBS(
             Material.SNOWBALL,
-            CardCategory.WEAPON,
+            List.of(CardCategory.RANGED, CardCategory.EFFECT),
             COMMON,
+            true,
+            true,
             1,
             true,
             true,
@@ -80,8 +105,10 @@ enum RoundsCard {
             FROST),
     W_TNT_SATCHEL(
             Material.TNT,
-            CardCategory.WEAPON,
+            List.of(CardCategory.RANGED, CardCategory.HELPER),
             RARE,
+            true,
+            true,
             1,
             true,
             true,
@@ -91,31 +118,37 @@ enum RoundsCard {
             AIRBORNE),
     W_VOID_PEARLS(
             Material.ENDER_PEARL,
-            CardCategory.WEAPON,
+            List.of(CardCategory.MOBILITY),
             RARE,
+            true,
+            false,
             1,
             true,
             true,
             false,
             false,
-            MOBILITY,
+            CardTag.MOBILITY,
             STEALTH),
     W_HARPOON(
             Material.TRIDENT,
-            CardCategory.WEAPON,
+            List.of(CardCategory.RANGED, CardCategory.MELEE),
             RARE,
+            true,
+            true,
             1,
             true,
             true,
             false,
             false,
             PROJECTILE,
-            MELEE,
+            CardTag.MELEE,
             LIGHTNING),
     W_SPIDER_COCOON(
             Material.COBWEB,
-            CardCategory.WEAPON,
-            COMMON,
+            List.of(CardCategory.HELPER, CardCategory.EFFECT),
+            RARE,
+            true,
+            true,
             1,
             true,
             true,
@@ -125,20 +158,24 @@ enum RoundsCard {
             POISON),
     W_SOUL_SCYTHE(
             Material.IRON_HOE,
-            CardCategory.WEAPON,
+            List.of(CardCategory.MELEE, CardCategory.DEFENSE, CardCategory.EFFECT),
             RARE,
+            true,
+            true,
             1,
             true,
             true,
             false,
             false,
-            MELEE,
+            CardTag.MELEE,
             POISON,
             BLOOD),
     W_GRAVITY_STAFF(
             Material.ENDER_EYE,
-            CardCategory.WEAPON,
+            List.of(CardCategory.HELPER),
             EPIC,
+            true,
+            false,
             1,
             true,
             true,
@@ -148,41 +185,49 @@ enum RoundsCard {
             CONTROL),
     W_CHARGE_SPEAR(
             Material.GOLDEN_SWORD,
-            CardCategory.WEAPON,
+            List.of(CardCategory.MELEE, CardCategory.MOBILITY),
             COMMON,
+            true,
+            false,
             1,
             true,
             true,
             false,
             false,
-            MELEE,
-            MOBILITY),
+            CardTag.MELEE,
+            CardTag.MOBILITY),
     W_BLOOD_AXE(
             Material.IRON_AXE,
-            CardCategory.WEAPON,
+            List.of(CardCategory.MELEE, CardCategory.DEFENSE),
             RARE,
+            true,
+            true,
             1,
             true,
             true,
             false,
             false,
-            MELEE,
+            CardTag.MELEE,
             BLOOD),
     W_AEGIS_SHIELD(
             Material.SHIELD,
-            CardCategory.WEAPON,
+            List.of(CardCategory.DEFENSE, CardCategory.HELPER),
             COMMON,
+            true,
+            true,
             1,
             true,
             true,
             false,
             false,
-            DEFENSE,
+            CardTag.DEFENSE,
             STANCE),
     W_CHAOS_DIE(
             Material.AMETHYST_SHARD,
-            CardCategory.WEAPON,
+            List.of(CardCategory.BUFF),
             EPIC,
+            true,
+            false,
             1,
             true,
             true,
@@ -192,8 +237,10 @@ enum RoundsCard {
             CHAOS),
     W_LIGHTNING_ROD(
             Material.LIGHTNING_ROD,
-            CardCategory.WEAPON,
+            List.of(CardCategory.EFFECT, CardCategory.HELPER),
             EPIC,
+            true,
+            false,
             1,
             true,
             true,
@@ -203,33 +250,39 @@ enum RoundsCard {
             CONTROL),
     W_BLINK_DAGGER(
             Material.STONE_SWORD,
-            CardCategory.WEAPON,
+            List.of(CardCategory.MELEE, CardCategory.MOBILITY),
             RARE,
+            true,
+            true,
             1,
             true,
             true,
             false,
             false,
-            MELEE,
-            MOBILITY,
+            CardTag.MELEE,
+            CardTag.MOBILITY,
             STEALTH),
 
-    // ── B. AIRBORNE & GRAVITY (12) ────────────────────────────────────────────
+    // ── B. AIRBORNE & GRAVITY (12: 5 active + 7 inactive) ─────────────────────
     AIR_DOUBLE_JUMP(
             Material.RABBIT_FOOT,
-            CardCategory.AIRBORNE,
+            List.of(CardCategory.MOBILITY),
             COMMON,
+            false,
+            true,
             2,
             true,
             true,
             false,
             false,
             AIRBORNE,
-            MOBILITY),
+            CardTag.MOBILITY),
     AIR_ACE(
             Material.ELYTRA,
-            CardCategory.AIRBORNE,
+            List.of(CardCategory.RANGED, CardCategory.MOBILITY),
             RARE,
+            false,
+            false,
             2,
             true,
             true,
@@ -239,8 +292,10 @@ enum RoundsCard {
             PROJECTILE),
     AIR_FLAK(
             Material.FIREWORK_STAR,
-            CardCategory.AIRBORNE,
+            List.of(CardCategory.EFFECT, CardCategory.MOBILITY),
             RARE,
+            false,
+            false,
             1,
             true,
             true,
@@ -250,19 +305,23 @@ enum RoundsCard {
             LIGHTNING),
     AIR_UPPERCUT(
             Material.PISTON,
-            CardCategory.AIRBORNE,
+            List.of(CardCategory.MELEE, CardCategory.MOBILITY),
             COMMON,
-            2,
+            false,
+            true,
+            1,
             true,
             true,
             false,
             false,
             AIRBORNE,
-            MELEE),
+            CardTag.MELEE),
     AIR_RECOIL_FLIGHT(
             Material.FIREWORK_ROCKET,
-            CardCategory.AIRBORNE,
+            List.of(CardCategory.RANGED, CardCategory.MOBILITY),
             RARE,
+            false,
+            true,
             1,
             true,
             true,
@@ -270,11 +329,13 @@ enum RoundsCard {
             true,
             AIRBORNE,
             PROJECTILE,
-            MOBILITY),
+            CardTag.MOBILITY),
     AIR_METEOR(
             Material.ANVIL,
-            CardCategory.AIRBORNE,
+            List.of(CardCategory.MELEE, CardCategory.MOBILITY),
             EPIC,
+            false,
+            true,
             1,
             true,
             true,
@@ -284,41 +345,49 @@ enum RoundsCard {
             EXPLOSIVE),
     AIR_LOW_GRAV(
             Material.PHANTOM_MEMBRANE,
-            CardCategory.AIRBORNE,
+            List.of(CardCategory.MOBILITY),
             COMMON,
+            false,
+            false,
             1,
             true,
             true,
             false,
             false,
             AIRBORNE,
-            MOBILITY),
+            CardTag.MOBILITY),
     AIR_UPDRAFT(
             Material.WIND_CHARGE,
-            CardCategory.AIRBORNE,
+            List.of(CardCategory.DEFENSE, CardCategory.MOBILITY),
             RARE,
+            false,
+            false,
             1,
             true,
             true,
             false,
             false,
             AIRBORNE,
-            DEFENSE),
+            CardTag.DEFENSE),
     AIR_DIVE_BOMB(
             Material.BREEZE_ROD,
-            CardCategory.AIRBORNE,
+            List.of(CardCategory.MELEE, CardCategory.MOBILITY),
             RARE,
+            false,
+            false,
             1,
             true,
             true,
             false,
             false,
             AIRBORNE,
-            MELEE),
+            CardTag.MELEE),
     AIR_HANG_TIME(
             Material.FEATHER,
-            CardCategory.AIRBORNE,
+            List.of(CardCategory.BUFF, CardCategory.MOBILITY),
             EPIC,
+            false,
+            false,
             1,
             true,
             true,
@@ -328,19 +397,23 @@ enum RoundsCard {
             COMBO),
     AIR_GLIDE_DASH(
             Material.SUGAR,
-            CardCategory.AIRBORNE,
+            List.of(CardCategory.MOBILITY),
             RARE,
+            false,
+            true,
             1,
             true,
             true,
             false,
             false,
             AIRBORNE,
-            MOBILITY),
+            CardTag.MOBILITY),
     AIR_FLOOR_IS_LAVA(
             Material.MAGMA_BLOCK,
-            CardCategory.AIRBORNE,
+            List.of(CardCategory.EFFECT, CardCategory.MOBILITY),
             CURSED,
+            false,
+            false,
             1,
             true,
             true,
@@ -349,11 +422,13 @@ enum RoundsCard {
             AIRBORNE,
             FIRE),
 
-    // ── C. ELEMENTAL REACTIONS & STATUSES (12) ────────────────────────────────
+    // ── C. ELEMENTAL REACTIONS & STATUSES (12 + 1 new = 13: 5 active + 8 inactive) ──
     EL_THERMAL_SHOCK(
             Material.BLAZE_POWDER,
-            CardCategory.ELEMENTAL,
+            List.of(CardCategory.EFFECT),
             EPIC,
+            false,
+            false,
             1,
             true,
             true,
@@ -364,8 +439,10 @@ enum RoundsCard {
             COMBO),
     EL_CONDUCTOR(
             Material.COPPER_INGOT,
-            CardCategory.ELEMENTAL,
+            List.of(CardCategory.EFFECT),
             EPIC,
+            false,
+            false,
             1,
             true,
             true,
@@ -376,8 +453,10 @@ enum RoundsCard {
             COMBO),
     EL_TOXIC_IGNITE(
             Material.FERMENTED_SPIDER_EYE,
-            CardCategory.ELEMENTAL,
+            List.of(CardCategory.EFFECT),
             RARE,
+            false,
+            false,
             1,
             true,
             true,
@@ -388,30 +467,36 @@ enum RoundsCard {
             COMBO),
     EL_STATIC_CHARGE(
             Material.GLOWSTONE_DUST,
-            CardCategory.ELEMENTAL,
+            List.of(CardCategory.EFFECT, CardCategory.MOBILITY),
             COMMON,
+            false,
+            false,
             1,
             true,
             true,
             false,
             false,
             LIGHTNING,
-            MOBILITY),
+            CardTag.MOBILITY),
     EL_PYRO_SKIN(
             Material.MAGMA_CREAM,
-            CardCategory.ELEMENTAL,
+            List.of(CardCategory.DEFENSE, CardCategory.EFFECT),
             RARE,
+            false,
+            true,
             1,
             true,
             true,
             false,
             false,
             FIRE,
-            DEFENSE),
+            CardTag.DEFENSE),
     EL_FROST_TRAIL(
             Material.PACKED_ICE,
-            CardCategory.ELEMENTAL,
+            List.of(CardCategory.EFFECT, CardCategory.HELPER),
             COMMON,
+            false,
+            false,
             1,
             true,
             true,
@@ -422,41 +507,49 @@ enum RoundsCard {
             TRAP),
     EL_IGNITE_CRIT(
             Material.FLINT_AND_STEEL,
-            CardCategory.ELEMENTAL,
+            List.of(CardCategory.EFFECT, CardCategory.MELEE, CardCategory.RANGED),
             COMMON,
-            2,
+            false,
+            true,
+            1,
             true,
             true,
             false,
             false,
             FIRE,
-            MELEE),
+            CardTag.MELEE),
     EL_CRYO_SHATTER(
             Material.BLUE_ICE,
-            CardCategory.ELEMENTAL,
+            List.of(CardCategory.EFFECT, CardCategory.MELEE),
             RARE,
+            false,
+            false,
             1,
             true,
             true,
             false,
             false,
             FROST,
-            MELEE),
+            CardTag.MELEE),
     EL_VENOM_TIPS(
             Material.SPIDER_EYE,
-            CardCategory.ELEMENTAL,
+            List.of(CardCategory.EFFECT, CardCategory.MELEE, CardCategory.RANGED),
             COMMON,
-            2,
+            false,
+            true,
+            1,
             true,
             true,
             false,
-            true,
+            false,
             POISON,
             PROJECTILE),
     EL_PLAGUE_SPREAD(
             Material.SLIME_BALL,
-            CardCategory.ELEMENTAL,
+            List.of(CardCategory.EFFECT),
             RARE,
+            false,
+            false,
             1,
             false,
             true,
@@ -466,8 +559,10 @@ enum RoundsCard {
             BLOOD),
     EL_STORM_CALLER(
             Material.TRIAL_KEY,
-            CardCategory.ELEMENTAL,
+            List.of(CardCategory.EFFECT, CardCategory.BUFF),
             LEGENDARY,
+            false,
+            true,
             1,
             true,
             true,
@@ -477,8 +572,10 @@ enum RoundsCard {
             COMBO),
     EL_FROST_CURSE(
             Material.POWDER_SNOW_BUCKET,
-            CardCategory.ELEMENTAL,
+            List.of(CardCategory.EFFECT, CardCategory.HELPER),
             CURSED,
+            false,
+            false,
             1,
             true,
             true,
@@ -486,24 +583,41 @@ enum RoundsCard {
             false,
             FROST,
             CONTROL),
+    EL_CATALYST(
+            Material.AMETHYST_CLUSTER,
+            List.of(CardCategory.EFFECT, CardCategory.BUFF),
+            EPIC,
+            false,
+            true,
+            1,
+            true,
+            true,
+            false,
+            false,
+            COMBO,
+            META),
 
-    // ── D. STANCE, CardCategory.POSITION, STEALTH & MISSES (14) ────────────────────────────
+    // ── D. STANCE, POSITION, STEALTH & MISSES (14: 6 active + 8 inactive) ─────
     POS_CRAB_STANCE(
             Material.TURTLE_SCUTE,
-            CardCategory.POSITION,
+            List.of(CardCategory.DEFENSE),
             RARE,
+            false,
+            false,
             1,
             true,
             true,
             false,
             false,
             STANCE,
-            DEFENSE,
+            CardTag.DEFENSE,
             BLOOD),
     POS_AMBUSH_SNIPER(
             Material.SPYGLASS,
-            CardCategory.POSITION,
+            List.of(CardCategory.RANGED, CardCategory.BUFF),
             RARE,
+            false,
+            false,
             1,
             true,
             true,
@@ -514,19 +628,23 @@ enum RoundsCard {
             PRECISION),
     POS_BACKSTAB(
             Material.SHEARS,
-            CardCategory.POSITION,
+            List.of(CardCategory.MELEE, CardCategory.MOBILITY),
             RARE,
-            2,
+            false,
+            true,
+            1,
             true,
             true,
             false,
             false,
             STEALTH,
-            MELEE),
+            CardTag.MELEE),
     POS_WHIFF_REWARD(
             Material.SPECTRAL_ARROW,
-            CardCategory.POSITION,
+            List.of(CardCategory.RANGED, CardCategory.BUFF),
             EPIC,
+            false,
+            false,
             1,
             true,
             true,
@@ -537,33 +655,50 @@ enum RoundsCard {
             COMBO),
     POS_PERSONAL_SPACE(
             Material.PUFFERFISH,
-            CardCategory.POSITION,
+            List.of(CardCategory.HELPER, CardCategory.DEFENSE),
             RARE,
+            false,
+            true,
             1,
             true,
             true,
             false,
             false,
             CONTROL,
-            DEFENSE),
+            CardTag.DEFENSE),
     POS_EDGE_LORD(
-            Material.LEAD, CardCategory.POSITION, EPIC, 1, true, true, true, false, CONTROL, COMBO),
+            Material.LEAD,
+            List.of(CardCategory.HELPER),
+            EPIC,
+            false,
+            false,
+            1,
+            true,
+            true,
+            true,
+            false,
+            CONTROL,
+            COMBO),
     POS_SHIFT_PARRY(
             Material.IRON_INGOT,
-            CardCategory.POSITION,
+            List.of(CardCategory.DEFENSE),
             LEGENDARY,
+            false,
+            true,
             1,
             true,
             true,
             true,
             false,
             STANCE,
-            DEFENSE),
+            CardTag.DEFENSE),
     POS_LONGSHOT(
             Material.ARROW,
-            CardCategory.POSITION,
+            List.of(CardCategory.RANGED, CardCategory.BUFF),
             COMMON,
-            2,
+            false,
+            true,
+            1,
             true,
             true,
             false,
@@ -572,19 +707,23 @@ enum RoundsCard {
             PRECISION),
     POS_POINT_BLANK(
             Material.FLINT,
-            CardCategory.POSITION,
+            List.of(CardCategory.MELEE),
             COMMON,
-            2,
+            false,
+            true,
+            1,
             true,
             true,
             false,
             false,
-            MELEE,
+            CardTag.MELEE,
             PRECISION),
     POS_HIGH_GROUND(
             Material.LADDER,
-            CardCategory.POSITION,
+            List.of(CardCategory.BUFF),
             COMMON,
+            false,
+            false,
             2,
             true,
             true,
@@ -594,30 +733,36 @@ enum RoundsCard {
             PRECISION),
     POS_SHADOW_STEP(
             Material.INK_SAC,
-            CardCategory.POSITION,
+            List.of(CardCategory.MELEE, CardCategory.MOBILITY),
             EPIC,
+            false,
+            true,
             1,
             true,
             true,
             true,
             false,
             STEALTH,
-            MOBILITY),
+            CardTag.MOBILITY),
     POS_FLANK_SPEED(
             Material.LEATHER_BOOTS,
-            CardCategory.POSITION,
+            List.of(CardCategory.MOBILITY),
             COMMON,
+            false,
+            false,
             1,
             false,
             true,
             false,
             false,
-            MOBILITY,
+            CardTag.MOBILITY,
             COMBO),
     POS_TUNNEL_VISION(
             Material.TARGET,
-            CardCategory.POSITION,
+            List.of(CardCategory.BUFF),
             CURSED,
+            false,
+            false,
             1,
             false,
             true,
@@ -627,8 +772,10 @@ enum RoundsCard {
             COMBO),
     POS_CLONE_DODGE(
             Material.ARMOR_STAND,
-            CardCategory.POSITION,
+            List.of(CardCategory.HELPER, CardCategory.MOBILITY),
             EPIC,
+            false,
+            false,
             1,
             true,
             true,
@@ -637,44 +784,52 @@ enum RoundsCard {
             STEALTH,
             TRAP),
 
-    // ── E. BLOOD, RISK & REVENGE (12) ─────────────────────────────────────────
+    // ── E. BLOOD, RISK & REVENGE (12: 8 active + 4 inactive) ──────────────────
     BLD_ADRENALINE(
             Material.REDSTONE,
-            CardCategory.BLOOD,
+            List.of(CardCategory.BUFF, CardCategory.MOBILITY),
             COMMON,
-            2,
+            false,
+            true,
+            1,
             true,
             true,
             false,
             false,
             BLOOD,
-            MOBILITY),
+            CardTag.MOBILITY),
     BLD_REVENGE(
             Material.CRIMSON_FUNGUS,
-            CardCategory.BLOOD,
+            List.of(CardCategory.DEFENSE, CardCategory.BUFF),
             RARE,
+            false,
+            true,
             1,
             true,
             true,
             false,
             false,
             BLOOD,
-            DEFENSE),
+            CardTag.DEFENSE),
     BLD_VAMP_FEAST(
             Material.GHAST_TEAR,
-            CardCategory.BLOOD,
+            List.of(CardCategory.DEFENSE, CardCategory.MELEE),
             RARE,
+            false,
+            false,
             1,
             true,
             true,
             false,
             false,
             BLOOD,
-            MELEE),
+            CardTag.MELEE),
     BLD_NOVA_LOW(
             Material.FIRE_CHARGE,
-            CardCategory.BLOOD,
+            List.of(CardCategory.EFFECT, CardCategory.DEFENSE),
             EPIC,
+            false,
+            false,
             1,
             true,
             true,
@@ -684,8 +839,10 @@ enum RoundsCard {
             EXPLOSIVE),
     BLD_BLOOD_PACT(
             Material.NETHER_WART,
-            CardCategory.BLOOD,
+            List.of(CardCategory.BUFF, CardCategory.MOBILITY),
             CURSED,
+            false,
+            true,
             1,
             true,
             true,
@@ -695,19 +852,23 @@ enum RoundsCard {
             CHAOS),
     BLD_LAST_BREATH(
             Material.TOTEM_OF_UNDYING,
-            CardCategory.BLOOD,
+            List.of(CardCategory.DEFENSE),
             LEGENDARY,
+            false,
+            true,
             1,
             true,
             true,
             false,
             false,
             BLOOD,
-            DEFENSE),
+            CardTag.DEFENSE),
     BLD_GLASS_CANNON(
             Material.GLASS,
-            CardCategory.BLOOD,
+            List.of(CardCategory.BUFF),
             CURSED,
+            false,
+            true,
             1,
             true,
             true,
@@ -717,19 +878,23 @@ enum RoundsCard {
             PRECISION),
     BLD_THORNS_RAGE(
             Material.CACTUS,
-            CardCategory.BLOOD,
+            List.of(CardCategory.DEFENSE),
             COMMON,
-            2,
+            false,
+            true,
+            1,
             true,
             true,
             false,
             false,
-            DEFENSE,
+            CardTag.DEFENSE,
             BLOOD),
     BLD_EXECUTIONER(
             Material.WITHER_SKELETON_SKULL,
-            CardCategory.BLOOD,
+            List.of(CardCategory.BUFF),
             RARE,
+            false,
+            false,
             1,
             true,
             true,
@@ -739,8 +904,10 @@ enum RoundsCard {
             PRECISION),
     BLD_MARTYR_BOMB(
             Material.GUNPOWDER,
-            CardCategory.BLOOD,
+            List.of(CardCategory.HELPER),
             RARE,
+            false,
+            false,
             1,
             false,
             true,
@@ -750,34 +917,51 @@ enum RoundsCard {
             BLOOD),
     BLD_SANGUINE_SHIELD(
             Material.GOLDEN_APPLE,
-            CardCategory.BLOOD,
+            List.of(CardCategory.DEFENSE, CardCategory.BUFF),
             RARE,
+            false,
+            true,
             1,
             true,
             true,
             false,
             false,
             BLOOD,
-            DEFENSE),
+            CardTag.DEFENSE),
     BLD_BERSERK_TEMPO(
-            Material.CLOCK, CardCategory.BLOOD, EPIC, 1, true, true, true, false, BLOOD, META),
+            Material.CLOCK,
+            List.of(CardCategory.BUFF),
+            RARE,
+            false,
+            true,
+            1,
+            true,
+            true,
+            true,
+            false,
+            BLOOD,
+            META),
 
-    // ── F. PHYSICS, SIZE & ARENA TERRAIN (12) ─────────────────────────────────
+    // ── F. PHYSICS, SIZE & ARENA TERRAIN (12: all 12 active) ──────────────────
     PHY_WALL_SLAM(
             Material.BRICKS,
-            CardCategory.PHYSICS,
+            List.of(CardCategory.MELEE, CardCategory.HELPER),
             EPIC,
+            false,
+            true,
             1,
             true,
             true,
             true,
             false,
             CONTROL,
-            MELEE),
+            CardTag.MELEE),
     PHY_MINE_WOOL(
             Material.RED_WOOL,
-            CardCategory.PHYSICS,
+            List.of(CardCategory.HELPER),
             RARE,
+            false,
+            true,
             1,
             true,
             true,
@@ -787,30 +971,36 @@ enum RoundsCard {
             EXPLOSIVE),
     PHY_TINY_BUG(
             Material.COOKIE,
-            CardCategory.PHYSICS,
-            EPIC,
+            List.of(CardCategory.MOBILITY, CardCategory.BUFF),
+            RARE,
+            false,
+            true,
             1,
             true,
             true,
             false,
             false,
-            MOBILITY,
+            CardTag.MOBILITY,
             STEALTH),
     PHY_GOLIATH(
             Material.IRON_BLOCK,
-            CardCategory.PHYSICS,
+            List.of(CardCategory.DEFENSE, CardCategory.MELEE),
             EPIC,
+            false,
+            true,
             1,
             true,
             true,
             false,
             false,
-            DEFENSE,
-            MELEE),
+            CardTag.DEFENSE,
+            CardTag.MELEE),
     PHY_QUANTUM_SWAP(
             Material.CHORUS_FRUIT,
-            CardCategory.PHYSICS,
+            List.of(CardCategory.HELPER),
             LEGENDARY,
+            false,
+            true,
             1,
             true,
             true,
@@ -820,8 +1010,10 @@ enum RoundsCard {
             EXPLOSIVE),
     PHY_RICOCHET(
             Material.SLIME_BLOCK,
-            CardCategory.PHYSICS,
+            List.of(CardCategory.RANGED, CardCategory.HELPER),
             EPIC,
+            false,
+            true,
             1,
             true,
             true,
@@ -831,8 +1023,10 @@ enum RoundsCard {
             COMBO),
     PHY_MULTISHOT(
             Material.DISPENSER,
-            CardCategory.PHYSICS,
+            List.of(CardCategory.RANGED),
             EPIC,
+            false,
+            true,
             1,
             true,
             true,
@@ -842,8 +1036,10 @@ enum RoundsCard {
             COMBO),
     PHY_BOUNCE_PAD(
             Material.HONEY_BLOCK,
-            CardCategory.PHYSICS,
+            List.of(CardCategory.HELPER, CardCategory.MOBILITY),
             COMMON,
+            false,
+            true,
             1,
             true,
             true,
@@ -853,19 +1049,23 @@ enum RoundsCard {
             TRAP),
     PHY_BREAKER(
             Material.IRON_PICKAXE,
-            CardCategory.PHYSICS,
+            List.of(CardCategory.HELPER, CardCategory.MELEE),
             COMMON,
+            false,
+            true,
             1,
             true,
             true,
             false,
             false,
-            MOBILITY,
-            MELEE),
+            CardTag.MOBILITY,
+            CardTag.MELEE),
     PHY_MAGNET_PULL(
             Material.LODESTONE,
-            CardCategory.PHYSICS,
-            RARE,
+            List.of(CardCategory.HELPER, CardCategory.MELEE),
+            EPIC,
+            false,
+            true,
             1,
             true,
             true,
@@ -875,32 +1075,38 @@ enum RoundsCard {
             EXPLOSIVE),
     PHY_PIERCE_SHOT(
             Material.POINTED_DRIPSTONE,
-            CardCategory.PHYSICS,
+            List.of(CardCategory.BUFF, CardCategory.MELEE, CardCategory.RANGED),
             RARE,
+            false,
+            true,
             1,
             true,
             true,
             false,
             false,
             PRECISION,
-            MELEE),
+            CardTag.MELEE),
     PHY_HEAVY_CURSE(
             Material.OBSIDIAN,
-            CardCategory.PHYSICS,
+            List.of(CardCategory.DEFENSE, CardCategory.HELPER),
             CURSED,
+            false,
+            true,
             1,
             true,
             true,
             false,
             false,
-            DEFENSE,
+            CardTag.DEFENSE,
             CONTROL),
 
-    // ── G. META, BALATRO JOKERS & ANTI-SNOWBALL COUNTERS (16) ─────────────────
+    // ── G. META, BALATRO JOKERS & ANTI-SNOWBALL COUNTERS (16: 3 active + 13 inactive) ──
     META_RESONANCE(
             Material.NETHER_STAR,
-            CardCategory.META,
+            List.of(CardCategory.BUFF),
             LEGENDARY,
+            false,
+            false,
             1,
             true,
             true,
@@ -910,8 +1116,10 @@ enum RoundsCard {
             COMBO),
     META_ECHO(
             Material.ECHO_SHARD,
-            CardCategory.META,
+            List.of(CardCategory.BUFF),
             LEGENDARY,
+            false,
+            false,
             1,
             true,
             true,
@@ -920,11 +1128,24 @@ enum RoundsCard {
             META,
             COMBO),
     META_PLAGIARISM(
-            Material.BOOK, CardCategory.META, EPIC, 1, true, false, false, false, META, CHAOS),
+            Material.BOOK,
+            List.of(CardCategory.BUFF),
+            EPIC,
+            false,
+            false,
+            1,
+            true,
+            false,
+            false,
+            false,
+            META,
+            CHAOS),
     META_CURSE_COLLECTOR(
             Material.WITHER_ROSE,
-            CardCategory.META,
+            List.of(CardCategory.BUFF),
             EPIC,
+            false,
+            false,
             1,
             true,
             true,
@@ -934,8 +1155,10 @@ enum RoundsCard {
             CHAOS),
     META_GIANT_SLAYER(
             Material.GOLDEN_AXE,
-            CardCategory.META,
+            List.of(CardCategory.BUFF),
             RARE,
+            false,
+            false,
             2,
             true,
             true,
@@ -945,8 +1168,10 @@ enum RoundsCard {
             PRECISION),
     META_DISPELLER(
             Material.MILK_BUCKET,
-            CardCategory.META,
+            List.of(CardCategory.EFFECT, CardCategory.HELPER),
             RARE,
+            false,
+            true,
             1,
             true,
             true,
@@ -955,39 +1180,89 @@ enum RoundsCard {
             META,
             CONTROL),
     META_SLOP_ROULETTE(
-            Material.BUNDLE, CardCategory.META, RARE, 1, true, true, false, false, META, CHAOS),
-    META_OVERCLOCK(
-            Material.REPEATER, CardCategory.META, RARE, 1, true, true, false, false, META, COMBO),
-    META_SYNERGY_SPARK(
-            Material.PRISMARINE_CRYSTALS,
-            CardCategory.META,
+            Material.BUNDLE,
+            List.of(CardCategory.BUFF),
             RARE,
+            false,
+            false,
             1,
             true,
             true,
             false,
             false,
             META,
-            MOBILITY),
-    META_GAMBLER_LUCK(
-            Material.EMERALD, CardCategory.META, RARE, 1, true, true, false, false, META, CHAOS),
-    META_ADAPTIVE_ARMOR(
-            Material.DIAMOND_CHESTPLATE,
-            CardCategory.META,
+            CHAOS),
+    META_OVERCLOCK(
+            Material.REPEATER,
+            List.of(CardCategory.BUFF),
             RARE,
+            false,
+            false,
             1,
             true,
             true,
             false,
             false,
-            DEFENSE,
+            META,
+            COMBO),
+    META_SYNERGY_SPARK(
+            Material.PRISMARINE_CRYSTALS,
+            List.of(CardCategory.BUFF, CardCategory.MOBILITY),
+            RARE,
+            false,
+            false,
+            1,
+            true,
+            true,
+            false,
+            false,
+            META,
+            CardTag.MOBILITY),
+    META_GAMBLER_LUCK(
+            Material.EMERALD,
+            List.of(CardCategory.BUFF),
+            RARE,
+            false,
+            false,
+            1,
+            true,
+            true,
+            false,
+            false,
+            META,
+            CHAOS),
+    META_ADAPTIVE_ARMOR(
+            Material.DIAMOND_CHESTPLATE,
+            List.of(CardCategory.DEFENSE),
+            RARE,
+            false,
+            true,
+            1,
+            true,
+            true,
+            false,
+            false,
+            CardTag.DEFENSE,
             META),
     META_VULTURE(
-            Material.BONE, CardCategory.META, COMMON, 1, false, true, false, false, META, BLOOD),
+            Material.BONE,
+            List.of(CardCategory.BUFF),
+            COMMON,
+            false,
+            false,
+            1,
+            false,
+            true,
+            false,
+            false,
+            META,
+            BLOOD),
     META_MIRROR_CARD(
             Material.HEART_OF_THE_SEA,
-            CardCategory.META,
+            List.of(CardCategory.BUFF),
             LEGENDARY,
+            false,
+            false,
             1,
             true,
             true,
@@ -997,8 +1272,10 @@ enum RoundsCard {
             CHAOS),
     META_PACIFIST_CURSE(
             Material.WHITE_BANNER,
-            CardCategory.META,
+            List.of(CardCategory.DEFENSE),
             CURSED,
+            false,
+            false,
             1,
             true,
             true,
@@ -1007,30 +1284,196 @@ enum RoundsCard {
             META,
             STANCE),
     META_PACK_RAT(
-            Material.CHEST, CardCategory.META, COMMON, 1, true, true, false, false, META, COMBO),
-    META_TIME_ANCHOR(
-            Material.RECOVERY_COMPASS,
-            CardCategory.META,
-            LEGENDARY,
+            Material.CHEST,
+            List.of(CardCategory.BUFF),
+            COMMON,
+            false,
+            false,
             1,
             true,
             true,
             false,
             false,
             META,
-            MOBILITY);
+            COMBO),
+    META_TIME_ANCHOR(
+            Material.RECOVERY_COMPASS,
+            List.of(CardCategory.BUFF, CardCategory.MOBILITY, CardCategory.DEFENSE),
+            LEGENDARY,
+            false,
+            true,
+            1,
+            true,
+            true,
+            false,
+            false,
+            META,
+            CardTag.MOBILITY),
+
+    // ── H. V3 NEW PERKS (11 active; EL_CATALYST above makes 12 new cards) ────
+    PERK_STICKY_BOMB(
+            Material.TNT_MINECART,
+            List.of(CardCategory.EFFECT, CardCategory.MELEE, CardCategory.RANGED),
+            RARE,
+            false,
+            true,
+            1,
+            true,
+            true,
+            false,
+            false,
+            EXPLOSIVE,
+            COMBO),
+    PERK_ENDER_SHOT(
+            Material.ENDER_EYE,
+            List.of(CardCategory.RANGED, CardCategory.MOBILITY),
+            EPIC,
+            false,
+            true,
+            1,
+            true,
+            true,
+            false,
+            true,
+            PROJECTILE,
+            CardTag.MOBILITY),
+    PERK_AFTERIMAGE(
+            Material.PHANTOM_MEMBRANE,
+            List.of(CardCategory.MELEE),
+            RARE,
+            false,
+            true,
+            1,
+            true,
+            true,
+            false,
+            false,
+            CardTag.MELEE,
+            COMBO),
+    PERK_WALL_JUMP(
+            Material.SLIME_BALL,
+            List.of(CardCategory.MOBILITY),
+            COMMON,
+            false,
+            true,
+            1,
+            true,
+            true,
+            false,
+            false,
+            CardTag.MOBILITY),
+    PERK_FLAME_DASH(
+            Material.BLAZE_POWDER,
+            List.of(CardCategory.EFFECT, CardCategory.MOBILITY),
+            RARE,
+            false,
+            true,
+            1,
+            true,
+            true,
+            false,
+            false,
+            FIRE,
+            CardTag.MOBILITY),
+    PERK_BLOOD_OFFERING(
+            Material.CRIMSON_FUNGUS,
+            List.of(CardCategory.BUFF, CardCategory.DEFENSE),
+            EPIC,
+            false,
+            true,
+            1,
+            true,
+            true,
+            false,
+            false,
+            BLOOD,
+            META),
+    PERK_WOOL_RETURN(
+            Material.WHITE_WOOL,
+            List.of(CardCategory.MOBILITY, CardCategory.HELPER),
+            RARE,
+            false,
+            true,
+            1,
+            true,
+            true,
+            false,
+            false,
+            CardTag.MOBILITY,
+            TRAP),
+    PERK_THUNDER_SPIKE(
+            Material.LIGHTNING_ROD,
+            List.of(CardCategory.MELEE, CardCategory.HELPER),
+            COMMON,
+            false,
+            true,
+            1,
+            true,
+            true,
+            false,
+            false,
+            CardTag.MELEE,
+            LIGHTNING),
+    PERK_WOOL_PIERCE(
+            Material.SPECTRAL_ARROW,
+            List.of(CardCategory.RANGED, CardCategory.HELPER),
+            RARE,
+            false,
+            true,
+            1,
+            true,
+            true,
+            false,
+            true,
+            PROJECTILE,
+            PRECISION),
+    PERK_BOARDING_MARK(
+            Material.IRON_SWORD,
+            List.of(CardCategory.MELEE, CardCategory.MOBILITY),
+            EPIC,
+            false,
+            true,
+            1,
+            true,
+            true,
+            false,
+            false,
+            CardTag.MELEE,
+            CardTag.MOBILITY),
+    PERK_HYBRID_PULL(
+            Material.FISHING_ROD,
+            List.of(CardCategory.MELEE, CardCategory.RANGED),
+            COMMON,
+            false,
+            true,
+            1,
+            true,
+            true,
+            false,
+            false,
+            CardTag.MELEE,
+            PROJECTILE);
 
     private static final Map<String, RoundsCard> BY_ID = new HashMap<>();
+    private static final List<RoundsCard> ACTIVE_VALUES;
 
     static {
+        List<RoundsCard> active = new ArrayList<>();
         for (RoundsCard card : values()) {
             BY_ID.put(card.id(), card);
+            if (card.activePool) {
+                active.add(card);
+            }
         }
+        ACTIVE_VALUES = List.copyOf(active);
     }
 
     final Material icon;
     final CardCategory category;
+    final List<CardCategory> roles;
     final CardRarity rarity;
+    final boolean weapon;
+    final boolean activePool;
     final int maxStacks;
     final boolean duelAllowed;
     final boolean starterAllowed;
@@ -1040,8 +1483,10 @@ enum RoundsCard {
 
     RoundsCard(
             Material icon,
-            CardCategory category,
+            List<CardCategory> roles,
             CardRarity rarity,
+            boolean weapon,
+            boolean activePool,
             int maxStacks,
             boolean duelAllowed,
             boolean starterAllowed,
@@ -1049,8 +1494,11 @@ enum RoundsCard {
             boolean requiresProjectile,
             CardTag... tags) {
         this.icon = icon;
-        this.category = category;
+        this.roles = List.copyOf(roles);
+        this.category = this.roles.getFirst();
         this.rarity = rarity;
+        this.weapon = weapon;
+        this.activePool = activePool;
         this.maxStacks = maxStacks;
         this.duelAllowed = duelAllowed;
         this.starterAllowed = starterAllowed;
@@ -1066,11 +1514,160 @@ enum RoundsCard {
     }
 
     boolean isWeapon() {
-        return category == CardCategory.WEAPON;
+        return weapon;
+    }
+
+    boolean isActivePool() {
+        return activePool;
     }
 
     boolean isCursed() {
         return rarity == CURSED;
+    }
+
+    boolean isActiveGadgetPerk() {
+        return this == PHY_BOUNCE_PAD
+                || this == PHY_QUANTUM_SWAP
+                || this == META_TIME_ANCHOR
+                || this == PERK_BLOOD_OFFERING;
+    }
+
+    boolean isCheatDeath() {
+        return this == BLD_LAST_BREATH || this == META_TIME_ANCHOR;
+    }
+
+    boolean supportsMultishot() {
+        return this == W_FLAME_BOW || this == W_RAIL_CROSSBOW || this == W_FROST_ORBS;
+    }
+
+    boolean supportsRicochet() {
+        return this == W_FLAME_BOW || this == W_RAIL_CROSSBOW || this == W_FROST_ORBS;
+    }
+
+    boolean supportsLongshot() {
+        return this == W_FLAME_BOW || this == W_RAIL_CROSSBOW || this == W_HARPOON;
+    }
+
+    boolean supportsRecoilFlight() {
+        return this == W_FLAME_BOW || this == W_RAIL_CROSSBOW || this == W_FROST_ORBS;
+    }
+
+    boolean supportsEnderShot() {
+        return this == W_FLAME_BOW || this == W_RAIL_CROSSBOW || this == W_FROST_ORBS;
+    }
+
+    boolean supportsWoolPierce() {
+        return this == W_FLAME_BOW || this == W_RAIL_CROSSBOW;
+    }
+
+    boolean isPrimaryProjectileWeapon() {
+        return this == W_FLAME_BOW
+                || this == W_RAIL_CROSSBOW
+                || this == W_FROST_ORBS
+                || this == W_HARPOON;
+    }
+
+    boolean hasAccelerableCd() {
+        return switch (this) {
+            case W_BLOOD_AXE,
+                    W_MACE_WIND,
+                    W_SOUL_SCYTHE,
+                    W_HARPOON,
+                    W_BLINK_DAGGER,
+                    W_GRAPPLE_HOOK,
+                    W_SPIDER_COCOON,
+                    W_TNT_SATCHEL,
+                    PHY_BOUNCE_PAD,
+                    AIR_GLIDE_DASH,
+                    POS_BACKSTAB,
+                    PHY_BREAKER,
+                    POS_PERSONAL_SPACE,
+                    EL_PYRO_SKIN,
+                    META_DISPELLER,
+                    META_ADAPTIVE_ARMOR,
+                    BLD_SANGUINE_SHIELD,
+                    BLD_REVENGE,
+                    PERK_STICKY_BOMB,
+                    PERK_AFTERIMAGE,
+                    PERK_WOOL_RETURN,
+                    PERK_WOOL_PIERCE,
+                    PHY_WALL_SLAM,
+                    AIR_METEOR,
+                    POS_SHADOW_STEP,
+                    PHY_MULTISHOT,
+                    EL_CATALYST,
+                    PERK_ENDER_SHOT,
+                    PHY_MAGNET_PULL,
+                    PERK_BOARDING_MARK,
+                    EL_STORM_CALLER,
+                    PERK_THUNDER_SPIKE,
+                    PERK_HYBRID_PULL ->
+                    true;
+            default -> false;
+        };
+    }
+
+    boolean isMobilitySource() {
+        return switch (this) {
+            case W_BLINK_DAGGER,
+                    W_GRAPPLE_HOOK,
+                    W_MACE_WIND,
+                    W_TNT_SATCHEL,
+                    AIR_DOUBLE_JUMP,
+                    AIR_GLIDE_DASH,
+                    AIR_RECOIL_FLIGHT,
+                    PHY_BOUNCE_PAD,
+                    PERK_WALL_JUMP,
+                    PERK_WOOL_RETURN,
+                    PERK_BOARDING_MARK,
+                    PERK_ENDER_SHOT,
+                    BLD_ADRENALINE ->
+                    true;
+            default -> false;
+        };
+    }
+
+    boolean isStatusSource() {
+        return switch (this) {
+            case W_FLAME_BOW,
+                    W_FROST_ORBS,
+                    W_SOUL_SCYTHE,
+                    W_HARPOON,
+                    W_RAIL_CROSSBOW,
+                    W_SPIDER_COCOON,
+                    EL_IGNITE_CRIT,
+                    EL_VENOM_TIPS,
+                    PHY_WALL_SLAM,
+                    POS_SHADOW_STEP,
+                    POS_SHIFT_PARRY,
+                    PERK_FLAME_DASH ->
+                    true;
+            default -> false;
+        };
+    }
+
+    boolean isHeavyCurseIncompatible() {
+        return switch (this) {
+            case W_MACE_WIND,
+                    W_GRAPPLE_HOOK,
+                    W_BLINK_DAGGER,
+                    AIR_DOUBLE_JUMP,
+                    AIR_GLIDE_DASH,
+                    AIR_RECOIL_FLIGHT,
+                    PHY_BOUNCE_PAD,
+                    PERK_WALL_JUMP,
+                    PERK_FLAME_DASH,
+                    PERK_ENDER_SHOT,
+                    PERK_WOOL_RETURN,
+                    PERK_BOARDING_MARK,
+                    BLD_ADRENALINE ->
+                    true;
+            default -> false;
+        };
+    }
+
+    boolean hasRole(CardCategory role) {
+        return role != null && roles.contains(role);
     }
 
     boolean isMeleeWeapon() {
@@ -1096,6 +1693,21 @@ enum RoundsCard {
 
     Component description() {
         return I18n.tr("rounds.card." + id() + ".desc");
+    }
+
+    Component rolesLabel() {
+        Component result = Component.empty();
+        for (int i = 0; i < roles.size(); i++) {
+            if (i > 0) {
+                result = result.append(Component.text(" · ", NamedTextColor.DARK_GRAY));
+            }
+            result = result.append(roles.get(i).label());
+        }
+        return result;
+    }
+
+    static List<RoundsCard> activeValues() {
+        return ACTIVE_VALUES;
     }
 
     static RoundsCard byId(String id) {

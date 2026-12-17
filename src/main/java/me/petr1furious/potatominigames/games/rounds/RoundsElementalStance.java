@@ -5,6 +5,8 @@ import me.petr1furious.potatominigames.i18n.I18n;
 import net.kyori.adventure.text.format.NamedTextColor;
 
 import org.bukkit.Bukkit;
+import org.bukkit.Color;
+import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
@@ -16,8 +18,11 @@ import org.bukkit.block.data.type.Slab;
 import org.bukkit.block.data.type.Stairs;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
+import org.bukkit.entity.Trident;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
@@ -49,11 +54,28 @@ final class RoundsElementalStance {
     private static final int FROST_TRAIL_MAX_PER_PATCH = 5;
     private static final int FROST_TRAIL_MAX_OWNED_BLOCKS = 15;
 
+    private static final Particle.DustOptions STICKY_SPARK =
+            new Particle.DustOptions(Color.RED, 0.9f);
+
     record Decoy(UUID owner, Location at, long untilMs) {}
+
+    private record PendingHitProcs(
+            UUID victimId,
+            long atMs,
+            double baseWeaponDmg,
+            boolean sideShot,
+            RoundsCard projWeapon,
+            double shotDistance,
+            boolean catalystEligible,
+            boolean backstabEligible,
+            boolean shadowStepEligible,
+            boolean longshotProc,
+            boolean pointBlankProc) {}
 
     private final RoundsCombatContext ctx;
     private final List<Decoy> decoys = new ArrayList<>();
     private final Map<UUID, Long> closeEnemySinceMs = new HashMap<>();
+    private final Map<UUID, PendingHitProcs> pendingHits = new HashMap<>();
     private long lastDecoyTickMs = -1L;
 
     RoundsElementalStance(RoundsCombatContext ctx) {
@@ -82,6 +104,11 @@ final class RoundsElementalStance {
     }
 
     /** Sneak toggle hook for immediate 0ms-delay POS_SHIFT_PARRY window & lockout handling. */
+    void onSneakToggle(Player p, boolean sneaking) {
+        onToggleSneak(p, sneaking);
+    }
+
+    /** Sneak toggle hook for immediate 0ms-delay POS_SHIFT_PARRY window & lockout handling. */
     void onToggleSneak(Player p, boolean sneaking) {
         if (p == null || !ctx.isFighting(p)) return;
         UUID id = p.getUniqueId();
@@ -91,7 +118,8 @@ final class RoundsElementalStance {
         long nowMs = ctx.nowMs();
         boolean hasParry = ctx.hasCard(id, RoundsCard.POS_SHIFT_PARRY);
         if (sneaking) {
-            if (nowMs >= state.parryLockoutUntilMs) {
+            if (ctx.arena().heightAboveGround(p.getLocation()) <= 0.35
+                    && nowMs >= state.parryLockoutUntilMs) {
                 state.lastSneakPressMs = nowMs;
                 if (hasParry && state.isReady(RoundsCard.POS_SHIFT_PARRY, nowMs)) {
                     spawnParticle(
@@ -105,6 +133,8 @@ final class RoundsElementalStance {
                     p.getWorld()
                             .playSound(p.getLocation(), Sound.ITEM_ARMOR_EQUIP_IRON, 0.45f, 1.5f);
                 }
+            } else {
+                state.lastSneakPressMs = 0L;
             }
         } else {
             if (hasParry && state.lastSneakPressMs > 0L) {
@@ -113,6 +143,48 @@ final class RoundsElementalStance {
             }
             state.lastSneakPressMs = 0L;
         }
+    }
+
+    /** Returns {@code true} while {@code POS_SHIFT_PARRY} frontal parry window is active. */
+    boolean isParryActive(Player player, long nowMs) {
+        if (player == null || !ctx.isFighting(player)) return false;
+        UUID id = player.getUniqueId();
+        if (!ctx.hasCard(id, RoundsCard.POS_SHIFT_PARRY)) return false;
+        RoundsFighterState state = ctx.state(id);
+        if (state == null || !state.isReady(RoundsCard.POS_SHIFT_PARRY, nowMs)) return false;
+        return state.lastSneakPressMs > 0L && nowMs - state.lastSneakPressMs <= PARRY_WINDOW_MS;
+    }
+
+    /**
+     * Attempts to parry a detonating {@code PERK_STICKY_BOMB}; reflects 3.0 damage + Slowness II.
+     */
+    boolean tryParryStickyBomb(Player victim, Player attacker, long nowMs) {
+        if (!isParryActive(victim, nowMs)) return false;
+        UUID victimId = victim.getUniqueId();
+        RoundsFighterState victimState = ctx.state(victimId);
+        if (victimState == null) return false;
+
+        victimState.setCooldown(
+                RoundsCard.POS_SHIFT_PARRY, nowMs, 8_500L, ctx.playerCdr(victimId), true);
+        victimState.lastSneakPressMs = 0L;
+
+        Location vLoc = victim.getLocation();
+        victim.getWorld().playSound(vLoc, Sound.ITEM_SHIELD_BLOCK, 1.0f, 1.1f);
+        victim.getWorld().playSound(vLoc, Sound.BLOCK_NOTE_BLOCK_CHIME, 1.0f, 1.6f);
+        spawnParticle(victim.getEyeLocation(), Particle.ELECTRIC_SPARK, 12, 0.3, 0.3, 0.3, 0.06);
+
+        if (attacker != null && !attacker.equals(victim) && ctx.isFighting(attacker)) {
+            ctx.dealAbilityDamage(victim, attacker, 3.0, "magic", false);
+            if (ctx.isFighting(attacker)) {
+                ctx.applyControl(
+                        attacker,
+                        new PotionEffect(PotionEffectType.SLOWNESS, 40, 1, true, true, true));
+            }
+        }
+
+        ctx.sendProcToast(victim, I18n.tr("rounds.proc.sticky_parried").color(NamedTextColor.AQUA));
+        ctx.onConditionalProc(victim, RoundsCard.POS_SHIFT_PARRY);
+        return true;
     }
 
     /** Pre-damage defensive hook for POS_SHIFT_PARRY. */
@@ -163,21 +235,121 @@ final class RoundsElementalStance {
         return true;
     }
 
-    /** Environmental damage hook for EL_PYRO_SKIN fire/fire-tick immunity. */
+    /**
+     * Environmental damage hook ({@code EL_PYRO_SKIN} reduces burn duration rather than granting
+     * full fire immunity).
+     */
     boolean onEnvironmentalDamage(Player victim, EntityDamageEvent event) {
-        if (victim == null || event == null || !ctx.isFighting(victim)) return false;
-        EntityDamageEvent.DamageCause cause = event.getCause();
-        if (ctx.hasCard(victim.getUniqueId(), RoundsCard.EL_PYRO_SKIN)
-                && (cause == EntityDamageEvent.DamageCause.FIRE
-                        || cause == EntityDamageEvent.DamageCause.FIRE_TICK)) {
-            event.setCancelled(true);
+        return false;
+    }
+
+    /**
+     * Returns {@code true} if {@code victim} currently suffers from any hostile status checked by
+     * {@code EL_CATALYST}.
+     */
+    boolean hasHostileStatus(Player victim, long nowMs) {
+        return hasHostileStatus(ctx, victim, nowMs);
+    }
+
+    static boolean hasHostileStatus(RoundsCombatContext ctx, Player victim, long nowMs) {
+        if (victim == null) return false;
+        if (victim.hasPotionEffect(PotionEffectType.SLOWNESS)) return true;
+        return hasNonSlowHostileStatus(ctx, victim, nowMs);
+    }
+
+    static boolean hasNonSlowHostileStatus(RoundsCombatContext ctx, Player victim, long nowMs) {
+        if (victim == null) return false;
+        if (victim.getFireTicks() > 0) return true;
+        if (victim.hasPotionEffect(PotionEffectType.GLOWING)
+                || victim.hasPotionEffect(PotionEffectType.DARKNESS)) {
             return true;
         }
-        return false;
+        RoundsFighterState victimState = ctx != null ? ctx.state(victim.getUniqueId()) : null;
+        if (victimState != null && victimState.hasAntiHeal(nowMs)) {
+            return true;
+        }
+        Location loc = victim.getLocation();
+        return loc.getBlock().getType() == Material.COBWEB
+                || loc.clone().add(0.0, 0.9, 0.0).getBlock().getType() == Material.COBWEB;
+    }
+
+    /**
+     * Adjusts burn duration for {@code EL_PYRO_SKIN} (-60% ticks) and triggers its 4s CD Speed II
+     * buff when off cooldown.
+     */
+    int adjustBurnTicks(Player victim, int rawTicks, long nowMs) {
+        return adjustBurnTicks(ctx, victim, rawTicks, nowMs);
+    }
+
+    static int adjustBurnTicks(RoundsCombatContext ctx, Player victim, int rawTicks, long nowMs) {
+        if (ctx == null || victim == null || rawTicks <= 0) return Math.max(0, rawTicks);
+        UUID victimId = victim.getUniqueId();
+        if (!ctx.hasCard(victimId, RoundsCard.EL_PYRO_SKIN)) return rawTicks;
+
+        int adjusted = Math.max(10, (int) Math.round(rawTicks * 0.40));
+        RoundsFighterState victimState = ctx.state(victimId);
+        if (victimState != null && victimState.isReady(RoundsCard.EL_PYRO_SKIN, nowMs)) {
+            victimState.setCooldown(
+                    RoundsCard.EL_PYRO_SKIN, nowMs, 4_000L, ctx.playerCdr(victimId), false);
+            victim.addPotionEffect(
+                    new PotionEffect(PotionEffectType.SPEED, 40, 1, true, false, true));
+            ctx.onConditionalProc(victim, RoundsCard.EL_PYRO_SKIN);
+            ctx.sendProcToast(
+                    victim,
+                    I18n.tr("rounds.proc.generic", RoundsCard.EL_PYRO_SKIN.title())
+                            .color(NamedTextColor.GOLD));
+        }
+        return adjusted;
     }
 
     /** Direct-hit damage, knockback, and shield-break modifiers before burst clamping. */
     void onAttackModifiers(RoundsCombatContext.HitCalculation hit, boolean isCrit, float bowForce) {
+        onAttackModifiers(
+                hit,
+                null,
+                isCrit,
+                bowForce,
+                hit != null && hasHostileStatus(hit.victim, ctx.nowMs()),
+                hit != null ? hit.distance : 0.0);
+    }
+
+    /** Direct-hit modifiers with pre-hit status snapshot and shot distance. */
+    void onAttackModifiers(
+            RoundsCombatContext.HitCalculation hit,
+            boolean isCrit,
+            float bowForce,
+            boolean victimHadStatusBeforeHit,
+            double shotDistance) {
+        onAttackModifiers(hit, null, isCrit, bowForce, victimHadStatusBeforeHit, shotDistance);
+    }
+
+    /**
+     * Pure pre-block damage modifiers (does NOT consume cooldowns or apply post-block statuses).
+     */
+    void onAttackModifiers(
+            RoundsCombatContext.HitCalculation hit,
+            Projectile projectile,
+            boolean isCrit,
+            float bowForce) {
+        onAttackModifiers(
+                hit,
+                projectile,
+                isCrit,
+                bowForce,
+                hit != null && hasHostileStatus(hit.victim, ctx.nowMs()),
+                -1.0);
+    }
+
+    /**
+     * Pure pre-block damage modifiers (does NOT consume cooldowns or apply post-block statuses).
+     */
+    void onAttackModifiers(
+            RoundsCombatContext.HitCalculation hit,
+            Projectile projectile,
+            boolean isCrit,
+            float bowForce,
+            boolean victimHadStatusBeforeHit,
+            double explicitShotDistance) {
         if (hit == null || hit.attacker == null || hit.victim == null) return;
         Player attacker = hit.attacker;
         Player victim = hit.victim;
@@ -186,51 +358,26 @@ final class RoundsElementalStance {
         if (state == null) return;
 
         long nowMs = ctx.nowMs();
-        double cdr = ctx.playerCdr(attackerId);
-
-        if (ctx.hasCard(attackerId, RoundsCard.EL_STATIC_CHARGE)
-                && state.staticCharged
-                && state.isReady(RoundsCard.EL_STATIC_CHARGE, nowMs)) {
-            state.staticCharged = false;
-            state.setCooldown(RoundsCard.EL_STATIC_CHARGE, nowMs, 3_500L, cdr, false);
-            hit.flatBonus += 2.5;
-            victim.addPotionEffect(
-                    new PotionEffect(PotionEffectType.GLOWING, 80, 0, true, false, true));
-            spawnParticle(
-                    victim.getLocation().add(0, 1.0, 0),
-                    Particle.ELECTRIC_SPARK,
-                    12,
-                    0.3,
-                    0.5,
-                    0.3,
-                    0.05);
-            ctx.sendProcToast(
-                    attacker,
-                    I18n.tr("rounds.proc.generic", RoundsCard.EL_STATIC_CHARGE.title())
-                            .color(NamedTextColor.YELLOW));
-            ctx.onConditionalProc(attacker, RoundsCard.EL_STATIC_CHARGE);
+        boolean sideShot = projectile != null && RoundsAirbornePhysics.isSideShot(projectile);
+        if (sideShot || ctx.inProcDamage()) {
+            pendingHits.remove(attackerId);
+            return;
         }
 
-        if (ctx.hasCard(attackerId, RoundsCard.EL_CRYO_SHATTER)
-                && hit.melee
-                && victim.hasPotionEffect(PotionEffectType.SLOWNESS)
-                && state.isReady(RoundsCard.EL_CRYO_SHATTER, nowMs)) {
-            state.setCooldown(RoundsCard.EL_CRYO_SHATTER, nowMs, 3_500L, cdr, false);
-            hit.flatBonus += 3.0;
-            spawnParticle(
-                    victim.getLocation().add(0, 1.0, 0),
-                    Particle.SNOWFLAKE,
-                    14,
-                    0.35,
-                    0.5,
-                    0.35,
-                    0.04);
-            victim.getWorld().playSound(victim.getLocation(), Sound.BLOCK_GLASS_BREAK, 0.8f, 1.4f);
-            ctx.sendProcToast(
-                    attacker,
-                    I18n.tr("rounds.proc.generic", RoundsCard.EL_CRYO_SHATTER.title())
-                            .color(NamedTextColor.AQUA));
-            ctx.onConditionalProc(attacker, RoundsCard.EL_CRYO_SHATTER);
+        RoundsCard projWeapon =
+                projectile != null ? RoundsAirbornePhysics.resolveWeapon(projectile) : null;
+        Location origin =
+                projectile != null ? RoundsAirbornePhysics.resolveOrigin(projectile) : null;
+        double shotDistance;
+        if (explicitShotDistance >= 0.0) {
+            shotDistance = explicitShotDistance;
+        } else {
+            shotDistance =
+                    (origin != null
+                                    && origin.getWorld() != null
+                                    && origin.getWorld().equals(victim.getWorld()))
+                            ? origin.distance(victim.getLocation())
+                            : hit.distance;
         }
 
         if (ctx.hasCard(attackerId, RoundsCard.EL_FROST_CURSE)
@@ -242,41 +389,25 @@ final class RoundsElementalStance {
                 && attacker.isSneaking()
                 && !attacker.isBlocking()) {
             hit.multiplier -= 0.15;
-            if (hit.melee && state.isReady(RoundsCard.POS_CRAB_STANCE, nowMs)) {
-                state.setCooldown(RoundsCard.POS_CRAB_STANCE, nowMs, 3_500L, cdr, false);
-                ctx.grantHeal(attacker, 1.0);
-            }
         }
 
         if (ctx.hasCard(attackerId, RoundsCard.POS_AMBUSH_SNIPER)
                 && nowMs <= state.ambushBuffUntilMs) {
-            state.ambushBuffUntilMs = 0L;
-            state.stillSinceMs = nowMs;
             hit.multiplier += 0.35;
-            hit.shieldBreak = true;
-            spawnParticle(
-                    victim.getLocation().add(0, 1.1, 0), Particle.END_ROD, 12, 0.3, 0.4, 0.3, 0.05);
-            ctx.onConditionalProc(attacker, RoundsCard.POS_AMBUSH_SNIPER);
         }
 
         int backstabStacks = ctx.effectiveStacks(attackerId, RoundsCard.POS_BACKSTAB);
-        if (backstabStacks > 0
-                && isBehindTarget(attacker, victim)
-                && state.isReady(RoundsCard.POS_BACKSTAB, nowMs)) {
-            state.setCooldown(RoundsCard.POS_BACKSTAB, nowMs, 3_000L, cdr, false);
-            hit.flatBonus += (backstabStacks == 1 ? 3.5 : 5.0);
-            state.reduceNonProtectedCooldowns(3_000L);
-            spawnParticle(
-                    victim.getLocation().add(0, 1.0, 0), Particle.CRIT, 12, 0.3, 0.4, 0.3, 0.1);
-            ctx.sendProcToast(attacker, I18n.tr("rounds.proc.backstab").color(NamedTextColor.RED));
-            ctx.onConditionalProc(attacker, RoundsCard.POS_BACKSTAB);
+        boolean backstabEligible =
+                backstabStacks > 0
+                        && isBehindTarget(attacker, victim)
+                        && state.isReady(RoundsCard.POS_BACKSTAB, nowMs);
+        if (backstabEligible) {
+            hit.flatBonus += (backstabStacks == 1 ? 3.0 : 4.5);
         }
 
         if (ctx.hasCard(attackerId, RoundsCard.POS_WHIFF_REWARD) && state.whiffStacks > 0) {
             int stacks = Math.min(2, state.whiffStacks);
             hit.multiplier += stacks * 0.15;
-            state.whiffStacks = 0;
-            ctx.onConditionalProc(attacker, RoundsCard.POS_WHIFF_REWARD);
         }
 
         if (ctx.hasCard(attackerId, RoundsCard.POS_EDGE_LORD)) {
@@ -286,44 +417,60 @@ final class RoundsElementalStance {
             }
         }
 
-        int longshotStacks = ctx.effectiveStacks(attackerId, RoundsCard.POS_LONGSHOT);
-        if (longshotStacks > 0 && hit.distance >= 12.0) {
-            hit.multiplier += (longshotStacks == 1 ? 0.25 : 0.40);
-            attacker.addPotionEffect(
-                    new PotionEffect(PotionEffectType.SPEED, 30, 0, true, false, true));
-            ctx.onConditionalProc(attacker, RoundsCard.POS_LONGSHOT);
+        boolean longshotProc = false;
+        if (hit.projectile
+                && ctx.hasCard(attackerId, RoundsCard.POS_LONGSHOT)
+                && (projWeapon != null
+                        ? projWeapon.supportsLongshot()
+                        : hasAnyLongshotWeapon(attackerId))) {
+            double t = Math.clamp((shotDistance - 4.0) / 14.0, 0.0, 1.0);
+            hit.multiplier += -0.10 + 0.30 * t;
+            longshotProc = t > 0.33;
         }
 
+        boolean pointBlankProc = false;
         int pointBlankStacks = ctx.effectiveStacks(attackerId, RoundsCard.POS_POINT_BLANK);
-        if (pointBlankStacks > 0 && hit.distance <= 3.5) {
-            hit.multiplier += (pointBlankStacks == 1 ? 0.20 : 0.32);
-            hit.shieldBreak = true;
-            ctx.onConditionalProc(attacker, RoundsCard.POS_POINT_BLANK);
+        if (pointBlankStacks > 0 && hit.distance <= 2.25) {
+            hit.multiplier += (pointBlankStacks == 1 ? 0.15 : 0.24);
+            pointBlankProc = true;
         }
 
         int highGroundStacks = ctx.effectiveStacks(attackerId, RoundsCard.POS_HIGH_GROUND);
         if (highGroundStacks > 0
                 && attacker.getLocation().getY() - victim.getLocation().getY() >= 1.5
                 && state.isReady(RoundsCard.POS_HIGH_GROUND, nowMs)) {
-            state.setCooldown(RoundsCard.POS_HIGH_GROUND, nowMs, 1_500L, cdr, false);
             hit.flatBonus += (highGroundStacks == 1 ? 1.5 : 2.5);
             hit.knockbackMultiplier *= 1.15;
-            ctx.onConditionalProc(attacker, RoundsCard.POS_HIGH_GROUND);
         }
 
-        if (ctx.hasCard(attackerId, RoundsCard.POS_SHADOW_STEP)
-                && (nowMs <= state.invisibleUntilMs || nowMs <= state.dashBuffUntilMs)
-                && state.isReady(RoundsCard.POS_SHADOW_STEP, nowMs)) {
-            state.setCooldown(RoundsCard.POS_SHADOW_STEP, nowMs, 4_000L, cdr, false);
-            hit.flatBonus += 4.0;
-            ctx.applyDarkness(victim, 12);
-            spawnParticle(
-                    victim.getLocation().add(0, 1.0, 0), Particle.SMOKE, 10, 0.3, 0.4, 0.3, 0.05);
-            ctx.sendProcToast(
-                    attacker,
-                    I18n.tr("rounds.proc.generic", RoundsCard.POS_SHADOW_STEP.title())
-                            .color(NamedTextColor.DARK_PURPLE));
-            ctx.onConditionalProc(attacker, RoundsCard.POS_SHADOW_STEP);
+        boolean shadowStepEligible =
+                ctx.hasCard(attackerId, RoundsCard.POS_SHADOW_STEP)
+                        && (nowMs <= state.invisibleUntilMs || nowMs <= state.dashBuffUntilMs)
+                        && state.isReady(RoundsCard.POS_SHADOW_STEP, nowMs);
+        if (shadowStepEligible) {
+            hit.flatBonus += 3.5;
+        }
+
+        boolean catalystEligible = false;
+        if (ctx.hasCard(attackerId, RoundsCard.EL_CATALYST)
+                && victimHadStatusBeforeHit
+                && state.isReady(RoundsCard.EL_CATALYST, nowMs)) {
+            boolean eligibleTrigger =
+                    isCrit
+                            || willApplyDifferentStatus(
+                                    attacker,
+                                    victim,
+                                    state,
+                                    hit,
+                                    projWeapon,
+                                    shotDistance,
+                                    bowForce,
+                                    shadowStepEligible,
+                                    nowMs);
+            if (eligibleTrigger) {
+                hit.flatBonus += 2.5;
+                catalystEligible = true;
+            }
         }
 
         if (ctx.hasCard(attackerId, RoundsCard.POS_TUNNEL_VISION)) {
@@ -331,21 +478,28 @@ final class RoundsElementalStance {
             if (state.tunnelTarget != null
                     && state.tunnelTarget.equals(victimId)
                     && nowMs - state.tunnelLastHitMs <= 3_500L) {
-                state.tunnelStacks = Math.min(3, state.tunnelStacks + 1);
-                hit.multiplier += state.tunnelStacks * 0.15;
-            } else {
-                if (state.tunnelTarget != null) {
-                    attacker.addPotionEffect(
-                            new PotionEffect(PotionEffectType.SLOWNESS, 30, 0, true, false, true));
-                }
-                state.tunnelStacks = 0;
+                int nextStacks = Math.min(3, state.tunnelStacks + 1);
+                hit.multiplier += nextStacks * 0.15;
             }
-            state.tunnelTarget = victimId;
-            state.tunnelLastHitMs = nowMs;
         }
+
+        pendingHits.put(
+                attackerId,
+                new PendingHitProcs(
+                        victim.getUniqueId(),
+                        nowMs,
+                        hit.baseDamage,
+                        false,
+                        projWeapon,
+                        shotDistance,
+                        catalystEligible,
+                        backstabEligible,
+                        shadowStepEligible,
+                        longshotProc,
+                        pointBlankProc));
     }
 
-    /** Post-hit status application, elemental reaction chains, and target-swap mobility. */
+    /** Post-hit status application, proc cooldown consumption, and v3 perks. */
     void onPostHit(
             Player attacker,
             Player victim,
@@ -355,134 +509,307 @@ final class RoundsElementalStance {
             boolean isCryoOrb,
             boolean isFlameBow,
             float bowForce) {
+        onPostHit(
+                attacker,
+                victim,
+                melee,
+                projectile,
+                isCrit,
+                isCryoOrb,
+                isFlameBow,
+                bowForce,
+                true,
+                0.0,
+                null);
+    }
+
+    void onPostHit(
+            Player attacker,
+            Player victim,
+            boolean melee,
+            boolean projectile,
+            boolean isCrit,
+            boolean isCryoOrb,
+            boolean isFlameBow,
+            float bowForce,
+            double baseWeaponDmg,
+            Projectile proj) {
+        onPostHit(
+                attacker,
+                victim,
+                melee,
+                projectile,
+                isCrit,
+                isCryoOrb,
+                isFlameBow,
+                bowForce,
+                true,
+                baseWeaponDmg,
+                proj);
+    }
+
+    void onPostHit(
+            Player attacker,
+            Player victim,
+            boolean melee,
+            boolean projectile,
+            boolean isCrit,
+            boolean isCryoOrb,
+            boolean isFlameBow,
+            float bowForce,
+            boolean fullMeleeSwing,
+            double baseWeaponDmg,
+            Projectile proj) {
         if (attacker == null || victim == null) return;
         if (!ctx.isFighting(attacker) || !ctx.isFighting(victim)) return;
+        if (ctx.inProcDamage()) return;
+        if (proj != null && RoundsAirbornePhysics.isSideShot(proj)) return;
 
         UUID attackerId = attacker.getUniqueId();
+        UUID victimId = victim.getUniqueId();
         RoundsFighterState state = ctx.state(attackerId);
         if (state == null) return;
 
         long nowMs = ctx.nowMs();
         double cdr = ctx.playerCdr(attackerId);
 
-        // 1. Elemental status applications (bow shots require >= MIN_BOW_FORCE).
-        if (ctx.hasCard(attackerId, RoundsCard.EL_PYRO_SKIN)
-                && melee
-                && attacker.getFireTicks() > 0) {
-            victim.setFireTicks(Math.max(victim.getFireTicks(), 60));
-        }
+        PendingHitProcs rawPending = pendingHits.remove(attackerId);
+        PendingHitProcs pending =
+                (rawPending != null
+                                && victimId.equals(rawPending.victimId())
+                                && nowMs - rawPending.atMs() <= 250L)
+                        ? rawPending
+                        : null;
+        if (pending != null && pending.sideShot()) return;
 
-        int igniteStacks = ctx.effectiveStacks(attackerId, RoundsCard.EL_IGNITE_CRIT);
-        boolean ignitedByCrit = false;
-        if (igniteStacks > 0
-                && isCrit
-                && (!projectile || bowForce >= RoundsBalance.MIN_BOW_FORCE)
-                && state.isReady(RoundsCard.EL_IGNITE_CRIT, nowMs)) {
-            state.setCooldown(RoundsCard.EL_IGNITE_CRIT, nowMs, 3_000L, cdr, false);
-            victim.setFireTicks(Math.max(victim.getFireTicks(), 60));
-            ignitedByCrit = true;
-            if (igniteStacks >= 2) {
-                ctx.dealAbilityDamage(attacker, victim, 1.5, "fire", false);
-            }
+        RoundsCard projWeapon =
+                proj != null
+                        ? RoundsAirbornePhysics.resolveWeapon(proj)
+                        : (pending != null ? pending.projWeapon() : null);
+
+        // 1. Consume post-block procs from onAttackModifiers.
+        if (pending != null
+                && pending.catalystEligible()
+                && ctx.hasCard(attackerId, RoundsCard.EL_CATALYST)
+                && state.isReady(RoundsCard.EL_CATALYST, nowMs)) {
+            state.setCooldown(RoundsCard.EL_CATALYST, nowMs, 4_000L, cdr, false);
             spawnParticle(
-                    victim.getLocation().add(0, 1.0, 0), Particle.FLAME, 10, 0.3, 0.4, 0.3, 0.04);
-            ctx.onConditionalProc(attacker, RoundsCard.EL_IGNITE_CRIT);
+                    victim.getLocation().add(0, 1.0, 0), Particle.END_ROD, 12, 0.3, 0.4, 0.3, 0.06);
+            victim.getWorld()
+                    .playSound(victim.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.9f, 1.5f);
+            ctx.sendProcToast(
+                    attacker, I18n.tr("rounds.proc.catalyst").color(NamedTextColor.LIGHT_PURPLE));
+            ctx.onConditionalProc(attacker, RoundsCard.EL_CATALYST);
         }
 
-        int venomStacks = ctx.effectiveStacks(attackerId, RoundsCard.EL_VENOM_TIPS);
+        int backstabStacks = ctx.effectiveStacks(attackerId, RoundsCard.POS_BACKSTAB);
+        boolean backstabEligible =
+                pending != null
+                        ? pending.backstabEligible()
+                        : (backstabStacks > 0 && isBehindTarget(attacker, victim));
+        if (backstabEligible
+                && backstabStacks > 0
+                && state.isReady(RoundsCard.POS_BACKSTAB, nowMs)) {
+            state.setCooldown(RoundsCard.POS_BACKSTAB, nowMs, 3_000L, cdr, false);
+            state.reduceNonProtectedCooldowns(2_000L);
+            spawnParticle(
+                    victim.getLocation().add(0, 1.0, 0), Particle.CRIT, 12, 0.3, 0.4, 0.3, 0.1);
+            ctx.sendProcToast(attacker, I18n.tr("rounds.proc.backstab").color(NamedTextColor.RED));
+            ctx.onConditionalProc(attacker, RoundsCard.POS_BACKSTAB);
+        }
+
+        boolean shadowEligible =
+                pending != null
+                        ? pending.shadowStepEligible()
+                        : (ctx.hasCard(attackerId, RoundsCard.POS_SHADOW_STEP)
+                                && (nowMs <= state.invisibleUntilMs
+                                        || nowMs <= state.dashBuffUntilMs));
+        if (shadowEligible
+                && ctx.hasCard(attackerId, RoundsCard.POS_SHADOW_STEP)
+                && state.isReady(RoundsCard.POS_SHADOW_STEP, nowMs)) {
+            state.setCooldown(RoundsCard.POS_SHADOW_STEP, nowMs, 4_000L, cdr, false);
+            ctx.applyDarkness(victim, 20);
+            spawnParticle(
+                    victim.getLocation().add(0, 1.0, 0), Particle.SMOKE, 10, 0.3, 0.4, 0.3, 0.05);
+            ctx.sendProcToast(
+                    attacker,
+                    I18n.tr("rounds.proc.generic", RoundsCard.POS_SHADOW_STEP.title())
+                            .color(NamedTextColor.DARK_PURPLE));
+            ctx.onConditionalProc(attacker, RoundsCard.POS_SHADOW_STEP);
+        }
+
+        if (pending != null && pending.longshotProc()) {
+            ctx.onConditionalProc(attacker, RoundsCard.POS_LONGSHOT);
+        }
+        if (pending != null && pending.pointBlankProc()) {
+            ctx.onConditionalProc(attacker, RoundsCard.POS_POINT_BLANK);
+        }
+
+        // 2. Elemental status applications.
+        boolean bowOrCrossbow =
+                projWeapon == RoundsCard.W_FLAME_BOW
+                        || projWeapon == RoundsCard.W_RAIL_CROSSBOW
+                        || (projWeapon == null && isFlameBow)
+                        || (projWeapon == null
+                                && projectile
+                                && !isCryoOrb
+                                && !(proj instanceof Trident));
+        if (ctx.hasCard(attackerId, RoundsCard.EL_IGNITE_CRIT)
+                && ((melee && isCrit) || (projectile && bowOrCrossbow && bowForce >= 0.90f))) {
+            long nextAllowed = state.igniteCooldownByTarget.getOrDefault(victimId, 0L);
+            if (nowMs >= nextAllowed) {
+                state.igniteCooldownByTarget.put(victimId, nowMs + 3_000L);
+                int burnTicks = adjustBurnTicks(victim, 50, nowMs);
+                victim.setFireTicks(Math.max(victim.getFireTicks(), burnTicks));
+                spawnParticle(
+                        victim.getLocation().add(0, 1.0, 0),
+                        Particle.FLAME,
+                        10,
+                        0.3,
+                        0.4,
+                        0.3,
+                        0.04);
+                ctx.onConditionalProc(attacker, RoundsCard.EL_IGNITE_CRIT);
+            }
+        }
+
         if (ctx.isFighting(victim)
-                && venomStacks > 0
-                && projectile
-                && bowForce >= RoundsBalance.MIN_BOW_FORCE
+                && ctx.hasCard(attackerId, RoundsCard.EL_VENOM_TIPS)
+                && ((melee && fullMeleeSwing)
+                        || (projectile && bowForce >= RoundsBalance.MIN_BOW_FORCE))
                 && state.isReady(RoundsCard.EL_VENOM_TIPS, nowMs)) {
-            state.setCooldown(RoundsCard.EL_VENOM_TIPS, nowMs, 3_500L, cdr, false);
-            PotionEffectType dot =
-                    venomStacks >= 2 ? PotionEffectType.WITHER : PotionEffectType.POISON;
-            victim.addPotionEffect(new PotionEffect(dot, 50, 0, true, true, true));
+            state.setCooldown(RoundsCard.EL_VENOM_TIPS, nowMs, 5_000L, cdr, false);
+            ctx.applyAntiHeal(victim);
             spawnParticle(
                     victim.getLocation().add(0, 1.0, 0), Particle.WITCH, 8, 0.25, 0.4, 0.25, 0.02);
             ctx.onConditionalProc(attacker, RoundsCard.EL_VENOM_TIPS);
         }
 
-        // 2. Elemental reactions.
-        boolean validFlameBow = isFlameBow && bowForce >= RoundsBalance.MIN_BOW_FORCE;
-        boolean ignitedThisHit =
-                validFlameBow
-                        || (melee
-                                && attacker.getFireTicks() > 0
-                                && ctx.hasCard(attackerId, RoundsCard.EL_PYRO_SKIN))
-                        || ignitedByCrit;
-
-        if (ctx.isFighting(victim)
-                && ctx.hasCard(attackerId, RoundsCard.EL_THERMAL_SHOCK)
-                && state.isReady(RoundsCard.EL_THERMAL_SHOCK, nowMs)
-                && ((isCryoOrb && victim.getFireTicks() > 0)
-                        || (ignitedThisHit && victim.hasPotionEffect(PotionEffectType.SLOWNESS)))) {
-            state.setCooldown(RoundsCard.EL_THERMAL_SHOCK, nowMs, 3_500L, cdr, false);
-            victim.setFireTicks(0);
-            victim.removePotionEffect(PotionEffectType.SLOWNESS);
-            ctx.dealAbilityDamage(attacker, victim, 4.0, "magic", false);
-            if (ctx.isFighting(victim)) {
-                applyKnockbackPulse(attacker, victim, 0.65, 0.28);
+        // 3. Storm Caller (every 4th real direct hit).
+        if (ctx.isFighting(victim) && ctx.hasCard(attackerId, RoundsCard.EL_STORM_CALLER)) {
+            state.stormHitCounter++;
+            if (state.stormHitCounter >= 4 && state.isReady(RoundsCard.EL_STORM_CALLER, nowMs)) {
+                state.stormHitCounter = 0;
+                triggerStormStrike(attacker, victim, state, nowMs, cdr);
             }
-
-            Location vLoc = victim.getLocation().add(0, 1.0, 0);
-            spawnParticle(vLoc, Particle.FLAME, 12, 0.35, 0.4, 0.35, 0.05);
-            spawnParticle(vLoc, Particle.SNOWFLAKE, 12, 0.35, 0.4, 0.35, 0.05);
-            victim.getWorld()
-                    .playSound(victim.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, 0.7f, 1.5f);
-
-            ctx.sendProcToast(
-                    attacker, I18n.tr("rounds.proc.thermal_shock").color(NamedTextColor.GOLD));
-            ctx.onElementalReaction(attacker, victim, "thermal");
-            ctx.onConditionalProc(attacker, RoundsCard.EL_THERMAL_SHOCK);
         }
 
-        if (ctx.isFighting(victim)
-                && ctx.hasCard(attackerId, RoundsCard.EL_TOXIC_IGNITE)
-                && state.isReady(RoundsCard.EL_TOXIC_IGNITE, nowMs)
-                && (victim.hasPotionEffect(PotionEffectType.POISON)
-                        || victim.hasPotionEffect(PotionEffectType.WITHER))
-                && (validFlameBow || victim.getFireTicks() > 0)) {
-            state.setCooldown(RoundsCard.EL_TOXIC_IGNITE, nowMs, 4_000L, cdr, false);
-            victim.removePotionEffect(PotionEffectType.POISON);
-            victim.removePotionEffect(PotionEffectType.WITHER);
-            ctx.dealAbilityDamage(attacker, victim, 4.5, "magic", false);
+        // 4. PERK_AFTERIMAGE (full melee hit only).
+        if (melee
+                && fullMeleeSwing
+                && ctx.isFighting(victim)
+                && ctx.hasCard(attackerId, RoundsCard.PERK_AFTERIMAGE)
+                && state.isReady(RoundsCard.PERK_AFTERIMAGE, nowMs)) {
+            double weaponBase =
+                    baseWeaponDmg > 0.0
+                            ? baseWeaponDmg
+                            : (pending != null && pending.baseWeaponDmg() > 0.0
+                                    ? pending.baseWeaponDmg()
+                                    : resolveMeleeBaseDamage(attacker));
+            triggerAfterimage(attacker, victim, state, weaponBase, nowMs, cdr);
+        }
 
-            Location cloudLoc = victim.getLocation();
-            spawnParticle(cloudLoc.clone().add(0, 0.8, 0), Particle.WITCH, 20, 1.2, 0.5, 1.2, 0.04);
-            spawnParticle(cloudLoc.clone().add(0, 0.8, 0), Particle.FLAME, 12, 1.0, 0.4, 1.0, 0.04);
-            cloudLoc.getWorld().playSound(cloudLoc, Sound.ENTITY_SPLASH_POTION_BREAK, 0.9f, 0.8f);
-            for (Player foe : ctx.aliveFighters()) {
-                if (foe.equals(attacker) || foe.equals(victim)) continue;
-                if (!foe.getWorld().equals(cloudLoc.getWorld())) continue;
-                if (foe.getLocation().distanceSquared(cloudLoc) <= 2.5 * 2.5) {
-                    ctx.dealAbilityDamage(attacker, foe, 1.0, "magic", false);
+        // 5. PERK_STICKY_BOMB (full melee hit or primary projectile).
+        if (ctx.isFighting(victim)
+                && ctx.hasCard(attackerId, RoundsCard.PERK_STICKY_BOMB)
+                && ((melee && fullMeleeSwing)
+                        || (projectile && bowForce >= RoundsBalance.MIN_BOW_FORCE))
+                && state.isReady(RoundsCard.PERK_STICKY_BOMB, nowMs)) {
+            attachStickyBomb(attacker, state, victim, nowMs, cdr);
+        }
+
+        // 6. PERK_BOARDING_MARK (mark on primary projectile; teleport behind on sword/melee hit).
+        if (ctx.isFighting(victim) && ctx.hasCard(attackerId, RoundsCard.PERK_BOARDING_MARK)) {
+            if (projectile
+                    && bowForce >= RoundsBalance.MIN_BOW_FORCE
+                    && (projWeapon == null || projWeapon.isPrimaryProjectileWeapon())) {
+                state.boardingMarkTarget = victimId;
+                state.boardingMarkUntilMs = nowMs + 3_000L;
+                spawnParticle(
+                        victim.getLocation().add(0, 1.3, 0), Particle.CRIT, 6, 0.2, 0.2, 0.2, 0.02);
+            } else if (melee
+                    && fullMeleeSwing
+                    && isMeleeWeaponItem(attacker.getInventory().getItemInMainHand())
+                    && victimId.equals(state.boardingMarkTarget)
+                    && nowMs <= state.boardingMarkUntilMs
+                    && state.isReady(RoundsCard.PERK_BOARDING_MARK, nowMs)) {
+                state.boardingMarkTarget = null;
+                state.boardingMarkUntilMs = 0L;
+                tryBoardingTeleport(attacker, victim, state, nowMs, cdr);
+            }
+        }
+
+        // 7. PERK_HYBRID_PULL (alternating melee and supported primary projectile within 2.5s).
+        if (ctx.isFighting(victim)
+                && ctx.hasCard(attackerId, RoundsCard.PERK_HYBRID_PULL)
+                && ((melee && fullMeleeSwing)
+                        || isSupportedHybridProjectile(projectile, bowForce, projWeapon))) {
+            boolean triggered = false;
+            if (victimId.equals(state.hybridLastTarget)
+                    && nowMs - state.hybridLastAtMs <= 2_500L
+                    && state.hybridLastWasMelee != melee
+                    && state.isReady(RoundsCard.PERK_HYBRID_PULL, nowMs)) {
+                double shotDist =
+                        pending != null
+                                ? pending.shotDistance()
+                                : (attacker.getWorld().equals(victim.getWorld())
+                                        ? attacker.getLocation().distance(victim.getLocation())
+                                        : 0.0);
+                boolean isHarpoonYank =
+                        projectile
+                                && shotDist >= 7.0
+                                && (projWeapon == RoundsCard.W_HARPOON
+                                        || (projWeapon == null
+                                                && !isCryoOrb
+                                                && !isFlameBow
+                                                && ctx.hasCard(attackerId, RoundsCard.W_HARPOON)
+                                                && !ctx.hasCard(attackerId, RoundsCard.W_FLAME_BOW)
+                                                && !ctx.hasCard(
+                                                        attackerId, RoundsCard.W_RAIL_CROSSBOW)));
+                if (!isHarpoonYank) {
+                    state.setCooldown(RoundsCard.PERK_HYBRID_PULL, nowMs, 4_000L, cdr, false);
+                    Vector delta =
+                            attacker.getLocation()
+                                    .toVector()
+                                    .subtract(victim.getLocation().toVector())
+                                    .setY(0.0);
+                    if (delta.lengthSquared() > 1e-6) {
+                        Vector yank = delta.normalize().multiply(0.95).setY(0.28);
+                        victim.setVelocity(yank);
+                        ctx.tagKnockback(victim, attacker, 0.95);
+                    }
+                    victim.getWorld()
+                            .playSound(
+                                    victim.getLocation(),
+                                    Sound.ENTITY_FISHING_BOBBER_RETRIEVE,
+                                    0.9f,
+                                    1.2f);
+                    spawnParticle(
+                            victim.getLocation().add(0, 1.0, 0),
+                            Particle.CRIT,
+                            10,
+                            0.3,
+                            0.4,
+                            0.3,
+                            0.05);
+                    ctx.sendProcToast(
+                            attacker,
+                            I18n.tr("rounds.proc.hybrid_pull").color(NamedTextColor.AQUA));
+                    ctx.onConditionalProc(attacker, RoundsCard.PERK_HYBRID_PULL);
+                    state.hybridLastTarget = null;
+                    state.hybridLastAtMs = 0L;
+                    triggered = true;
                 }
             }
-
-            ctx.sendProcToast(
-                    attacker, I18n.tr("rounds.proc.toxic_ignite").color(NamedTextColor.GREEN));
-            ctx.onElementalReaction(attacker, victim, "toxic");
-            ctx.onConditionalProc(attacker, RoundsCard.EL_TOXIC_IGNITE);
+            if (!triggered) {
+                state.hybridLastTarget = victimId;
+                state.hybridLastAtMs = nowMs;
+                state.hybridLastWasMelee = melee;
+            }
         }
 
-        if (ctx.isFighting(victim)
-                && ctx.hasCard(attackerId, RoundsCard.EL_CONDUCTOR)
-                && state.isReady(RoundsCard.EL_CONDUCTOR, nowMs)
-                && (victim.hasPotionEffect(PotionEffectType.GLOWING)
-                        || victim.hasPotionEffect(PotionEffectType.SLOWNESS))) {
-            state.setCooldown(RoundsCard.EL_CONDUCTOR, nowMs, 3_500L, cdr, false);
-            triggerConductor(attacker, victim);
-            ctx.sendProcToast(
-                    attacker, I18n.tr("rounds.proc.conductor").color(NamedTextColor.AQUA));
-            ctx.onElementalReaction(attacker, victim, "lightning");
-            ctx.onConditionalProc(attacker, RoundsCard.EL_CONDUCTOR);
-        }
-
-        // 3. Flank Speed target-swap reward.
-        if (ctx.hasCard(attackerId, RoundsCard.POS_FLANK_SPEED)) {
-            UUID victimId = victim.getUniqueId();
+        // 8. Flank Speed target-swap reward (legacy inactive).
+        if (ctx.isFighting(victim) && ctx.hasCard(attackerId, RoundsCard.POS_FLANK_SPEED)) {
             if (state.flankLastTarget != null
                     && !state.flankLastTarget.equals(victimId)
                     && nowMs - state.flankLastHitMs <= 4_000L
@@ -500,15 +827,68 @@ final class RoundsElementalStance {
             state.flankLastTarget = victimId;
             state.flankLastHitMs = nowMs;
         }
+    }
 
-        // 4. Storm Caller 4-hit fallback trigger for 1-of-4 builds.
-        if (ctx.hasCard(attackerId, RoundsCard.EL_STORM_CALLER)) {
-            state.stormHitCounter++;
-            if (state.stormHitCounter >= 4 && state.isReady(RoundsCard.EL_STORM_CALLER, nowMs)) {
-                state.stormHitCounter = 0;
-                triggerStormStrike(attacker, victim.getLocation().clone(), state, nowMs, cdr);
-            }
+    /**
+     * Detaches an active {@code PERK_STICKY_BOMB} to {@code oldSpot} (used on Time Anchor rewind).
+     */
+    void detachStickyBombToLocation(Player victim, Location oldSpot) {
+        detachStickyBombToLocation(ctx, victim, oldSpot);
+    }
+
+    static void detachStickyBombToLocation(
+            RoundsCombatContext ctx, Player victim, Location oldSpot) {
+        if (ctx == null || victim == null || oldSpot == null || oldSpot.getWorld() == null) {
+            return;
         }
+        RoundsFighterState victimState = ctx.state(victim.getUniqueId());
+        if (victimState == null || victimState.stickyBombAttacker == null) return;
+
+        UUID attackerId = victimState.stickyBombAttacker;
+        long remainingMs = Math.max(50L, victimState.stickyBombDetonateAtMs - ctx.nowMs());
+        if (victimState.stickyBombTask != null) {
+            victimState.stickyBombTask.cancel();
+            victimState.stickyBombTask = null;
+        }
+        victimState.stickyBombAttacker = null;
+        victimState.stickyBombDetonateAtMs = 0L;
+
+        if (ctx.plugin() == null) return;
+        Location bombSpot = oldSpot.clone();
+        long totalTicks = Math.max(1L, Math.round(remainingMs / 50.0));
+        final long[] elapsed = {0L};
+        final BukkitTask[] handle = new BukkitTask[1];
+        handle[0] =
+                Bukkit.getScheduler()
+                        .runTaskTimer(
+                                ctx.plugin(),
+                                () -> {
+                                    elapsed[0] += 6L;
+                                    World w = bombSpot.getWorld();
+                                    if (w == null) {
+                                        if (handle[0] != null) handle[0].cancel();
+                                        return;
+                                    }
+                                    if (elapsed[0] < totalTicks) {
+                                        w.spawnParticle(
+                                                Particle.DUST,
+                                                bombSpot.clone().add(0.0, 0.6, 0.0),
+                                                6,
+                                                0.2,
+                                                0.2,
+                                                0.2,
+                                                0.0,
+                                                STICKY_SPARK);
+                                        w.playSound(
+                                                bombSpot, Sound.BLOCK_NOTE_BLOCK_HAT, 0.7f, 1.5f);
+                                        return;
+                                    }
+                                    if (handle[0] != null) handle[0].cancel();
+                                    detonateStickyBomb(ctx, ctx.player(attackerId), bombSpot);
+                                },
+                                0L,
+                                6L);
+        ctx.trackTask(handle[0]);
     }
 
     /** Callback fired on elemental reactions for EL_STORM_CALLER and EL_PLAGUE_SPREAD. */
@@ -523,7 +903,7 @@ final class RoundsElementalStance {
 
         if (ctx.hasCard(attackerId, RoundsCard.EL_STORM_CALLER)
                 && state.isReady(RoundsCard.EL_STORM_CALLER, nowMs)) {
-            triggerStormStrike(attacker, victim.getLocation().clone(), state, nowMs, cdr);
+            triggerStormStrike(attacker, victim, state, nowMs, cdr);
         }
 
         if (ctx.hasCard(attackerId, RoundsCard.EL_PLAGUE_SPREAD)
@@ -660,6 +1040,7 @@ final class RoundsElementalStance {
     void clearRound() {
         decoys.clear();
         closeEnemySinceMs.clear();
+        pendingHits.clear();
         lastDecoyTickMs = -1L;
     }
 
@@ -701,9 +1082,8 @@ final class RoundsElementalStance {
 
     private void tickPyroSkin(Player p, UUID id) {
         if (ctx.hasCard(id, RoundsCard.EL_PYRO_SKIN) && p.getFireTicks() > 0) {
-            p.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 25, 1, true, false, true));
             spawnParticle(
-                    p.getLocation().add(0, 0.9, 0), Particle.FLAME, 4, 0.35, 0.45, 0.35, 0.02);
+                    p.getLocation().add(0, 0.9, 0), Particle.FLAME, 3, 0.35, 0.45, 0.35, 0.02);
         }
     }
 
@@ -888,79 +1268,362 @@ final class RoundsElementalStance {
     // ── Combat & Reaction Helpers ─────────────────────────────────────────────
 
     private void triggerStormStrike(
-            Player attacker, Location strikeLoc, RoundsFighterState state, long nowMs, double cdr) {
-        if (attacker == null || strikeLoc == null || state == null) return;
-        state.setCooldown(RoundsCard.EL_STORM_CALLER, nowMs, 6_000L, cdr, false);
-        Location at = strikeLoc.clone();
+            Player attacker, Player victim, RoundsFighterState state, long nowMs, double cdr) {
+        if (attacker == null || victim == null || state == null) return;
+        state.setCooldown(RoundsCard.EL_STORM_CALLER, nowMs, 5_000L, cdr, false);
+        Location strikeLoc = victim.getLocation().clone();
+        World w = strikeLoc.getWorld();
+        if (w == null) return;
+
+        w.strikeLightningEffect(strikeLoc);
+        w.playSound(strikeLoc, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 0.7f, 1.3f);
+        ctx.dealAbilityDamage(attacker, victim, 3.0, "lightning", false);
+
+        Player chainTarget = null;
+        double bestDistSq = 25.0;
+        for (Player other : ctx.aliveFighters()) {
+            if (other.equals(attacker) || other.equals(victim)) continue;
+            if (!other.getWorld().equals(w)) continue;
+            double distSq = other.getLocation().distanceSquared(strikeLoc);
+            if (distSq <= bestDistSq) {
+                bestDistSq = distSq;
+                chainTarget = other;
+            }
+        }
+        if (chainTarget != null) {
+            spawnArcParticles(
+                    victim.getEyeLocation(), chainTarget.getEyeLocation(), Particle.ELECTRIC_SPARK);
+            ctx.dealAbilityDamage(attacker, chainTarget, 3.0, "lightning", false);
+        }
+
+        ctx.sendProcToast(attacker, I18n.tr("rounds.proc.storm").color(NamedTextColor.YELLOW));
+        ctx.onConditionalProc(attacker, RoundsCard.EL_STORM_CALLER);
+    }
+
+    private void triggerAfterimage(
+            Player attacker,
+            Player victim,
+            RoundsFighterState state,
+            double baseWeaponDmg,
+            long nowMs,
+            double cdr) {
+        state.setCooldown(RoundsCard.PERK_AFTERIMAGE, nowMs, 4_000L, cdr, false);
+        Location slashPos = victim.getLocation().clone();
+        double phantomDmg = baseWeaponDmg * 0.55;
         spawnParticle(
-                at.clone().add(0, 0.25, 0), Particle.ELECTRIC_SPARK, 16, 0.8, 0.15, 0.8, 0.04);
+                slashPos.clone().add(0.0, 1.0, 0.0), Particle.END_ROD, 6, 0.3, 0.3, 0.3, 0.02);
+        if (ctx.plugin() == null) return;
+
         BukkitTask task =
                 Bukkit.getScheduler()
                         .runTaskLater(
                                 ctx.plugin(),
                                 () -> {
                                     if (!ctx.isFighting(attacker)) return;
-                                    World w = at.getWorld();
+                                    World w = slashPos.getWorld();
                                     if (w == null) return;
-                                    w.strikeLightningEffect(at);
-                                    for (Player enemy : ctx.aliveFighters()) {
-                                        if (enemy.equals(attacker)) continue;
-                                        if (!enemy.getWorld().equals(w)) continue;
-                                        if (enemy.getLocation().distanceSquared(at) <= 3.0 * 3.0) {
-                                            ctx.dealAbilityDamage(
-                                                    attacker, enemy, 3.0, "magic", false);
-                                            if (ctx.isFighting(enemy)) {
-                                                Vector vel = enemy.getVelocity();
-                                                enemy.setVelocity(
-                                                        new Vector(
-                                                                vel.getX(),
-                                                                Math.max(vel.getY(), 0.0) + 0.32,
-                                                                vel.getZ()));
-                                            }
-                                        }
+                                    w.spawnParticle(
+                                            Particle.SWEEP_ATTACK,
+                                            slashPos.clone().add(0.0, 1.0, 0.0),
+                                            2,
+                                            0.2,
+                                            0.2,
+                                            0.2,
+                                            0.0);
+                                    w.playSound(
+                                            slashPos, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 0.9f, 1.4f);
+
+                                    Player target =
+                                            findAfterimageTarget(attacker, victim, slashPos, w);
+                                    if (target != null) {
+                                        ctx.dealAbilityDamage(
+                                                attacker, target, phantomDmg, "melee", false);
                                     }
+                                    ctx.onConditionalProc(attacker, RoundsCard.PERK_AFTERIMAGE);
                                 },
-                                10L);
+                                13L);
         ctx.trackTask(task);
-        ctx.sendProcToast(attacker, I18n.tr("rounds.proc.storm").color(NamedTextColor.YELLOW));
-        ctx.onConditionalProc(attacker, RoundsCard.EL_STORM_CALLER);
     }
 
-    private void triggerConductor(Player attacker, Player victim) {
-        Location origin = victim.getLocation();
-        World w = origin.getWorld();
+    private Player findAfterimageTarget(
+            Player attacker, Player victim, Location slashPos, World w) {
+        Location slashEye = slashPos.clone().add(0.0, 1.0, 0.0);
+        if (victim != null
+                && !victim.equals(attacker)
+                && ctx.isFighting(victim)
+                && victim.getWorld().equals(w)
+                && victim.getLocation().distanceSquared(slashPos) <= 4.0
+                && hasLineOfSightBetween(w, slashEye, victim.getEyeLocation())) {
+            return victim;
+        }
+        Player best = null;
+        double bestDistSq = 4.0;
+        for (Player enemy : ctx.aliveFighters()) {
+            if (enemy.equals(attacker) || !enemy.getWorld().equals(w)) continue;
+            double distSq = enemy.getLocation().distanceSquared(slashPos);
+            if (distSq <= bestDistSq
+                    && hasLineOfSightBetween(w, slashEye, enemy.getEyeLocation())) {
+                bestDistSq = distSq;
+                best = enemy;
+            }
+        }
+        return best;
+    }
+
+    private void attachStickyBomb(
+            Player attacker,
+            RoundsFighterState attackerState,
+            Player victim,
+            long nowMs,
+            double cdr) {
+        RoundsFighterState victimState = ctx.state(victim.getUniqueId());
+        if (victimState == null) return;
+        attackerState.setCooldown(RoundsCard.PERK_STICKY_BOMB, nowMs, 5_000L, cdr, false);
+
+        if (victimState.stickyBombTask != null) {
+            victimState.stickyBombTask.cancel();
+            victimState.stickyBombTask = null;
+        }
+        UUID attackerId = attacker.getUniqueId();
+        victimState.stickyBombAttacker = attackerId;
+        victimState.stickyBombDetonateAtMs = nowMs + 1_500L;
+
+        ctx.sendProcToast(victim, I18n.tr("rounds.proc.sticky_attached").color(NamedTextColor.RED));
+        ctx.onConditionalProc(attacker, RoundsCard.PERK_STICKY_BOMB);
+
+        if (ctx.plugin() == null) return;
+        final int[] steps = {0};
+        final BukkitTask[] handle = new BukkitTask[1];
+        handle[0] =
+                Bukkit.getScheduler()
+                        .runTaskTimer(
+                                ctx.plugin(),
+                                () -> {
+                                    if (!ctx.isFighting(victim)
+                                            || !attackerId.equals(victimState.stickyBombAttacker)) {
+                                        if (handle[0] != null) handle[0].cancel();
+                                        return;
+                                    }
+                                    if (steps[0] < 5) {
+                                        Location vLoc = victim.getLocation().add(0.0, 1.0, 0.0);
+                                        spawnParticle(
+                                                vLoc,
+                                                Particle.DUST,
+                                                6,
+                                                0.25,
+                                                0.3,
+                                                0.25,
+                                                0.0,
+                                                STICKY_SPARK);
+                                        victim.getWorld()
+                                                .playSound(
+                                                        vLoc,
+                                                        Sound.BLOCK_NOTE_BLOCK_HAT,
+                                                        0.8f,
+                                                        1.2f + steps[0] * 0.15f);
+                                        steps[0]++;
+                                        return;
+                                    }
+                                    if (handle[0] != null) handle[0].cancel();
+                                    victimState.stickyBombTask = null;
+                                    victimState.stickyBombAttacker = null;
+                                    victimState.stickyBombDetonateAtMs = 0L;
+
+                                    Player owner = ctx.player(attackerId);
+                                    if (tryParryStickyBomb(victim, owner, ctx.nowMs())) {
+                                        return;
+                                    }
+                                    detonateStickyBomb(ctx, owner, victim.getLocation());
+                                },
+                                0L,
+                                6L);
+        victimState.stickyBombTask = handle[0];
+        ctx.trackTask(handle[0]);
+    }
+
+    private static void detonateStickyBomb(
+            RoundsCombatContext ctx, Player attacker, Location center) {
+        if (ctx == null || center == null || center.getWorld() == null) return;
+        World w = center.getWorld();
+        w.spawnParticle(
+                Particle.EXPLOSION, center.clone().add(0.0, 0.5, 0.0), 2, 0.4, 0.3, 0.4, 0.0);
+        w.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 0.9f, 1.3f);
+
+        for (Player target : ctx.aliveFighters()) {
+            if (attacker != null && target.equals(attacker)) continue;
+            if (!target.getWorld().equals(w)) continue;
+            if (target.getLocation().distanceSquared(center) <= 2.5 * 2.5) {
+                ctx.dealAbilityDamage(attacker, target, 3.0, "explosion", false);
+            }
+        }
+    }
+
+    private void tryBoardingTeleport(
+            Player attacker, Player victim, RoundsFighterState state, long nowMs, double cdr) {
+        Location vLoc = victim.getLocation();
+        World w = vLoc.getWorld();
         if (w == null) return;
-
-        List<Player> candidates = new ArrayList<>();
-        for (Player other : ctx.aliveFighters()) {
-            if (other.equals(attacker) || other.equals(victim)) continue;
-            if (!other.getWorld().equals(w)) continue;
-            if (other.getLocation().distanceSquared(origin) <= 49.0) {
-                candidates.add(other);
-            }
+        Vector facing = vLoc.getDirection().setY(0.0);
+        if (facing.lengthSquared() < 1e-6) {
+            facing = vLoc.toVector().subtract(attacker.getLocation().toVector()).setY(0.0);
         }
-        candidates.sort(Comparator.comparingDouble(p -> p.getLocation().distanceSquared(origin)));
+        if (facing.lengthSquared() < 1e-6) return;
+        facing.normalize();
 
-        if (!candidates.isEmpty()) {
-            Location from = victim.getEyeLocation();
-            int limit = Math.min(2, candidates.size());
-            for (int i = 0; i < limit; i++) {
-                Player target = candidates.get(i);
-                spawnArcParticles(from, target.getEyeLocation(), Particle.ELECTRIC_SPARK);
-                ctx.dealAbilityDamage(attacker, target, 3.0, "lightning", false);
-            }
-        } else {
-            spawnParticle(
-                    victim.getLocation().add(0, 1.0, 0),
-                    Particle.ELECTRIC_SPARK,
-                    14,
-                    0.35,
-                    0.5,
-                    0.35,
-                    0.06);
-            ctx.dealAbilityDamage(attacker, victim, 2.0, "lightning", false);
+        Location behind = vLoc.clone().subtract(facing.multiply(1.6));
+        if (!ctx.arena().contains(behind) || !w.getWorldBorder().isInside(behind)) {
+            return;
         }
-        w.playSound(origin, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 0.5f, 1.6f);
+        Block feet = behind.getBlock();
+        Block head = feet.getRelative(0, 1, 0);
+        Block floor = feet.getRelative(0, -1, 0);
+        if (!floor.isSolid()
+                || !feet.isPassable()
+                || feet.isLiquid()
+                || !head.isPassable()
+                || head.isLiquid()) {
+            return;
+        }
+
+        Vector lookAtVictim = vLoc.toVector().subtract(behind.toVector());
+        if (lookAtVictim.lengthSquared() > 1e-6) {
+            behind.setDirection(lookAtVictim);
+        }
+        state.setCooldown(RoundsCard.PERK_BOARDING_MARK, nowMs, 6_000L, cdr, false);
+        ctx.safeTeleport(attacker, behind);
+        w.playSound(behind, Sound.ENTITY_ENDERMAN_TELEPORT, 0.9f, 1.3f);
+        spawnParticle(behind.clone().add(0.0, 1.0, 0.0), Particle.PORTAL, 14, 0.3, 0.4, 0.3, 0.1);
+        ctx.onMobilityTrigger(attacker);
+        ctx.sendProcToast(
+                attacker, I18n.tr("rounds.proc.boarding_mark").color(NamedTextColor.AQUA));
+        ctx.onConditionalProc(attacker, RoundsCard.PERK_BOARDING_MARK);
+    }
+
+    private boolean willApplyDifferentStatus(
+            Player attacker,
+            Player victim,
+            RoundsFighterState attackerState,
+            RoundsCombatContext.HitCalculation hit,
+            RoundsCard projWeapon,
+            double shotDistance,
+            float bowForce,
+            boolean shadowStepEligible,
+            long nowMs) {
+        RoundsFighterState victimState = ctx.state(victim.getUniqueId());
+        boolean hasFire = victim.getFireTicks() > 0;
+        boolean hasSlow = victim.hasPotionEffect(PotionEffectType.SLOWNESS);
+        boolean hasGlow = victim.hasPotionEffect(PotionEffectType.GLOWING);
+        boolean hasDark = victim.hasPotionEffect(PotionEffectType.DARKNESS);
+        boolean hasAntiHeal = victimState != null && victimState.hasAntiHeal(nowMs);
+
+        if (shadowStepEligible
+                && !hasDark
+                && (victimState == null || victimState.canDarken(nowMs))) {
+            return true;
+        }
+
+        boolean appliesAntiHeal =
+                (ctx.hasCard(attacker.getUniqueId(), RoundsCard.EL_VENOM_TIPS)
+                                && (hit.melee
+                                        || (hit.projectile
+                                                && bowForce >= RoundsBalance.MIN_BOW_FORCE))
+                                && attackerState.isReady(RoundsCard.EL_VENOM_TIPS, nowMs))
+                        || (hit.melee
+                                && cardFromItem(attacker.getInventory().getItemInMainHand())
+                                        == RoundsCard.W_SOUL_SCYTHE
+                                && attackerState.isReady(RoundsCard.W_SOUL_SCYTHE, nowMs));
+        if (appliesAntiHeal && !hasAntiHeal) {
+            return true;
+        }
+
+        boolean appliesFire =
+                hit.projectile
+                        && bowForce >= 0.90f
+                        && (projWeapon == RoundsCard.W_FLAME_BOW
+                                || (projWeapon == RoundsCard.W_RAIL_CROSSBOW
+                                        && ctx.hasCard(
+                                                attacker.getUniqueId(), RoundsCard.EL_IGNITE_CRIT))
+                                || (projWeapon == null
+                                        && ctx.hasCard(
+                                                attacker.getUniqueId(), RoundsCard.W_FLAME_BOW)))
+                        && nowMs
+                                >= attackerState.igniteCooldownByTarget.getOrDefault(
+                                        victim.getUniqueId(), 0L);
+        if (appliesFire && !hasFire) {
+            return true;
+        }
+
+        boolean appliesSlow =
+                hit.projectile
+                        && projWeapon == RoundsCard.W_FROST_ORBS
+                        && (victimState == null || victimState.canControl(nowMs));
+        if (appliesSlow && !hasSlow) {
+            return true;
+        }
+
+        boolean appliesGlow =
+                hit.projectile
+                        && ((projWeapon == RoundsCard.W_RAIL_CROSSBOW && shotDistance >= 12.0)
+                                || (projWeapon == RoundsCard.W_HARPOON && shotDistance >= 7.0));
+        return appliesGlow && !hasGlow;
+    }
+
+    private boolean hasAnyLongshotWeapon(UUID id) {
+        return ctx.hasCard(id, RoundsCard.W_FLAME_BOW)
+                || ctx.hasCard(id, RoundsCard.W_RAIL_CROSSBOW)
+                || ctx.hasCard(id, RoundsCard.W_HARPOON);
+    }
+
+    private static boolean isSupportedHybridProjectile(
+            boolean projectile, float bowForce, RoundsCard projWeapon) {
+        if (!projectile) return false;
+        if (projWeapon == null) return bowForce >= RoundsBalance.MIN_BOW_FORCE;
+        return (projWeapon.isPrimaryProjectileWeapon() && bowForce >= RoundsBalance.MIN_BOW_FORCE)
+                || projWeapon == RoundsCard.W_SPIDER_COCOON;
+    }
+
+    private static boolean isMeleeWeaponItem(ItemStack item) {
+        if (item == null || item.getType().isAir()) return false;
+        Material type = item.getType();
+        if (type.name().endsWith("_SWORD")
+                || type == Material.IRON_AXE
+                || type == Material.IRON_HOE
+                || type == Material.MACE
+                || type == Material.TRIDENT) {
+            return true;
+        }
+        RoundsCard card = cardFromItem(item);
+        return card != null && card.isMeleeWeapon();
+    }
+
+    private static double resolveMeleeBaseDamage(Player attacker) {
+        if (attacker == null) return 5.0;
+        RoundsCard card = cardFromItem(attacker.getInventory().getItemInMainHand());
+        if (card == null) return 5.0;
+        return switch (card) {
+            case W_BLOOD_AXE -> 7.0;
+            case W_MACE_WIND, W_SOUL_SCYTHE -> 6.0;
+            case W_KATANA, W_BLINK_DAGGER, W_HARPOON -> 5.75;
+            case W_CHARGE_SPEAR -> 5.5;
+            default -> 5.0;
+        };
+    }
+
+    private static RoundsCard cardFromItem(ItemStack item) {
+        if (item == null || item.getType().isAir() || !item.hasItemMeta()) return null;
+        String id =
+                item.getItemMeta()
+                        .getPersistentDataContainer()
+                        .get(RoundsWeaponPack.CARD_KEY, PersistentDataType.STRING);
+        return RoundsCard.byId(id);
+    }
+
+    private static boolean hasLineOfSightBetween(World w, Location from, Location to) {
+        if (w == null || !w.equals(to.getWorld())) return false;
+        Vector dir = to.toVector().subtract(from.toVector());
+        double len = dir.length();
+        if (len < 1e-4) return true;
+        return w.rayTraceBlocks(from, dir.normalize(), len, FluidCollisionMode.NEVER, true) == null;
     }
 
     private void triggerPlagueSpread(
@@ -1109,23 +1772,6 @@ final class RoundsElementalStance {
         return victimLook.normalize().dot(victimToAttacker.normalize()) < BACKSTAB_MAX_DOT;
     }
 
-    private void applyKnockbackPulse(
-            Player attacker, Player victim, double horizontalSpeed, double verticalSpeed) {
-        Vector pulse =
-                victim.getLocation()
-                        .toVector()
-                        .subtract(attacker.getLocation().toVector())
-                        .setY(0.0);
-        if (pulse.lengthSquared() < 1e-6) {
-            pulse = attacker.getLocation().getDirection().setY(0.0);
-        }
-        if (pulse.lengthSquared() > 1e-6) {
-            pulse.normalize().multiply(horizontalSpeed).setY(verticalSpeed);
-            victim.setVelocity(victim.getVelocity().add(pulse));
-            ctx.tagKnockback(victim, attacker, horizontalSpeed);
-        }
-    }
-
     private static void spawnParticle(
             Location loc,
             Particle particle,
@@ -1136,6 +1782,19 @@ final class RoundsElementalStance {
             double extra) {
         if (loc == null || loc.getWorld() == null) return;
         loc.getWorld().spawnParticle(particle, loc, count, offsetX, offsetY, offsetZ, extra);
+    }
+
+    private static <T> void spawnParticle(
+            Location loc,
+            Particle particle,
+            int count,
+            double offsetX,
+            double offsetY,
+            double offsetZ,
+            double extra,
+            T data) {
+        if (loc == null || loc.getWorld() == null) return;
+        loc.getWorld().spawnParticle(particle, loc, count, offsetX, offsetY, offsetZ, extra, data);
     }
 
     private static void spawnArcParticles(Location from, Location to, Particle particle) {

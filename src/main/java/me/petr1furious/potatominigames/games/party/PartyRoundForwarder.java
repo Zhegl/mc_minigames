@@ -17,6 +17,7 @@ import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityMountEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.entity.EntityRegainHealthEvent;
 import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
@@ -182,6 +183,12 @@ abstract class PartyRoundForwarder implements GameSession {
         GameSession active = delegate();
         if (active != null) active.onFoodLevelChange(event);
         else protect(event);
+    }
+
+    @Override
+    public void onEntityRegainHealth(EntityRegainHealthEvent event) {
+        GameSession active = delegate();
+        if (active != null) active.onEntityRegainHealth(event);
     }
 
     @Override
