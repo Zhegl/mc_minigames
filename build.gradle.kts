@@ -55,6 +55,7 @@ val checkDuelRatings by
         classpath = checks.runtimeClasspath
         mainClass.set("me.petr1furious.potatominigames.core.score.DuelRatingsCheck")
     }
+
 tasks.check { dependsOn(checkDuelRatings) }
 
 val checkPillarsPresets by
@@ -104,6 +105,13 @@ val checkPillarsSky by
         dependsOn(checks.classesTaskName)
         classpath = checks.runtimeClasspath
         mainClass.set("me.petr1furious.potatominigames.games.pillars.PillarsSkyCheck")
+    }
+
+val checkPillarsMaps by
+    tasks.registering(JavaExec::class) {
+        dependsOn(checks.classesTaskName)
+        classpath = checks.runtimeClasspath
+        mainClass.set("me.petr1furious.potatominigames.games.pillars.PillarsMapCheck")
     }
 
 val checkPartyPvp by
@@ -178,6 +186,7 @@ tasks.check {
         checkPillarsAdhd,
         checkPillarsFlood,
         checkPillarsSky,
+        checkPillarsMaps,
         checkPartyPvp,
         checkPartySumo,
         checkPartyArmsRace,

@@ -180,8 +180,14 @@ final class PillarsSession implements GameSession {
     private Rules rules;
     private double actionBarPhase;
 
-    /** Start option forcing an arena by name; random otherwise. */
+    /** Start option forcing an arena by name (or a map by ID); random otherwise. */
     static final String ARENA_OPTION = "arena";
+
+    /** Ballot choosing the {@link PillarsMap}; random among the mode's maps otherwise. */
+    static final String MAP_OPTION = "map";
+
+    private PillarsMap map = PillarsMap.CLASSIC;
+    private final List<PortalRing> portals = new ArrayList<>();
 
     static final String LUCKY_PLUGIN = "NewAmazingLuckyBlocks";
     private boolean luckyWorldAdded;
@@ -263,7 +269,12 @@ final class PillarsSession implements GameSession {
             throw new CommandFailure(I18n.tr("pillars.play.error.no_imported_arenas"));
         }
         String forced = services.option(ARENA_OPTION);
-        if (forced != null) {
+        PillarsMap forcedMap = null;
+        if (forced != null
+                && usable.stream().noneMatch(candidate -> candidate.name().equalsIgnoreCase(forced))
+                && PillarsMap.byId(forced) != null) {
+            forcedMap = PillarsMap.byId(forced);
+        } else if (forced != null) {
             arena =
                     usable.stream()
                             .filter(candidate -> candidate.name().equalsIgnoreCase(forced))
@@ -279,9 +290,15 @@ final class PillarsSession implements GameSession {
                                                                     usable.stream()
                                                                             .map(PillarsArena::name)
                                                                             .toList()))));
-        } else {
+        }
+        if (arena == null) {
             arena = usable.get(ThreadLocalRandom.current().nextInt(usable.size()));
         }
+        map =
+                chooseMap(
+                        forcedMap != null
+                                ? forcedMap
+                                : PillarsMap.byId(services.option(MAP_OPTION)));
         boolean ranked = services.session().game() instanceof RankedGame;
         world =
                 services.worlds()
@@ -335,9 +352,10 @@ final class PillarsSession implements GameSession {
         radius = ringRadius(alive.size());
         List<Location> spots = rules.randomLayout() ? randomLayout() : circularLayout();
         Location centered = center.toCenterLocation();
+        MapTerrain terrain = new MapTerrain(ThreadLocalRandom.current());
         for (int i = 0; i < alive.size(); i++) {
             Location spot = spots.get(i);
-            placePillar(spot.getBlockX(), spot.getBlockZ());
+            terrain.build(spot.getBlockX(), spot.getBlockZ());
             // Center X/Z only, so players stand on the pillar rather than drop onto it.
             Location location = spot.toCenterLocation();
             location.setY(spot.getY() + 1.0);
@@ -354,6 +372,7 @@ final class PillarsSession implements GameSession {
             player.setVelocity(new Vector());
             player.setFallDistance(0);
         }
+        terrain.finish();
 
         if (mode.flood.get() || rules.modifiers().contains("flood")) {
             flood =
@@ -428,6 +447,18 @@ final class PillarsSession implements GameSession {
                             config.value(mode, fusion, Parameter.PERK_CHANCE),
                             () -> create(draw(new ItemPool.GroupState(groups), 1)));
         }
+        announce(
+                I18n.tr(
+                                "pillars.play.map.announce",
+                                mapName(),
+                                I18n.tr(
+                                        "pillars.play.map."
+                                                + map.id
+                                                + (map == PillarsMap.PORTALS
+                                                                && config.portalUses.get() != 1
+                                                        ? ".hint_many"
+                                                        : ".hint")))
+                        .color(NamedTextColor.YELLOW));
         if (mode.id.equals("fusion")) {
             announce(
                     I18n.tr(
@@ -454,6 +485,8 @@ final class PillarsSession implements GameSession {
                                         : ": " + String.join("+", rules.modifiers()))
                                 + ") started in arena "
                                 + arena.name()
+                                + " on map "
+                                + map.id
                                 + " with "
                                 + alive.size()
                                 + " players and "
@@ -537,9 +570,157 @@ final class PillarsSession implements GameSession {
         return true;
     }
 
-    /** pillarDistance scaled by the mode, e.g. big_house. */
+    /** pillarDistance scaled by the mode, e.g. big_house, and by the map's spawn size. */
     private double pillarDistance() {
-        return config.pillarDistance.get() * rules.distanceMultiplier();
+        return config.pillarDistance.get() * rules.distanceMultiplier() * map.spacing;
+    }
+
+    /**
+     * A vote or forced map, unless the mode needs a pillar the map lacks (lucky blocks); otherwise
+     * one of the mode's maps at random.
+     */
+    private PillarsMap chooseMap(PillarsMap wanted) {
+        if (wanted != null && (wanted.hasPillar() || !mode.luckyBlocks.get())) return wanted;
+        List<PillarsMap> pool = mode.maps();
+        if (mode.luckyBlocks.get()) {
+            pool = pool.stream().filter(PillarsMap::hasPillar).toList();
+            if (pool.isEmpty()) pool = List.of(PillarsMap.CLASSIC);
+        }
+        return pool.get(ThreadLocalRandom.current().nextInt(pool.size()));
+    }
+
+    Component mapName() {
+        return I18n.tr("pillars.play.map." + map.id);
+    }
+
+    /** Lays the match's map at each spawn, with one theme for the whole match. */
+    private final class MapTerrain {
+        private final java.util.random.RandomGenerator random;
+        private final PillarsMap.IslandTheme island;
+        private final PillarsMap.TreeTheme tree;
+        private final int top = (int) Math.floor(config.platformHeight.get());
+
+        MapTerrain(java.util.random.RandomGenerator random) {
+            this.random = random;
+            this.island =
+                    PillarsMap.ISLAND_THEMES.get(random.nextInt(PillarsMap.ISLAND_THEMES.size()));
+            this.tree = PillarsMap.TREE_THEMES.get(random.nextInt(PillarsMap.TREE_THEMES.size()));
+        }
+
+        void build(int x, int z) {
+            switch (map) {
+                case CLASSIC, CENTER -> placePillar(x, z);
+                case PORTALS -> {
+                    placePillar(x, z);
+                    int y = PillarsMap.portalY(config.deathHeight());
+                    // A ring at or above the top would be no rescue; keep the plain pillar.
+                    if (y >= top) return;
+                    lay(x, y, z, PillarsMap.portalRing());
+                    portals.add(new PortalRing(x, y, z, config.portalUses.get()));
+                }
+                case ISLANDS -> lay(x, top, z, PillarsMap.island(island, random));
+                case FOREST -> {
+                    for (int y = world.getMinHeight(); y <= top; y++) {
+                        world.getBlockAt(x, y, z).setType(tree.log(), false);
+                    }
+                    lay(x, top, z, PillarsMap.crown(tree, random));
+                }
+            }
+        }
+
+        void finish() {
+            if (map == PillarsMap.CENTER) {
+                lay(center.getBlockX(), top, center.getBlockZ(), PillarsMap.centerPlatform());
+            }
+        }
+
+        private void lay(int x, int y, int z, Map<PerkTerrain.Pos, Material> plan) {
+            for (var entry : plan.entrySet()) {
+                var pos = entry.getKey();
+                Block block = world.getBlockAt(x + pos.x(), y + pos.y(), z + pos.z());
+                if (!block.getType().isAir()) continue;
+                var data = entry.getValue().createBlockData();
+                // Not connected to a log by distance, so they must not decay.
+                if (data instanceof org.bukkit.block.data.type.Leaves leaves) {
+                    leaves.setPersistent(true);
+                }
+                block.setBlockData(data, false);
+            }
+        }
+    }
+
+    /** A portal map ring around one pillar, and the rescues it has left (negative: endless). */
+    private static final class PortalRing {
+        final int x;
+        final int y;
+        final int z;
+        int usesLeft;
+
+        PortalRing(int x, int y, int z, int uses) {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.usesLeft = uses == 0 ? -1 : uses;
+        }
+
+        boolean open() {
+            return usesLeft != 0;
+        }
+    }
+
+    /**
+     * Portals map: feet reaching an open ring send the player back above that pillar, before the
+     * kill zone can claim them.
+     */
+    private boolean tryPortal(PlayerMoveEvent event) {
+        if (portals.isEmpty() || event.getTo().getWorld() != world) return false;
+        Location to = event.getTo();
+        for (PortalRing ring : portals) {
+            if (!ring.open()
+                    || !PillarsMap.crossesPortal(event.getFrom().getY(), to.getY(), ring.y)
+                    || !PillarsMap.inPortalRing(to.getBlockX() - ring.x, to.getBlockZ() - ring.z)) {
+                continue;
+            }
+            Player player = event.getPlayer();
+            int landing = Math.max(world.getHighestBlockYAt(ring.x, ring.z), pillarTop()) + 1;
+            Location destination =
+                    new Location(
+                            world, ring.x + 0.5, landing, ring.z + 0.5, to.getYaw(), to.getPitch());
+            event.setTo(destination);
+            player.setFallDistance(0);
+            Bukkit.getScheduler()
+                    .runTask(
+                            services.plugin(),
+                            () -> {
+                                if (!player.isOnline()) return;
+                                player.setVelocity(new Vector());
+                                player.setFallDistance(0);
+                            });
+            world.playSound(destination, Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.0f);
+            world.spawnParticle(org.bukkit.Particle.PORTAL, destination, 40, 0.4, 0.8, 0.4, 0.5);
+            if (ring.usesLeft > 0 && --ring.usesLeft == 0) {
+                closePortal(ring);
+                player.sendMessage(
+                        I18n.tr("pillars.play.map.portals.closed")
+                                .color(NamedTextColor.LIGHT_PURPLE));
+            } else {
+                player.sendMessage(
+                        I18n.tr("pillars.play.map.portals.used")
+                                .color(NamedTextColor.LIGHT_PURPLE));
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private void closePortal(PortalRing ring) {
+        for (var pos : PillarsMap.portalRing().keySet()) {
+            Block block = world.getBlockAt(ring.x + pos.x(), ring.y + pos.y(), ring.z + pos.z());
+            if (block.getType() == Material.END_PORTAL) block.setType(Material.AIR, false);
+        }
+        Location at = new Location(world, ring.x + 0.5, ring.y + 0.5, ring.z + 0.5);
+        world.playSound(at, Sound.BLOCK_END_PORTAL_FRAME_FILL, 2.0f, 0.6f);
+        world.spawnParticle(org.bukkit.Particle.REVERSE_PORTAL, at, 60, 1.5, 0.3, 1.5, 0.05);
     }
 
     /** Neighbours pillarDistance apart. */
@@ -1358,6 +1539,7 @@ final class PillarsSession implements GameSession {
             event.getPlayer().setHealth(0.0);
             return;
         }
+        if (started && tryPortal(event)) return;
         if (perks != null && perks.immuneToVoid(event.getPlayer())) return;
         if (!started) {
             // Hold horizontal movement only, so players above the pillar settle onto it.
@@ -1585,8 +1767,13 @@ final class PillarsSession implements GameSession {
                                         "pillars.play.info.mix",
                                         modeName(),
                                         fusionText(),
-                                        arena.name())
-                                : I18n.tr("pillars.play.info.mode", modeName(), arena.name()))
+                                        arena.name(),
+                                        mapName())
+                                : I18n.tr(
+                                        "pillars.play.info.mode",
+                                        modeName(),
+                                        arena.name(),
+                                        mapName()))
                         .color(NamedTextColor.GRAY));
         lines.add(
                 (started
