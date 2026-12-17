@@ -86,7 +86,7 @@ final class BridgesRound {
         }
 
         boolean buildable(int x, int y, int z) {
-            return Math.abs(x) <= EDGE && Math.abs(z) <= 9 && y >= minBuildY() && y <= FLOOR + 4;
+            return Math.abs(x) <= EDGE && Math.abs(z) <= 9 && y >= minBuildY();
         }
 
         // Heights are relative to the base floor. The viaduct has a walkable underpass.
