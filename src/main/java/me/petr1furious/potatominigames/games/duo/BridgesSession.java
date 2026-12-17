@@ -53,8 +53,7 @@ final class BridgesSession extends DuoSession {
         persistent = "persistent".equals(variant);
         layout = BridgesRound.Layout.initial(variant, random);
         platform = platforms.choose(layout, random);
-        arena = new BridgesArena(world, platform);
-        arena.reset(layout);
+        arena = new BridgesArena(world, platform, layout);
     }
 
     @Override

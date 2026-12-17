@@ -2,7 +2,10 @@ package me.petr1furious.potatominigames.games.duo;
 
 import static me.petr1furious.potatominigames.games.duo.BridgesRound.*;
 
+import org.bukkit.Material;
+
 import java.util.ArrayDeque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Random;
 import java.util.Set;
@@ -103,6 +106,7 @@ public final class BridgesCheck {
         }
         Set<Set<Tile>> shapes = new HashSet<>();
         for (BridgesPlatform base : BridgesPlatform.values()) {
+            checkDecor(base);
             Set<Tile> shape = new HashSet<>();
             int level = base.goalLevel();
             for (int d = EDGE + 1; d <= base.lastX(); d++) {
@@ -158,6 +162,44 @@ public final class BridgesCheck {
                 "Tower does not score");
         require(BridgesPlatform.GLACIER.surface(22, 6) == -2, "Lower ice route");
         require(reachableUnderSpawn(), "Unbroken lower entrance");
+    }
+
+    private static void checkDecor(BridgesPlatform base) {
+        var tiles = new HashMap<Tile, Material>();
+        BridgesDecor.draw((x, y, z, type) -> tiles.put(new Tile(x, y, z), type), base);
+        boolean above = false, below = false;
+        for (var entry : tiles.entrySet()) {
+            Tile p = entry.getKey();
+            int d = Math.abs(p.x);
+            require(d > EDGE, "Scenery must stay off the bridge");
+            if (p.x < 0) continue;
+            Material opposite =
+                    switch (entry.getValue()) {
+                        case BLUE_CONCRETE -> Material.RED_CONCRETE;
+                        case BLUE_TERRACOTTA -> Material.RED_TERRACOTTA;
+                        default -> entry.getValue();
+                    };
+            require(
+                    tiles.get(new Tile(-p.x, p.y, -p.z)) == opposite,
+                    base + " mirrored landmark " + p);
+            above |= p.y >= 14;
+            below |= p.y <= -6;
+            int top = base.surface(d, p.z);
+            if (top == BridgesPlatform.GAP) {
+                if (d <= base.lastX() && Math.abs(p.z) <= BridgesPlatform.WIDTH)
+                    require(p.y >= 5, base + " open gap " + p);
+                continue;
+            }
+            if (base.tunnel(d, p.z)) require(p.y < base.goalLevel() || p.y >= top, "Clear tunnel");
+            if (base.rim(d, p.z) <= 1) require(p.y < top - 1 || p.y >= 6, "Unobstructed goal");
+            if (d == base.goalX() + 3 && Math.abs(p.z - base.goalZ(1)) == 3) continue;
+            require(
+                    p.y <= top
+                            || p.y >= top + 5
+                            || (base == BridgesPlatform.LIGHTHOUSE && top == 7),
+                    base + " clear headroom " + p);
+        }
+        require(above && below, base + " has a skyline and a tapered underside");
     }
 
     private static boolean reachableUnderSpawn() {
