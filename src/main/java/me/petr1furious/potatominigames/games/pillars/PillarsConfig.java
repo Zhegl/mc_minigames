@@ -81,6 +81,11 @@ public final class PillarsConfig {
     public final Property<Material> platformMaterial =
             bag.define("platformMaterial", PropertyCodec.MATERIAL, Material.BEDROCK);
     public final Property<Double> maxFall = bag.define("maxFall", PropertyCodec.DOUBLE, 40.0);
+
+    /** Rescues each portal ring of the portals map gives before it closes; 0 never closes. */
+    public final Property<Integer> portalUses =
+            bag.define("portalUses", PropertyCodec.INT, 1).validate(value -> value >= 0);
+
     public final Property<Double> pillarDistance =
             bag.define("pillarDistance", PropertyCodec.DOUBLE, 8.0);
     public final Property<Boolean> enableDraws =
@@ -153,6 +158,9 @@ public final class PillarsConfig {
         public final Property<Boolean> perks;
         public final Property<Boolean> flood;
 
+        /** Comma-separated {@link PillarsMap} IDs voted on or picked at random. */
+        public final Property<String> maps;
+
         Mode(
                 String id,
                 PropertyBag bag,
@@ -202,6 +210,18 @@ public final class PillarsConfig {
                             PropertyCodec.BOOL,
                             id.equals("perks") || PillarsEvents.Casino.fromMode(id) != null);
             this.flood = bag.define("flood", PropertyCodec.BOOL, id.equals("flood"));
+            this.maps =
+                    bag.define(
+                                    "maps",
+                                    PropertyCodec.STRING,
+                                    luckyBlocks ? PillarsMap.PILLAR_ONLY : PillarsMap.ALL)
+                            .type("comma-separated maps: " + PillarsMap.ALL)
+                            .validate(PillarsMap::validList);
+        }
+
+        /** The maps this mode picks from, in menu order. */
+        public List<PillarsMap> maps() {
+            return PillarsMap.parse(maps.get());
         }
 
         private static boolean isBlock(String value) {

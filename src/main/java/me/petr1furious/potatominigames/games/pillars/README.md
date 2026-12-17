@@ -178,6 +178,20 @@ Each player can own five presets. Names have 1–24 Latin letters, digits, `_` o
 
 Perk charges follow traded or stolen items; reconnecting does not refill them. Shuffle replaces perk items but active effects retain their original deadlines. Temporary terrain is cleaned without overwriting existing construction. Unsupported camera runtimes refuse remote camera actions rather than changing game modes.
 
+## Maps
+
+Players can vote on the map in the queue (or let it pick randomly among the mode's configured maps). Each map builds its spawn terrain inside the selected arena template:
+
+| Map | Description |
+| --- | --- |
+| `classic` | Standard pillars (bedrock, or the mode's `pillarMaterial`). |
+| `portals` | Standard pillars with a 5×5 End portal ring around each pillar just above the kill zone (`deathHeight + 1`). Falling through an open ring teleports you back on top of that pillar and clears fall velocity. Each ring works once by default (`portalUses`, `0` for unlimited). |
+| `islands` | Small themed floating islands (meadow, mesa, snow/ice, crimson nether, lush moss or end) instead of pillars, spaced 1.5× farther apart; every block can be dug and broken. |
+| `forest` | Giant trees (8 wood types) with breakable log trunks and walkable persistent leaf crowns, spaced 1.25× farther apart. |
+| `center` | Standard pillars spaced 1.5× farther apart around a shared floating stone-brick battle platform at the arena center. |
+
+Configure allowed maps per mode via `modes.<mode>.maps` (comma-separated IDs; `lucky` defaults to pillar-based maps `classic,portals,center`). Force a map on start with `/pillars start [mode] [players] <map>` or `/pillars test [mode] <map>`.
+
 ## Arenas and sky
 
 Pillars picks a random entry from `games/pillars.yml`, unless forced (e.g. `/pillars start chaos @a lodestone`). Each match uses a disposable copy of `slime_worlds/pillars_<arena>.slime`; template coordinates are preserved. Build an arena in a normal world, then run `/pillars arena import <arena|all> [world] [radius]` (default world `pillars`, radius 64). This copies chunks in range of each configured `x`/`z`; a blank selection becomes a void template. `/pillars arenas` lists templates. See [world services](../../../../../../../../README.md#slime-world-arenas-asp) for ASP setup.
@@ -198,6 +212,6 @@ Set `clips.auto-clip-on-death: false` and `telemetry.enabled: false` in the reco
 
 ## Commands and checks
 
-Use `/pillars test [mode] [arena]` for unscored practice; `/pillars respawn [player]`, `/pillars time add|remove|set <time>` and `/pillars info` manage or inspect a match. `/pillars config` edits defaults, mode flags and item settings; structured `items.groups` and `items.custom` are edited in `games/pillars.yml`.
+Use `/pillars test [mode] [arena|map]` for unscored practice; `/pillars respawn [player]`, `/pillars time add|remove|set <time>` and `/pillars info` manage or inspect a match. `/pillars config` edits defaults, mode flags, map pools (`modes.<mode>.maps`, `portalUses`) and item settings; structured `items.groups` and `items.custom` are edited in `games/pillars.yml`.
 
 Gradle provides `checkPillars*` and `checkSniperDuel`. Native fixtures for [Flood, sky and replays](../../../../../../../../src/checks/native/pillars/) exercise those integrations on Paper.

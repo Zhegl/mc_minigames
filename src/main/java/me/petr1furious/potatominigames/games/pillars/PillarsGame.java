@@ -167,11 +167,33 @@ public final class PillarsGame implements PresetGame, Listener {
 
     @Override
     public List<Ballot> ballots(String mode) {
-        return switch (mode) {
-            case "party" -> partyBallots;
-            case "casino" -> casinoBallots;
-            default -> List.of();
-        };
+        List<Ballot> ballots =
+                new ArrayList<>(
+                        switch (mode) {
+                            case "party" -> partyBallots;
+                            case "casino" -> casinoBallots;
+                            default -> List.<Ballot>of();
+                        });
+        ballots.add(mapBallot(mode));
+        return ballots;
+    }
+
+    /** The queue's maps; random among them without votes or on a tie. */
+    private Ballot mapBallot(String mode) {
+        List<PillarsMap> maps = mapsOf(mode);
+        return new Ballot(
+                PillarsSession.MAP_OPTION,
+                "map",
+                () -> mapsOf(mode).stream().map(map -> map.id).toList(),
+                null,
+                maps.stream().map(map -> map.icon).toList());
+    }
+
+    /** Presets play as fusion; party and casino queues use their default variant. */
+    private List<PillarsMap> mapsOf(String mode) {
+        if (presets.find(mode) != null) return config.mode("fusion").maps();
+        String canonical = PillarsConfig.canonicalMode(mode);
+        return config.variantMode(canonical, null).maps();
     }
 
     private List<Ballot> variantBallot(String mode, List<Material> icons) {
@@ -256,9 +278,18 @@ public final class PillarsGame implements PresetGame, Listener {
 
     @Override
     public StartOption startOption() {
+        // An arena name forces the arena, a map ID the map.
         return new StartOption(
                 PillarsSession.ARENA_OPTION,
-                () -> importedArenas().stream().map(PillarsArena::name).toList());
+                () -> {
+                    List<String> values =
+                            new ArrayList<>(
+                                    importedArenas().stream().map(PillarsArena::name).toList());
+                    for (String map : PillarsMap.IDS) {
+                        if (values.stream().noneMatch(map::equalsIgnoreCase)) values.add(map);
+                    }
+                    return values;
+                });
     }
 
     List<PillarsArena> importedArenas() {
@@ -330,6 +361,15 @@ public final class PillarsGame implements PresetGame, Listener {
     @EventHandler(ignoreCancelled = true)
     public void onPortal(PlayerPortalEvent event) {
         if (inGame(event.getPlayer())) {
+            event.setCancelled(true);
+        }
+    }
+
+    /** Portal map rings are decoration: drops and mobs must not leave for the End. */
+    @EventHandler(ignoreCancelled = true)
+    public void onEntityPortal(org.bukkit.event.entity.EntityPortalEvent event) {
+        if (activeSessions.stream()
+                .anyMatch(session -> session.playsIn(event.getEntity().getWorld()))) {
             event.setCancelled(true);
         }
     }
