@@ -52,6 +52,7 @@ import java.util.UUID;
 final class WaitForItSession extends PartySurvivalSession {
     private static final String KEY = "party.wait_for_it.";
 
+    private static final WaitForItRound.Pace PACE = new WaitForItRound.Pace();
     private final Map<UUID, Integer> bays = new HashMap<>();
     private final Map<UUID, AbstractArrow> arrows = new HashMap<>();
     private WaitForItArena arena;
@@ -63,7 +64,11 @@ final class WaitForItSession extends PartySurvivalSession {
 
     @Override
     void buildArena() {
-        round = new WaitForItRound(names.keySet(), WaitForItRound.selectTasks(random));
+        round =
+                new WaitForItRound(
+                        names.keySet(),
+                        WaitForItRound.selectTasks(random),
+                        services.isTest() ? new WaitForItRound.Pace() : PACE);
         arena = new WaitForItArena(world, names.size());
         arena.build();
     }
@@ -120,7 +125,8 @@ final class WaitForItSession extends PartySurvivalSession {
         float yaw;
         double turn;
         long slimeTick = -1;
-        boolean crossed;
+        int heldTicks;
+        long retryAt;
         final Set<Block> hits = new HashSet<>();
 
         Attempt(Location spawn, long tick) {
@@ -134,7 +140,6 @@ final class WaitForItSession extends PartySurvivalSession {
 
     @Override
     void beginPlay() {
-        services.sidebar().setNonCollidingPlayers(names.values(), true);
         openCommand(alivePlayers());
     }
 
@@ -146,22 +151,21 @@ final class WaitForItSession extends PartySurvivalSession {
             return;
         }
         Task task = round.task();
-        restartRoundTimer(task.seconds);
+        restartRoundTimer((int) round.left(elapsed()));
+        // Restore normal pushing on contested fields. Keep narrow routes collision-free.
+        services.sidebar().setNonCollidingPlayers(task.field() ? List.of() : names.values(), true);
         attempts.clear();
         for (var player : players) {
             clearTaskItems(player);
             clearArrows(player);
         }
         arena.prepare(task, random);
-        List<Material> tools =
-                new ArrayList<>(
-                        List.of(
-                                Material.IRON_HOE,
-                                Material.FISHING_ROD,
-                                Material.MILK_BUCKET,
-                                Material.COMPASS,
-                                Material.SHEARS));
-        Collections.shuffle(tools, random);
+        var tools = new ArrayList<>(toolSequence(task));
+        if (!tools.isEmpty()) {
+            tools.addAll(
+                    List.of(Material.COMPASS, Material.SHEARS, Material.BONE_MEAL, Material.APPLE));
+            Collections.shuffle(tools, random);
+        }
         for (var player : players) {
             var id = player.getUniqueId();
             var spawn = arena.spawn(bays.get(id));
@@ -203,7 +207,7 @@ final class WaitForItSession extends PartySurvivalSession {
                 if (cue != null)
                     player.spawnParticle(Particle.END_ROD, cue, 4, .18, .12, .18, .005);
             }
-            if (elapsed % 20 == 0) showObjective(player);
+            if (elapsed % 20 == 0 && attempts.get(id).retryAt <= elapsed) showObjective(player);
         }
         if (round.settle(elapsed, players.stream().map(Player::getUniqueId).toList())) {
             restartRoundTimer(2);
@@ -244,8 +248,13 @@ final class WaitForItSession extends PartySurvivalSession {
             }
             case MATCH -> give(player, new ItemStack(arena.sample()));
             case PUMPKIN, WEBS -> give(player, new ItemStack(Material.SHEARS));
-            case LIGHT -> give(player, new ItemStack(Material.TORCH));
-            case GARDEN -> give(player, new ItemStack(Material.OAK_SAPLING, 49));
+            case LIGHT -> give(player, new ItemStack(Material.TORCH, task.needed));
+            case GARDEN -> {
+                int stock = arena.plantingStock();
+                for (int slot = 0; stock > 0; slot++, stock -= 64)
+                    inventory.setItem(
+                            slot, new ItemStack(Material.OAK_SAPLING, Math.min(stock, 64)));
+            }
             case SNOW, TUNNEL -> give(player, new ItemStack(Material.DIAMOND_SHOVEL));
             case DIAMOND -> give(player, new ItemStack(Material.IRON_PICKAXE));
             case LOGS, MELON -> give(player, new ItemStack(Material.IRON_AXE));
@@ -264,6 +273,15 @@ final class WaitForItSession extends PartySurvivalSession {
             }
             default -> {}
         }
+    }
+
+    static List<Material> toolSequence(Task task) {
+        return switch (task) {
+            case FARM -> List.of(Material.IRON_HOE, Material.WHEAT_SEEDS, Material.WHEAT);
+            case FISH -> List.of(Material.FISHING_ROD, Material.COD, Material.WATER_BUCKET);
+            case MILK -> List.of(Material.BUCKET, Material.MILK_BUCKET, Material.CAKE);
+            default -> List.of();
+        };
     }
 
     private static void give(Player player, ItemStack... items) {
@@ -312,7 +330,9 @@ final class WaitForItSession extends PartySurvivalSession {
         if (task.needed == 1) return taskText(task, "hint");
         var hint =
                 switch (task) {
-                    case NOD -> I18n.tr(KEY + (progress == 0 ? "up" : "down"));
+                    case NOD -> I18n.tr(KEY + (progress % 2 == 0 ? "up" : "down"));
+                    case FARM, FISH, MILK, GOLD, ICE, HAY, WELL ->
+                            taskText(task, "step" + progress);
                     case CORNERS, CHECKPOINTS, SLALOM, PARKOUR ->
                             I18n.tr(
                                     KEY
@@ -345,7 +365,24 @@ final class WaitForItSession extends PartySurvivalSession {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void countJump(PlayerJumpEvent event) {
-        if (activeTask(event.getPlayer()) == JUMPS) record(event.getPlayer());
+        Player player = event.getPlayer();
+        var task = activeTask(player);
+        if (task == SKY && player.getLocation().getPitch() < -75) record(player);
+        if (task == JUMPS) {
+            var floor = event.getFrom().clone().subtract(0, .06, 0).getBlock();
+            int strip = 10 - 3 * round.count(player.getUniqueId());
+            if (floor.getType() == Material.GOLD_BLOCK
+                    && (floor.getZ() == strip || floor.getZ() == strip + 1)) record(player);
+        }
+    }
+
+    static Material padMaterial(Task task, int step) {
+        return switch (task) {
+            case GOLD -> step == 0 ? Material.GOLD_BLOCK : Material.BLUE_ICE;
+            case ICE -> step == 0 ? Material.BLUE_ICE : Material.HAY_BLOCK;
+            case HAY -> step == 0 ? Material.HAY_BLOCK : Material.GOLD_BLOCK;
+            default -> throw new IllegalArgumentException(task.key);
+        };
     }
 
     private void sample(Player player, Attempt attempt, long tick) {
@@ -360,49 +397,52 @@ final class WaitForItSession extends PartySurvivalSession {
         boolean grounded = Math.abs(loc.getY() - floor.getY() - 1) < .07;
         boolean hit =
                 switch (task) {
-                    case SKY -> loc.getPitch() < -75;
-                    case BOW_DOWN -> player.isSneaking() && loc.getPitch() > 55;
-                    case NOD -> progress == 0 ? loc.getPitch() < -45 : loc.getPitch() > 45;
+                    case BOW_DOWN ->
+                            grounded
+                                    && material == Material.LIME_CONCRETE
+                                    && player.isSneaking()
+                                    && loc.getPitch() > 55;
+                    case NOD -> progress % 2 == 0 ? loc.getPitch() < -45 : loc.getPitch() > 45;
                     case SPIN -> {
                         attempt.turn += Location.normalizeYaw(loc.getYaw() - attempt.yaw);
                         attempt.yaw = loc.getYaw();
-                        yield Math.abs(attempt.turn) >= 340;
+                        yield Math.abs(attempt.turn) >= 345
+                                && Math.abs(Location.normalizeYaw(loc.getYaw() - 180)) <= 15;
                     }
                     case FREEZE -> {
-                        if (loc.distanceSquared(attempt.still) > .01) {
+                        if (!grounded
+                                || material != Material.LIME_CONCRETE
+                                || loc.distanceSquared(attempt.still) > .01) {
                             attempt.still = loc;
                             attempt.since = tick;
                         }
-                        yield tick - attempt.since >= 40;
+                        yield tick - attempt.since >= 25;
                     }
-                    case FARM ->
-                            player.getInventory().getItemInMainHand().getType()
-                                    == Material.IRON_HOE;
-                    case FISH ->
-                            player.getInventory().getItemInMainHand().getType()
-                                    == Material.FISHING_ROD;
-                    case MILK ->
-                            player.getInventory().getItemInMainHand().getType()
-                                    == Material.MILK_BUCKET;
+                    case FARM, FISH, MILK -> {
+                        var item = player.getInventory().getItemInMainHand().getType();
+                        attempt.heldTicks =
+                                item == toolSequence(task).get(progress)
+                                        ? attempt.heldTicks + 1
+                                        : 0;
+                        yield attempt.heldTicks == 5;
+                    }
                     case FOCUS -> {
                         var block = player.getTargetBlockExact(16);
-                        yield block != null && arena.target(bay, block);
+                        attempt.heldTicks =
+                                block != null && arena.target(bay, block)
+                                        ? attempt.heldTicks + 1
+                                        : 0;
+                        yield attempt.heldTicks >= 20;
                     }
-                    case GOLD -> grounded && material == Material.GOLD_BLOCK;
-                    case HAY -> grounded && material == Material.HAY_BLOCK;
-                    case ICE -> grounded && material == Material.BLUE_ICE;
-                    case SPRINT, REVERSE, SNEAK -> {
-                        boolean crossing = !attempt.crossed && point.z() <= 5;
-                        attempt.crossed = point.z() <= 5;
-                        if (!crossing) yield false;
-                        if (task == SPRINT
-                                ? player.isSprinting()
-                                : task == REVERSE
+                    case GOLD, ICE, HAY -> grounded && material == padMaterial(task, progress);
+                    case SPRINT -> point.z() <= 5 && player.isSprinting();
+                    case REVERSE, SNEAK -> {
+                        boolean correct =
+                                task == REVERSE
                                         ? loc.getDirection().getZ() > .55
-                                        : player.isSneaking()) yield true;
-                        teleport(player, arena.spawn(bay));
-                        attempt.crossed = false;
-                        yield false;
+                                        : player.isSneaking();
+                        if (point.z() <= 9 && !correct) teleport(player, arena.spawn(bay));
+                        yield point.z() <= 5 && correct;
                     }
                     case SHUTTLE -> progress % 2 == 0 ? point.z() <= 3 : point.z() >= 11;
                     case PAINT -> {
@@ -437,7 +477,10 @@ final class WaitForItSession extends PartySurvivalSession {
                         else teleport(player, arena.spawn(bay));
                         yield false;
                     }
-                    case WELL -> loc.getY() < WaitForItArena.FLOOR - 1;
+                    case WELL ->
+                            progress == 0
+                                    ? loc.getY() < WaitForItArena.FLOOR - 1
+                                    : loc.getY() >= WaitForItArena.FLOOR + .35;
                     case CLIMB -> grounded && material == Material.LIME_CONCRETE;
                     case LAVA, BEAM -> {
                         if (grounded
@@ -486,7 +529,18 @@ final class WaitForItSession extends PartySurvivalSession {
                         && arena.contains(bay, block.getLocation())) return;
                 if (arena.canPlace(
                         bay, block.getRelative(event.getBlockFace()), event.getMaterial())) return;
-                if (arena.target(bay, block)) {
+                if ((task == ODD || task == MATCH) && arena.choice(bay, block)) {
+                    Attempt attempt = attempts.get(player.getUniqueId());
+                    if (elapsed() >= attempt.retryAt) {
+                        if (arena.target(bay, block)) record(player);
+                        else {
+                            attempt.retryAt = elapsed() + 20;
+                            player.playSound(
+                                    player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, .7f, .6f);
+                            player.sendActionBar(I18n.tr(KEY + "retry").color(NamedTextColor.RED));
+                        }
+                    }
+                } else if (arena.target(bay, block)) {
                     switch (task) {
                         case GATES -> {
                             return;
@@ -498,12 +552,13 @@ final class WaitForItSession extends PartySurvivalSession {
                             }
                         }
                         case PUMPKIN -> {
-                            if (event.getMaterial() == Material.SHEARS) {
+                            if (event.getMaterial() == Material.SHEARS
+                                    && block.getType() == Material.PUMPKIN) {
                                 block.setType(Material.CARVED_PUMPKIN, false);
                                 record(player);
                             }
                         }
-                        case LAMP, MATCH, ODD -> record(player);
+                        case LAMP -> record(player);
                         default -> {}
                     }
                 }

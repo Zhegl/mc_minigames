@@ -22,15 +22,17 @@ final class WaitForItLayout {
     final Map<Point, Material> placements = new LinkedHashMap<>();
     final Set<Point> breakable = new HashSet<>();
     final List<Point> route = new ArrayList<>();
+    final Set<Point> choicesToClick = new HashSet<>();
     final Set<Point> targets = new HashSet<>();
     Material sample;
+    int fieldRadius;
 
     private static final List<Material> COLORS =
             List.of(LIME_CONCRETE, YELLOW_CONCRETE, RED_CONCRETE);
 
-    static WaitForItLayout generate(WaitForItRound.Task task, Random random) {
+    static WaitForItLayout generate(Task task, int players, Random random) {
         var layout = new WaitForItLayout();
-        layout.build(task, random);
+        layout.build(task, players, random);
         return layout;
     }
 
@@ -62,10 +64,17 @@ final class WaitForItLayout {
         }
     }
 
-    private void build(WaitForItRound.Task task, Random random) {
+    private void build(Task task, int players, Random random) {
         switch (task) {
-            case SKY, NOD, SPIN, JUMPS, BOW_DOWN, FREEZE, FARM, FISH, MILK -> {}
-            case SPRINT, SNEAK, REVERSE -> fill(-7, 7, 0, 5, 5, LIME_CONCRETE);
+            case SKY, NOD, SPIN, FARM, FISH, MILK -> {}
+            case BOW_DOWN, FREEZE -> fill(-2, 2, 0, 5, 7, LIME_CONCRETE);
+            case JUMPS -> {
+                for (int z : new int[] {10, 7, 4}) fill(-7, 7, 0, z, z + 1, GOLD_BLOCK);
+            }
+            case SPRINT, SNEAK, REVERSE -> {
+                if (task != Task.SPRINT) fill(-7, 7, 0, 6, 9, YELLOW_CONCRETE);
+                fill(-7, 7, 0, 5, 5, LIME_CONCRETE);
+            }
             case SHUTTLE -> {
                 fill(-7, 7, 0, 3, 3, LIME_CONCRETE);
                 fill(-7, 7, 0, 11, 11, YELLOW_CONCRETE);
@@ -83,35 +92,23 @@ final class WaitForItLayout {
                 set(0, 1, 6, POLISHED_ANDESITE);
                 target(0, 2, 6, task == Task.BELL ? Material.BELL : NOTE_BLOCK);
             }
-            case PUMPKIN -> target(0, 1, 5, Material.PUMPKIN);
-            case LIGHT -> {
-                set(0, 1, 4, CHISELED_STONE_BRICKS);
-                set(0, 2, 4, GOLD_BLOCK);
-                placements.put(new Point(0, 3, 4), TORCH);
-            }
+            case PUMPKIN, LIGHT, MELON, DIAMOND -> patch(task, players, random);
             case CRAFT, LADDER, BOOTS, STAIRS -> {
                 for (int x = -6; x <= 6; x += 2) set(x, 1, 9, CRAFTING_TABLE);
             }
             case LOGS -> {
-                fill(-1, 1, 4, 3, 5, OAK_LEAVES);
-                set(0, 5, 4, OAK_LEAVES);
-                for (int y = 1; y <= 4; y++) dig(0, y, 4, OAK_LOG);
-            }
-            case DIAMOND, MELON -> {
-                int choice = random.nextInt(7);
-                for (int x = -3; x <= 3; x++) {
-                    int z = 3 + Math.abs(x) / 2;
-                    if (task == Task.DIAMOND) {
-                        set(x, 1, z, STONE);
-                        if (x + 3 == choice) dig(x, 2, z, DIAMOND_ORE);
-                        else set(x, 2, z, x % 2 == 0 ? COAL_ORE : IRON_ORE);
-                    } else if (x + 3 == choice) dig(x, 1, z, Material.MELON);
-                    else set(x, 1, z, Material.PUMPKIN);
-                }
+                for (int x : new int[] {-5, 0, 5})
+                    for (int z : new int[] {3, 8}) {
+                        fill(x - 1, x + 1, 4, z - 1, z + 1, OAK_LEAVES);
+                        set(x, 5, z, OAK_LEAVES);
+                        for (int y = 1; y <= 4; y++) dig(x, y, z, OAK_LOG);
+                    }
             }
             case GRASS, SNOW, WHEAT, GARDEN, PAINT -> {
-                for (int x = -3; x <= 3; x++)
-                    for (int z = 1; z <= 7; z++) {
+                // Leave one clear row all around the shared field for starting positions.
+                fieldRadius = Math.clamp((int) Math.ceil((Math.sqrt(14 * players) - 1) / 2), 3, 6);
+                for (int x = -fieldRadius; x <= fieldRadius; x++)
+                    for (int z = 7 - fieldRadius; z <= 7 + fieldRadius; z++) {
                         var soil =
                                 switch (task) {
                                     case WHEAT -> FARMLAND;
@@ -163,29 +160,32 @@ final class WaitForItLayout {
             case DIVE, BOUNCE, BULLSEYE -> {
                 fill(-6, 6, 10, 11, 14, SMOOTH_QUARTZ);
                 int offset = random.nextInt(3) - 1;
+                int size = task == Task.BULLSEYE ? 3 : 2;
                 fill(offset - 2, offset + 2, 0, 5, 9, WHITE_CONCRETE);
                 fill(
                         offset - 1,
-                        offset + 1,
+                        offset + size - 2,
                         0,
                         6,
-                        8,
+                        5 + size,
                         task == Task.DIVE
                                 ? WATER
                                 : task == Task.BOUNCE ? SLIME_BLOCK : RED_CONCRETE);
             }
             case GATES, TUNNEL, WEBS -> {
-                for (int z = 6; z >= 3; z -= 3) {
-                    for (int y = 1; y <= 2; y++) fill(-4, 4, y, z, z, GLASS);
-                    int x = z == 6 ? 1 : -1;
-                    if (task == Task.GATES) {
-                        target(x, 1, z, OAK_FENCE_GATE);
-                        tiles.remove(new Point(x, 2, z));
-                    } else
-                        for (int y = 1; y <= 2; y++)
-                            dig(x, y, z, task == Task.TUNNEL ? CLAY : COBWEB);
+                for (int z : new int[] {9, 5}) {
+                    for (int y = 1; y <= 2; y++) fill(-7, 7, y, z, z, GLASS);
+                    for (int x : new int[] {-5, 0, 5}) {
+                        int opening = x + (z == 9 ? 1 : -1);
+                        if (task == Task.GATES) {
+                            target(opening, 1, z, OAK_FENCE_GATE);
+                            tiles.remove(new Point(opening, 2, z));
+                        } else
+                            for (int y = 1; y <= 2; y++)
+                                dig(opening, y, z, task == Task.TUNNEL ? CLAY : COBWEB);
+                    }
                 }
-                fill(-4, 4, 0, 0, 1, LIME_CONCRETE);
+                fill(-7, 7, 0, 1, 2, LIME_CONCRETE);
             }
             case HURDLES, LAVA -> {
                 for (int z : new int[] {10, 7, 4})
@@ -216,6 +216,41 @@ final class WaitForItLayout {
             case WELL -> {
                 for (int y = -2; y <= 0; y++) fill(-3, 3, y, 4, 9, WATER);
             }
+        }
+    }
+
+    private void patch(Task task, int players, Random random) {
+        var sites = new ArrayList<Point>();
+        for (int z : new int[] {3, 6, 9})
+            for (int x = -6; x <= 6; x++) sites.add(new Point(x, 1, z));
+        Collections.shuffle(sites, random);
+        // Each finisher stops consuming the shared stock. Leave extra choices for late arrivals.
+        int stock =
+                task == Task.DIAMOND
+                        ? Math.max(3, players)
+                        : Math.max(7, players * task.needed + 2);
+        for (int i = 0; i < sites.size(); i++) {
+            var at = sites.get(i);
+            if (i >= stock) {
+                tiles.put(
+                        at,
+                        switch (task) {
+                            case LIGHT -> POLISHED_ANDESITE;
+                            case DIAMOND -> i % 2 == 0 ? COAL_ORE : IRON_ORE;
+                            case MELON -> PUMPKIN;
+                            default -> MELON;
+                        });
+            } else
+                switch (task) {
+                    case LIGHT -> {
+                        tiles.put(at, GOLD_BLOCK);
+                        placements.put(new Point(at.x(), 2, at.z()), TORCH);
+                    }
+                    case PUMPKIN -> target(at.x(), 1, at.z(), PUMPKIN);
+                    case MELON, DIAMOND ->
+                            dig(at.x(), 1, at.z(), task == Task.MELON ? MELON : DIAMOND_ORE);
+                    default -> throw new IllegalArgumentException(task.key);
+                }
         }
     }
 
@@ -269,6 +304,7 @@ final class WaitForItLayout {
             int x = 3 * i - 6;
             set(x, 1, 6, POLISHED_DEEPSLATE);
             var block = task == Task.LAMP ? REDSTONE_LAMP : choices.get(i);
+            choicesToClick.add(new Point(x, 2, 6));
             if (i == correct) target(x, 2, 6, block);
             else set(x, 2, 6, block);
         }
