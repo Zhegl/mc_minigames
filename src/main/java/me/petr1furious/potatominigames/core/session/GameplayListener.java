@@ -23,6 +23,7 @@ import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityMountEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.entity.EntityRegainHealthEvent;
 import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
@@ -247,6 +248,14 @@ public final class GameplayListener implements Listener {
         dispatch(
                 event.getEntity().getWorld(),
                 session -> session.onFoodLevelChange(event),
+                event.getEntity());
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onEntityRegainHealth(EntityRegainHealthEvent event) {
+        dispatch(
+                event.getEntity().getWorld(),
+                session -> session.onEntityRegainHealth(event),
                 event.getEntity());
     }
 

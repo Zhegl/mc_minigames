@@ -52,6 +52,7 @@ import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.entity.EntityRegainHealthEvent;
 import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
@@ -116,7 +117,8 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             List.of(
                     RoundsCard.PHY_QUANTUM_SWAP,
                     RoundsCard.META_TIME_ANCHOR,
-                    RoundsCard.PHY_BOUNCE_PAD);
+                    RoundsCard.PHY_BOUNCE_PAD,
+                    RoundsCard.PERK_BLOOD_OFFERING);
     private static final Particle.DustOptions CROWN_GOLD =
             new Particle.DustOptions(Color.fromRGB(255, 215, 0), 1.0f);
     private static final Particle.DustOptions STORM_WARN =
@@ -239,7 +241,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         world.setGameRule(GameRules.PVP, true);
         world.setGameRule(GameRules.ADVANCE_TIME, false);
         world.setGameRule(GameRules.ADVANCE_WEATHER, false);
-        world.setGameRule(GameRules.NATURAL_HEALTH_REGENERATION, false);
+        world.setGameRule(GameRules.NATURAL_HEALTH_REGENERATION, true);
         world.setGameRule(GameRules.FIRE_SPREAD_RADIUS_AROUND_PLAYER, 0);
 
         arena = new RoundsArena(world);
@@ -320,6 +322,10 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                 }
             }
             case FIGHT -> {
+                if (roundFinishPending) {
+                    updateHud();
+                    break;
+                }
                 phaseSecondsLeft--;
                 long now = nowMs();
                 long elapsedMs = roundElapsedMs();
@@ -362,7 +368,9 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
 
                 int alive = standings.aliveCount();
                 boolean endedByElim = services.isTest() ? alive <= 0 : alive <= 1;
-                if (!roundFinishPending && (endedByElim || phaseSecondsLeft <= 0L)) {
+                if (endedByElim) {
+                    scheduleRoundFinish();
+                } else if (phaseSecondsLeft <= 0L) {
                     finishRound();
                 }
             }
@@ -477,22 +485,36 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
     }
 
     private void prepareDraftViewers(List<UUID> onlineIds) {
-        Location spec = arena.spectator();
-        for (UUID id : onlineIds) {
+        spawnAnchors.clear();
+        int count = onlineIds.size();
+        for (int i = 0; i < count; i++) {
+            UUID id = onlineIds.get(i);
+            Location spawn = arena.spawn(i, count);
+            spawnAnchors.put(id, spawn);
             Player p = player(id);
             if (p == null) continue;
             if (p.isDead()) p.spigot().respawn();
             airPhysics.clearAttributes(p);
             unmaskEquipment(p);
             resetForRound(p, GameMode.ADVENTURE);
-            p.setAllowFlight(true);
-            p.setFlying(true);
+            p.setAllowFlight(false);
+            p.setFlying(false);
             p.setInvulnerable(true);
-            teleportDirect(p, spec);
+            teleportDirect(p, spawn);
             p.getInventory().setItem(4, draftMenu.openerItem(p));
             p.getInventory().setHeldItemSlot(4);
             openDraftMenu(p);
         }
+    }
+
+    private Location draftAnchorFor(UUID id) {
+        Location anchor = spawnAnchors.get(id);
+        if (anchor != null) return anchor;
+        int idx = rosterIds.indexOf(id);
+        int count = Math.max(1, rosterIds.size());
+        Location fallback = idx >= 0 ? arena.spawn(idx, count) : arena.spectator();
+        spawnAnchors.put(id, fallback);
+        return fallback;
     }
 
     private void openDraftMenu(Player player) {
@@ -510,7 +532,8 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                 standings.isUnderdog(id),
                 deck.perks(),
                 deck.weapons(),
-                ds.weaponOnlyCurrentPick);
+                ds.weaponOnlyCurrentPick,
+                ds.offerCounterHints);
     }
 
     private void autoFinishDrafts() {
@@ -592,7 +615,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             unmaskEquipment(p);
             resetForRound(p, GameMode.SURVIVAL);
             p.setFoodLevel(20);
-            p.setSaturation(20.0f);
+            p.setSaturation(RoundsBalance.STARTING_SATURATION);
             p.setAbsorptionAmount(0.0);
 
             Location spawn = arena.spawn(i, count);
@@ -969,7 +992,8 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                         .runTaskLater(
                                 services.plugin(),
                                 () -> {
-                                    if (closed || phase != Phase.FIGHT) return;
+                                    if (closed || phase != Phase.FIGHT || roundFinishPending)
+                                        return;
                                     world.strikeLightningEffect(strikeLoc);
                                     for (Player foe : aliveFighters()) {
                                         if (foe.getLocation().distanceSquared(strikeLoc)
@@ -1184,9 +1208,8 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             boolean bounty = standings.recordKill(killerId, victimId);
             if (isFighting(killer)) {
                 double heal =
-                        RoundsBalance.BASE_KILL_HEAL
-                                + (bounty ? RoundsBalance.BOUNTY_KILL_HEAL : 0.0);
-                grantHeal(killer, heal);
+                        bounty ? RoundsBalance.BOUNTY_KILL_HEAL : RoundsBalance.BASE_KILL_HEAL;
+                grantKillHeal(killer, heal);
                 weapons.onKill(killer, victim);
             }
             services.messages()
@@ -1223,25 +1246,26 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
 
         int alive = standings.aliveCount();
         boolean endedByElim = services.isTest() ? alive <= 0 : alive <= 1;
-        if (endedByElim) {
-            if (hasCard(victimId, RoundsCard.BLD_MARTYR_BOMB) && !roundFinishPending) {
-                roundFinishPending = true;
-                BukkitTask finishTask =
-                        Bukkit.getScheduler()
-                                .runTaskLater(
-                                        services.plugin(),
-                                        () -> {
-                                            roundFinishPending = false;
-                                            if (!closed && phase == Phase.FIGHT) {
-                                                finishRound();
-                                            }
-                                        },
-                                        16L);
-                trackTask(finishTask);
-            } else if (!roundFinishPending) {
-                finishRound();
-            }
+        if (endedByElim && !roundFinishPending) {
+            scheduleRoundFinish();
         }
+    }
+
+    private void scheduleRoundFinish() {
+        if (closed || phase != Phase.FIGHT || roundFinishPending) return;
+        roundFinishPending = true;
+        BukkitTask finishTask =
+                Bukkit.getScheduler()
+                        .runTaskLater(
+                                services.plugin(),
+                                () -> {
+                                    roundFinishPending = false;
+                                    if (!closed && phase == Phase.FIGHT) {
+                                        finishRound();
+                                    }
+                                },
+                                40L);
+        trackTask(finishTask);
     }
 
     // ── Damage Pipeline ───────────────────────────────────────────────────────
@@ -1266,6 +1290,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                     event.setCancelled(true);
                     return;
                 }
+                lastProcFinalDamage = event.getFinalDamage();
                 event.setCancelled(true);
                 eliminate(victim, killer);
                 return;
@@ -1328,6 +1353,10 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         boolean melee = event.getDamager() instanceof Player;
         Projectile proj = event.getDamager() instanceof Projectile p ? p : null;
         boolean projectile = proj != null;
+        boolean isCrit =
+                melee
+                        ? event.isCritical()
+                        : (proj instanceof AbstractArrow arrow && arrow.isCritical());
 
         boolean vanillaBlocked =
                 victim.isBlocking()
@@ -1336,6 +1365,9 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                         && isFrontalBlock(victim, event.getDamager());
 
         double baseDamage = event.getDamage();
+        if (melee && isCrit) {
+            baseDamage *= RoundsBalance.MELEE_CRIT_SCALE;
+        }
         String damageType = projectile ? "projectile" : "melee";
         double distance =
                 attacker.getWorld().equals(victim.getWorld())
@@ -1344,25 +1376,29 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         HitCalculation hit =
                 new HitCalculation(
                         attacker, victim, baseDamage, damageType, melee, projectile, distance);
+        hit.isCrit = isCrit;
 
-        boolean isCrit =
-                (melee
-                                && attacker.getFallDistance() > 0.0f
-                                && arena.heightAboveGround(attacker.getLocation()) > 0.05)
-                        || (proj instanceof AbstractArrow arrow && arrow.isCritical());
-        float bowForce = proj != null ? resolveProjectileForce(proj) : 1.0f;
+        boolean victimHadStatusBeforeHit = elementalStance.hasHostileStatus(victim, now);
+        double shotDistance =
+                projectile ? weapons.shotDistance(proj, attacker, victim, distance) : distance;
+        float bowForce = projectile ? weapons.forceOfProjectile(proj) : 1.0f;
 
         weapons.onAttackModifiers(hit, event);
         airPhysics.onAttackModifiers(hit, proj);
-        elementalStance.onAttackModifiers(hit, isCrit, bowForce);
+        elementalStance.onAttackModifiers(
+                hit, proj, hit.isCrit, bowForce, victimHadStatusBeforeHit, shotDistance);
         bloodMeta.onAttackModifiers(hit);
 
-        if (parried) {
-            hit.multiplier *= 0.35;
-        }
-
         double rawDmg =
-                RoundsBalance.computeHitDamage(hit.baseDamage, hit.multiplier, hit.flatBonus);
+                RoundsBalance.computeHitDamage(
+                        hit.baseDamage, hit.multiplier, hit.weaponBonus, hit.flatBonus);
+        boolean sideShot = projectile && RoundsAirbornePhysics.isSideShot(proj);
+        if (sideShot) {
+            rawDmg *= 0.45;
+        }
+        if (projectile && RoundsAirbornePhysics.isWoolPierced(proj)) {
+            rawDmg *= 0.75;
+        }
 
         if (vanillaBlocked) {
             boolean isAxe =
@@ -1373,7 +1409,8 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                                     .name()
                                     .endsWith("_AXE");
             boolean hasPierce = hasCard(attacker.getUniqueId(), RoundsCard.PHY_PIERCE_SHOT);
-            weapons.onShieldBlock(victim, attacker, event.getDamage(), isAxe, hasPierce);
+            double incomingBlockDmg = Math.max(0.0, hit.baseDamage + hit.weaponBonus);
+            weapons.onShieldBlock(victim, attacker, incomingBlockDmg, isAxe, hasPierce);
             boolean broke = victimState.isShieldBroken(now) || hit.shieldBreak;
             if (broke) {
                 victim.clearActiveItem();
@@ -1386,17 +1423,20 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             return;
         }
 
+        if (parried) {
+            rawDmg *= 0.35;
+        }
         double dmg = rawDmg * bloodMeta.incomingDamageMultiplier(victim, hit.damageType);
-        double finalDmg = attackerState.applyBurstCap(victim.getUniqueId(), now, dmg);
-
-        event.setDamage(finalDmg);
         if (hit.armorIgnoreFraction > 0.0) {
             double frac = Math.clamp(hit.armorIgnoreFraction, 0.0, 1.0);
             AttributeInstance armorAttr = victim.getAttribute(Attribute.ARMOR);
             double armor = armorAttr != null ? armorAttr.getValue() : 0.0;
-            double extra = Math.min(4.0, finalDmg * Math.min(0.50, armor * 0.03) * frac);
-            event.setDamage(Math.min(RoundsBalance.MAX_BURST_DAMAGE, finalDmg + extra));
+            double extra = Math.min(4.0, dmg * Math.min(0.50, armor * 0.03) * frac);
+            dmg += extra;
         }
+        double finalDmg = attackerState.applyBurstCap(victim.getUniqueId(), now, dmg);
+
+        event.setDamage(finalDmg);
 
         double dealt = event.getFinalDamage();
         standings.recordDamage(attacker.getUniqueId(), dealt);
@@ -1413,6 +1453,8 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
 
         boolean isCryoOrb = RoundsWeaponPack.isCryoOrb(proj);
         boolean isFlameBow = RoundsWeaponPack.isFlameArrow(proj);
+        boolean fullMeleeSwing = melee && RoundsWeaponPack.isFullMeleeSwing(attacker);
+        double weaponBaseDmg = (melee && hit.isCrit) ? (hit.baseDamage / 1.25) : hit.baseDamage;
         double kbMult = RoundsBalance.clampKnockback(hit.knockbackMultiplier);
         if (kbMult > 0.0) {
             tagKnockback(victim, attacker, 0.45 * kbMult);
@@ -1423,7 +1465,8 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                         .runTask(
                                 services.plugin(),
                                 () -> {
-                                    if (closed || phase != Phase.FIGHT) return;
+                                    if (closed || phase != Phase.FIGHT || roundFinishPending)
+                                        return;
                                     if (Math.abs(kbMult - 1.0) > 0.05 && isFighting(victim)) {
                                         Vector v = victim.getVelocity();
                                         victim.setVelocity(
@@ -1438,36 +1481,38 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                                         airPhysics.refreshAttributes(victim);
                                     }
 
-                                    airPhysics.onPostHit(attacker, victim, melee, isCrit, false);
+                                    if (!sideShot) {
+                                        weapons.onPostHit(
+                                                attacker,
+                                                victim,
+                                                hit,
+                                                proj,
+                                                fullMeleeSwing,
+                                                bowForce);
+                                    }
+                                    airPhysics.onPostHit(
+                                            attacker, victim, melee, hit.isCrit, false, sideShot);
                                     elementalStance.onPostHit(
                                             attacker,
                                             victim,
                                             melee,
                                             projectile,
-                                            isCrit,
+                                            hit.isCrit,
                                             isCryoOrb,
                                             isFlameBow,
-                                            bowForce);
-                                    bloodMeta.onPostHit(attacker, victim);
+                                            bowForce,
+                                            fullMeleeSwing,
+                                            weaponBaseDmg,
+                                            proj);
+                                    if (!sideShot) {
+                                        bloodMeta.onPostHit(attacker, victim);
+                                    }
                                     bloodMeta.onDamagedByEnemy(
                                             victim, attacker, dealt, hit.damageType, melee);
                                     airPhysics.onDamaged(victim, attacker);
 
                                     if (dealt >= 5.0) {
                                         elementalStance.onMobilityOrBigHit(victim);
-                                    }
-
-                                    UUID attId = attacker.getUniqueId();
-                                    if (hasCard(attId, RoundsCard.BLD_SANGUINE_SHIELD)
-                                            && attackerState.isReady(
-                                                    RoundsCard.BLD_SANGUINE_SHIELD, nowMs())) {
-                                        attackerState.setCooldown(
-                                                RoundsCard.BLD_SANGUINE_SHIELD,
-                                                nowMs(),
-                                                2_000L,
-                                                playerCdr(attId),
-                                                false);
-                                        grantAbsorption(attacker, 1.0, 80);
                                     }
                                 });
         trackTask(postTask);
@@ -1489,6 +1534,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                     event.setCancelled(true);
                     return;
                 }
+                lastProcFinalDamage = event.getFinalDamage();
                 event.setCancelled(true);
                 eliminate(victim, lastAtt);
                 return;
@@ -1574,9 +1620,20 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
     void onPlayerToggleSneak(PlayerToggleSneakEvent event) {
         if (closed || phase != Phase.FIGHT) return;
         Player p = event.getPlayer();
-        if (isFighting(p)) {
-            airPhysics.onToggleSneak(p, event.isSneaking());
-            elementalStance.onToggleSneak(p, event.isSneaking());
+        if (!isFighting(p)) return;
+        if (!event.isSneaking()) {
+            airPhysics.onToggleSneak(p, false);
+            elementalStance.onSneakToggle(p, false);
+            return;
+        }
+        double h = arena.heightAboveGround(p.getLocation());
+        if (h <= 0.35) {
+            elementalStance.onSneakToggle(p, true);
+            if (hasCard(p.getUniqueId(), RoundsCard.POS_CRAB_STANCE)) {
+                airPhysics.refreshAttributes(p);
+            }
+        } else {
+            airPhysics.onSneakInAir(p);
         }
     }
 
@@ -1733,33 +1790,37 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
 
         if ((phase == Phase.STARTER_DRAFT || phase == Phase.BETWEEN_DRAFT)
                 && p.getGameMode() == GameMode.ADVENTURE) {
-            Location spec = arena.spectator();
-            Location to = event.getTo();
-            if (spec.getWorld() != null
-                    && to != null
-                    && (!spec.getWorld().equals(to.getWorld())
-                            || to.distanceSquared(spec) > 0.25)) {
-                Location locked = spec.clone();
-                locked.setYaw(to.getYaw());
-                locked.setPitch(to.getPitch());
-                event.setTo(locked);
-            }
+            lockToSpawnAnchor(event, draftAnchorFor(id));
             return;
         }
 
         if (phase == Phase.COUNTDOWN && standings.isAlive(id)) {
-            Location from = event.getFrom();
-            Location to = event.getTo();
-            if (from.getX() != to.getX() || from.getZ() != to.getZ()) {
-                Location anchor = spawnAnchors.getOrDefault(id, from);
-                Location locked = from.clone();
-                locked.setX(anchor.getX());
-                locked.setZ(anchor.getZ());
-                locked.setY(to.getY());
-                locked.setYaw(to.getYaw());
-                locked.setPitch(to.getPitch());
-                event.setTo(locked);
-            }
+            lockToSpawnAnchor(event, spawnAnchors.getOrDefault(id, event.getFrom()));
+        }
+    }
+
+    private static void lockToSpawnAnchor(PlayerMoveEvent event, Location anchor) {
+        Location from = event.getFrom();
+        Location to = event.getTo();
+        if (to == null) return;
+        if (anchor.getWorld() != null && !anchor.getWorld().equals(to.getWorld())) {
+            Location locked = anchor.clone();
+            locked.setYaw(to.getYaw());
+            locked.setPitch(to.getPitch());
+            event.setTo(locked);
+            return;
+        }
+        if (from.getX() != to.getX()
+                || from.getZ() != to.getZ()
+                || Math.abs(to.getX() - anchor.getX()) > 0.05
+                || Math.abs(to.getZ() - anchor.getZ()) > 0.05) {
+            Location locked = from.clone();
+            locked.setX(anchor.getX());
+            locked.setZ(anchor.getZ());
+            locked.setY(to.getY());
+            locked.setYaw(to.getYaw());
+            locked.setPitch(to.getPitch());
+            event.setTo(locked);
         }
     }
 
@@ -1812,6 +1873,10 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             event.setCancelled(true);
             return;
         }
+        if (RoundsAirbornePhysics.isDerivedProjectile(proj)) {
+            trackEntity(proj);
+            return;
+        }
         weapons.onProjectileLaunch(event);
         if (event.isCancelled()) return;
 
@@ -1825,10 +1890,9 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             }
         }
 
-        float force = projBowForce.getOrDefault(proj.getUniqueId(), 1.0f);
-        boolean sideShot =
-                proj.getPersistentDataContainer()
-                        .has(RoundsAirbornePhysics.KEY_MULTISHOT_SIDE, PersistentDataType.BYTE);
+        Float recorded = projBowForce.get(proj.getUniqueId());
+        float force = recorded != null ? recorded : weapons.forceOfProjectile(proj);
+        boolean sideShot = RoundsAirbornePhysics.isSideShot(proj);
         airPhysics.onProjectileShoot(shooter, proj, force, sideShot);
         trackEntity(proj);
     }
@@ -1871,8 +1935,12 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             }
         }
 
-        if (airPhysics.onProjectileBounce(event)) return;
+        boolean handledByPhysics = airPhysics.onProjectileHit(event);
+        if (handledByPhysics) return;
         weapons.onProjectileHit(event);
+        if (proj.getShooter() instanceof Player shooter && isFighting(shooter)) {
+            weapons.handleEnderShotLanding(shooter, proj, event);
+        }
 
         if (event.getHitBlock() != null
                 && event.getHitEntity() == null
@@ -1925,6 +1993,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         }
         UUID id = event.getPlayer().getUniqueId();
         arena.trackWool(block, id, nowMs(), hasCard(id, RoundsCard.PHY_MINE_WOOL));
+        onLastPlacedWool(event.getPlayer(), block.getLocation());
     }
 
     @Override
@@ -1973,7 +2042,48 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
 
     @Override
     public void onFoodLevelChange(FoodLevelChangeEvent event) {
-        event.setCancelled(true);
+        if (closed
+                || phase != Phase.FIGHT
+                || !(event.getEntity() instanceof Player player)
+                || !isFighting(player)) {
+            event.setCancelled(true);
+        }
+    }
+
+    @Override
+    public void onEntityRegainHealth(EntityRegainHealthEvent event) {
+        if (!(event.getEntity() instanceof Player p)) return;
+        if (event.getRegainReason() != EntityRegainHealthEvent.RegainReason.SATIATED) return;
+        if (closed || phase != Phase.FIGHT || !isFighting(p)) {
+            event.setCancelled(true);
+            return;
+        }
+        long now = nowMs();
+        RoundsFighterState st = state(p.getUniqueId());
+        double req = event.getAmount();
+        if (st.hasAntiHeal(now)) {
+            req *= RoundsBalance.ANTI_HEAL_MULT;
+        }
+        double missing = Math.max(0.0, maxHealth(p) - p.getHealth());
+        req = Math.min(req, missing);
+        double granted = st.applySatiatedCap(now, req);
+        if (granted <= 1e-6) {
+            event.setCancelled(true);
+        } else {
+            event.setAmount(granted);
+            if (hasCard(p.getUniqueId(), RoundsCard.BLD_ADRENALINE)) {
+                BukkitTask task =
+                        Bukkit.getScheduler()
+                                .runTask(
+                                        services.plugin(),
+                                        () -> {
+                                            if (!closed && phase == Phase.FIGHT && isFighting(p)) {
+                                                airPhysics.refreshAttributes(p);
+                                            }
+                                        });
+                trackTask(task);
+            }
+        }
     }
 
     @Override
@@ -2086,7 +2196,9 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             boolean endedByElim = services.isTest() ? alive <= 0 : alive <= 1;
             if (endedByElim) {
                 phase = Phase.FIGHT;
-                finishRound();
+                if (!roundFinishPending) {
+                    finishRound();
+                }
             }
         } else if (phase == Phase.STARTER_DRAFT || phase == Phase.BETWEEN_DRAFT) {
             List<UUID> online = onlineRosterIdsExcluding(id);
@@ -2132,7 +2244,9 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             boolean endedByElim = services.isTest() ? alive <= 0 : alive <= 1;
             if (endedByElim) {
                 phase = Phase.FIGHT;
-                finishRound();
+                if (!roundFinishPending) {
+                    finishRound();
+                }
             }
         } else if (phase == Phase.STARTER_DRAFT || phase == Phase.BETWEEN_DRAFT) {
             List<UUID> online = onlineRosterIdsExcluding(id);
@@ -2160,11 +2274,12 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             }
             RoundsDraftEngine.DraftState ds = draft.state(id);
             if (ds != null && !ds.done()) {
+                Location anchor = draftAnchorFor(id);
                 resetForRound(player, GameMode.ADVENTURE);
-                player.setAllowFlight(true);
-                player.setFlying(true);
+                player.setAllowFlight(false);
+                player.setFlying(false);
                 player.setInvulnerable(true);
-                teleportDirect(player, arena.spectator());
+                teleportDirect(player, anchor);
                 player.getInventory().setItem(4, draftMenu.openerItem(player));
                 player.getInventory().setHeldItemSlot(4);
                 openDraftMenu(player);
@@ -2370,7 +2485,6 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             state(attacker.getUniqueId()).lastCombatActivityMs = now;
             victimState.lastCombatActivityMs = now;
             victimState.recordDamager(attacker.getUniqueId(), now);
-            standings.recordDamage(attacker.getUniqueId(), dmg);
         } else {
             victimState.lastCombatActivityMs = now;
         }
@@ -2395,6 +2509,9 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             } else {
                 victim.damage(dmg);
             }
+            if (attacker != null && !attacker.equals(victim) && lastProcFinalDamage > 0.0) {
+                standings.recordDamage(attacker.getUniqueId(), lastProcFinalDamage);
+            }
             if (damageType != null && lastProcFinalDamage > 0.0 && isFighting(victim)) {
                 bloodMeta.recordAdaptiveDamage(victim, damageType);
             }
@@ -2412,49 +2529,53 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
     public double grantHeal(Player player, double amount) {
         if (player == null || !isFighting(player) || amount <= 0.0) return 0.0;
         UUID id = player.getUniqueId();
-        double maxHp = maxHealth(player);
-        double healCap =
-                (hasCard(id, RoundsCard.BLD_BLOOD_PACT) && roundElapsedMs() < 6_000L)
-                        ? maxHp * 0.85
-                        : maxHp;
-        double current = player.getHealth();
-        double missing = Math.max(0.0, healCap - current);
-        boolean hasSanguine = hasCard(id, RoundsCard.BLD_SANGUINE_SHIELD);
-        double curAbs = player.getAbsorptionAmount();
-        if (missing <= 0.0 && (!hasSanguine || curAbs >= 4.0)) return 0.0;
-
+        long now = nowMs();
         RoundsFighterState st = state(id);
-        double granted = st.applySustainCap(nowMs(), amount);
-        if (granted <= 0.0) return 0.0;
+        double postAntiHeal = st.hasAntiHeal(now) ? amount * RoundsBalance.ANTI_HEAL_MULT : amount;
 
-        double healed = Math.min(missing, granted);
+        double maxHp = maxHealth(player);
+        double current = player.getHealth();
+        double missing = Math.max(0.0, maxHp - current);
+        double overflow = Math.max(0.0, postAntiHeal - missing);
+
+        double remaining = RoundsBalance.remainingSustainBudget(st.sustainLog, now);
+        double healed = Math.min(Math.min(postAntiHeal, missing), remaining);
         if (healed > 0.0) {
-            player.setHealth(Math.min(maxHp, current + healed));
-        }
-        double overflow = granted - healed;
-        if (overflow > 0.0 && hasSanguine) {
-            double target = Math.max(curAbs, Math.min(curAbs + overflow, 4.0));
-            double addedAbs = Math.max(0.0, target - curAbs);
-            if (addedAbs > 0.0) {
-                player.setAbsorptionAmount(target);
-                final double decayAmt = addedAbs;
-                BukkitTask task =
-                        Bukkit.getScheduler()
-                                .runTaskLater(
-                                        services.plugin(),
-                                        () -> {
-                                            if (isFighting(player)) {
-                                                player.setAbsorptionAmount(
-                                                        Math.max(
-                                                                0.0,
-                                                                player.getAbsorptionAmount()
-                                                                        - decayAmt));
-                                            }
-                                        },
-                                        120L);
-                trackTask(task);
+            healed = st.applySustainCap(now, healed);
+            if (healed > 0.0) {
+                player.setHealth(Math.min(maxHp, current + healed));
             }
         }
+
+        if (overflow > 0.0 && hasCard(id, RoundsCard.BLD_SANGUINE_SHIELD)) {
+            double curAbs = player.getAbsorptionAmount();
+            double absRoom = Math.max(0.0, 4.0 - curAbs);
+            double remainingAfterHp = RoundsBalance.remainingSustainBudget(st.sustainLog, now);
+            double absGrant = Math.min(Math.min(overflow, absRoom), remainingAfterHp);
+            if (absGrant > 0.0) {
+                absGrant = st.applySustainCap(now, absGrant);
+                if (absGrant > 0.0) {
+                    player.setAbsorptionAmount(Math.min(4.0, curAbs + absGrant));
+                    final double decayAmt = absGrant;
+                    BukkitTask task =
+                            Bukkit.getScheduler()
+                                    .runTaskLater(
+                                            services.plugin(),
+                                            () -> {
+                                                if (isFighting(player)) {
+                                                    player.setAbsorptionAmount(
+                                                            Math.max(
+                                                                    0.0,
+                                                                    player.getAbsorptionAmount()
+                                                                            - decayAmt));
+                                                }
+                                            },
+                                            120L);
+                    trackTask(task);
+                }
+            }
+        }
+
         if (healed > 0.0 && hasCard(id, RoundsCard.BLD_ADRENALINE)) {
             airPhysics.refreshAttributes(player);
         }
@@ -2462,17 +2583,73 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
     }
 
     @Override
+    public double grantKillHeal(Player killer, double amount) {
+        if (killer == null || !isFighting(killer) || amount <= 0.0) return 0.0;
+        long now = nowMs();
+        RoundsFighterState st = state(killer.getUniqueId());
+        double postAntiHeal = st.hasAntiHeal(now) ? amount * RoundsBalance.ANTI_HEAL_MULT : amount;
+        double maxHp = maxHealth(killer);
+        double current = killer.getHealth();
+        double healed = Math.min(postAntiHeal, Math.max(0.0, maxHp - current));
+        if (healed > 0.0) {
+            killer.setHealth(Math.min(maxHp, current + healed));
+            if (hasCard(killer.getUniqueId(), RoundsCard.BLD_ADRENALINE)) {
+                airPhysics.refreshAttributes(killer);
+            }
+        }
+        return healed;
+    }
+
+    @Override
+    public void applyAntiHeal(Player victim) {
+        if (victim == null || closed || phase != Phase.FIGHT || !isFighting(victim)) return;
+        state(victim.getUniqueId()).applyAntiHeal(nowMs());
+    }
+
+    @Override
+    public boolean isParryActive(Player player) {
+        return elementalStance != null && elementalStance.isParryActive(player, nowMs());
+    }
+
+    @Override
+    public void onLastPlacedWool(Player player, Location loc) {
+        if (player == null || loc == null) return;
+        RoundsFighterState st = state(player.getUniqueId());
+        st.lastPlacedWool = loc.clone();
+        st.lastPlacedWoolAtMs = nowMs();
+    }
+
+    @Override
+    public void consumeLastPlacedWool(Player player) {
+        if (player == null) return;
+        RoundsFighterState st = state(player.getUniqueId());
+        Location loc = st.lastPlacedWool;
+        st.lastPlacedWool = null;
+        st.lastPlacedWoolAtMs = 0L;
+        if (loc == null || world == null || !world.equals(loc.getWorld())) return;
+        Block block = loc.getBlock();
+        if (arena != null) {
+            arena.removeWool(RoundsArena.BlockPos.of(block));
+        }
+        if (block.getType() != Material.AIR) {
+            block.setType(Material.AIR, false);
+        }
+    }
+
+    @Override
     public double grantAbsorption(Player player, double amount, int durationTicks) {
         if (player == null || !isFighting(player) || amount <= 0.0) return 0.0;
+        long now = nowMs();
         RoundsFighterState st = state(player.getUniqueId());
-        double allowed = st.applySustainCap(nowMs(), amount);
-        if (allowed <= 0.0) return 0.0;
-
         double current = player.getAbsorptionAmount();
-        double target = Math.min(6.0, current + allowed);
-        double added = Math.max(0.0, target - current);
+        double room = Math.max(0.0, 6.0 - current);
+        double remaining = RoundsBalance.remainingSustainBudget(st.sustainLog, now);
+        double req = Math.min(Math.min(amount, room), remaining);
+        if (req <= 0.0) return 0.0;
+
+        double added = st.applySustainCap(now, req);
         if (added > 0.0) {
-            player.setAbsorptionAmount(target);
+            player.setAbsorptionAmount(Math.min(6.0, current + added));
             if (durationTicks > 0) {
                 final double decayAmt = added;
                 BukkitTask task =
@@ -2542,17 +2719,44 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
 
     @Override
     public void onCryoOrbHit(Player shooter, Player victim) {
+        onCryoOrbHit(shooter, victim, 2.08);
+    }
+
+    @Override
+    public void onCryoOrbHit(Player shooter, Player victim, double actualDealt) {
         if (closed || phase != Phase.FIGHT || !isFighting(shooter) || !isFighting(victim)) return;
-        elementalStance.onPostHit(shooter, victim, false, true, false, true, false, 1.0f);
+        elementalStance.onPostHit(
+                shooter, victim, false, true, false, true, false, 1.0f, true, 0.0, null);
         bloodMeta.onPostHit(shooter, victim);
-        bloodMeta.onDamagedByEnemy(victim, shooter, 1.5, "frost", false);
+        bloodMeta.onDamagedByEnemy(
+                victim, shooter, actualDealt > 0.0 ? actualDealt : 2.08, "frost", false);
         airPhysics.onDamaged(victim, shooter);
     }
 
     @Override
     public void onMobilityTrigger(Player player) {
+        if (airPhysics != null) airPhysics.onMobilityTrigger(player);
         if (bloodMeta != null) bloodMeta.onMobilityTrigger(player);
         if (elementalStance != null) elementalStance.onMobilityOrBigHit(player);
+    }
+
+    @Override
+    public void onMobilityTrigger(Player player, Location from, Location to) {
+        if (airPhysics != null) airPhysics.onMobilityTrigger(player, from, to);
+        if (bloodMeta != null) bloodMeta.onMobilityTrigger(player);
+        if (elementalStance != null) elementalStance.onMobilityOrBigHit(player);
+    }
+
+    @Override
+    public void onProjectileCloned(Projectile from, Projectile to, boolean carryEnderShot) {
+        if (from == null || to == null) return;
+        if (weapons != null) {
+            weapons.copyProjectileMetadata(from, to, carryEnderShot);
+        }
+        Float recorded = projBowForce.get(from.getUniqueId());
+        if (recorded != null) {
+            projBowForce.put(to.getUniqueId(), recorded);
+        }
     }
 
     @Override
@@ -2719,6 +2923,13 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             if (!hasCard(id, gadget)) continue;
             segments.add(formatCooldownSegment(gadget, st, now));
             activeShown++;
+        }
+
+        if (segments.size() < 3 && now <= st.enderShotArmedUntilMs) {
+            segments.add(I18n.tr("rounds.hud.ender_armed").color(NamedTextColor.LIGHT_PURPLE));
+        }
+        if (segments.size() < 3 && st.hasAntiHeal(now)) {
+            segments.add(I18n.tr("rounds.hud.anti_heal").color(NamedTextColor.RED));
         }
 
         if (segments.size() < 3 && hasCard(id, RoundsCard.W_AEGIS_SHIELD)) {

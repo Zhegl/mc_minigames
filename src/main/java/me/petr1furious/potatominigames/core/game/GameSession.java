@@ -17,6 +17,7 @@ import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityMountEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.entity.EntityRegainHealthEvent;
 import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
@@ -166,6 +167,8 @@ public interface GameSession {
     default void onPotionSplash(PotionSplashEvent event) {}
 
     default void onFoodLevelChange(FoodLevelChangeEvent event) {}
+
+    default void onEntityRegainHealth(EntityRegainHealthEvent event) {}
 
     default void onPrePlayerAttackEntity(PrePlayerAttackEntityEvent event) {}
 

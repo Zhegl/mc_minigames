@@ -69,6 +69,25 @@ interface RoundsCombatContext {
     /** Applies healing under the 5s sustain cap, Blood Pact limit, and Sanguine Shield overflow. */
     double grantHeal(Player player, double amount);
 
+    /**
+     * Applies kill/bounty healing outside the 5s combat sustain window (still obeying anti-heal).
+     */
+    default double grantKillHeal(Player killer, double amount) {
+        return grantHeal(killer, amount);
+    }
+
+    /** Applies unified -40% anti-heal debuff for 3s. */
+    default void applyAntiHeal(Player victim) {}
+
+    /** True while POS_SHIFT_PARRY parry window is active. */
+    default boolean isParryActive(Player player) {
+        return false;
+    }
+
+    default void onLastPlacedWool(Player player, Location loc) {}
+
+    default void consumeLastPlacedWool(Player player) {}
+
     /** Applies temporary absorption under the 5s sustain cap. */
     double grantAbsorption(Player player, double amount, int durationTicks);
 
@@ -90,8 +109,24 @@ interface RoundsCombatContext {
     /** Notifies elemental/post-hit packs when a Frost Orb snowball hits a player. */
     void onCryoOrbHit(Player shooter, Player victim);
 
-    /** Notifies META_SYNERGY_SPARK and POS_SHADOW_STEP on non-ground mobility triggers. */
+    /** Notifies elemental/post-hit packs with actual post-armor Frost Orb damage dealt. */
+    default void onCryoOrbHit(Player shooter, Player victim, double actualDealt) {
+        onCryoOrbHit(shooter, victim);
+    }
+
+    /** Notifies META_SYNERGY_SPARK, POS_SHADOW_STEP, and PERK_FLAME_DASH on mobility triggers. */
     void onMobilityTrigger(Player player);
+
+    /** Notifies mobility triggers with explicit start and end locations (e.g., Blink Dagger). */
+    default void onMobilityTrigger(Player player, Location from, Location to) {
+        onMobilityTrigger(player);
+    }
+
+    /** Syncs weapon/origin/force/ender metadata when a projectile is cloned by physics. */
+    default void onProjectileCloned(
+            org.bukkit.entity.Projectile from,
+            org.bukkit.entity.Projectile to,
+            boolean carryEnderShot) {}
 
     /** Notifies deterministic META_ECHO on active weapon/gadget usage (every 3rd use). */
     void onActiveGadgetUsed(Player player, RoundsCard card, long baseCooldownMs);
@@ -138,10 +173,12 @@ interface RoundsCombatContext {
         final boolean projectile;
         final double distance;
         double multiplier = 1.0;
+        double weaponBonus = 0.0;
         double flatBonus = 0.0;
         double armorIgnoreFraction = 0.0;
         double knockbackMultiplier = 1.0;
         boolean shieldBreak = false;
+        boolean isCrit = false;
 
         HitCalculation(
                 Player attacker,

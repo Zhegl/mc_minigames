@@ -6,6 +6,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
+import org.bukkit.FluidCollisionMode;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -34,6 +35,8 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -49,6 +52,20 @@ final class RoundsAirbornePhysics {
     static final NamespacedKey KEY_RICOCHET_LEFT =
             new NamespacedKey("potatominigames", "ricochet_left");
     static final NamespacedKey KEY_BOUNCES = new NamespacedKey("potatominigames", "bounces");
+    static final NamespacedKey KEY_WOOL_PIERCED =
+            new NamespacedKey("potatominigames", "rounds_wool_pierced");
+    static final NamespacedKey KEY_PROJ_WEAPON =
+            new NamespacedKey("potatominigames", "rounds_proj_weapon");
+    static final NamespacedKey KEY_PROJ_ORIGIN =
+            new NamespacedKey("potatominigames", "rounds_proj_origin");
+    static final NamespacedKey KEY_ARROW_FORCE =
+            new NamespacedKey("potatominigames", "rounds_arrow_force");
+    static final NamespacedKey KEY_ENDER_SHOT =
+            new NamespacedKey("potatominigames", "rounds_ender_shot");
+    static final NamespacedKey KEY_DERIVED_PROJ =
+            new NamespacedKey("potatominigames", "rounds_derived_proj");
+    static final NamespacedKey KEY_WEAPON_PROJ_TAG =
+            new NamespacedKey("potatominigames", "rounds_proj");
 
     private static final NamespacedKey KEY_MAX_HEALTH = attrKey("max_health");
     private static final NamespacedKey KEY_SCALE = attrKey("scale");
@@ -73,11 +90,22 @@ final class RoundsAirbornePhysics {
     private static final Particle.DustOptions MINE_SPARK =
             new Particle.DustOptions(Color.RED, 0.8f);
 
+    private static final int FLAME_TRAIL_MAX_SPOTS = 4;
+    private static final long FLAME_TRAIL_LIFETIME_MS = 2_000L;
+    private static final long FLAME_TRAIL_TICK_MS = 250L;
+    private static final double FLAME_TRAIL_RADIUS_SQ = 1.2 * 1.2;
+
+    private record FlameSpot(Location loc, long expiresAtMs) {}
+
     private final RoundsCombatContext ctx;
     private final Map<UUID, Long> lastLavaRegenMs = new HashMap<>();
     private final Map<UUID, Long> lastAirJumpMs = new HashMap<>();
     private final Map<UUID, Double> peakFall = new HashMap<>();
     private final Map<UUID, Double> peakAirY = new HashMap<>();
+    private final Map<UUID, Deque<FlameSpot>> flameTrails = new HashMap<>();
+    private final Map<UUID, Long> lastFlameTickMs = new HashMap<>();
+    private final Map<UUID, UUID> thunderSpikeReadyTarget = new HashMap<>();
+    private final Map<UUID, Long> seenAttackModAtMs = new HashMap<>();
     private long lastMineParticleMs;
 
     RoundsAirbornePhysics(RoundsCombatContext ctx) {
@@ -104,7 +132,7 @@ final class RoundsAirbornePhysics {
 
         double bonusHp = 0.0;
         if (ctx.hasCard(id, RoundsCard.PHY_GOLIATH)) bonusHp += 4.0;
-        if (ctx.hasCard(id, RoundsCard.PHY_TINY_BUG)) bonusHp -= 4.0;
+        if (ctx.hasCard(id, RoundsCard.PHY_TINY_BUG)) bonusHp -= 3.0;
         if (ctx.hasCard(id, RoundsCard.PHY_HEAVY_CURSE)) bonusHp += 4.0;
         if (ctx.hasCard(id, RoundsCard.BLD_MARTYR_BOMB)) bonusHp += 2.0;
         if (ctx.hasPlagiarismFallback(id)) bonusHp += 2.0;
@@ -127,7 +155,9 @@ final class RoundsAirbornePhysics {
 
         double effectiveMaxHp =
                 RoundsBalance.computeEffectiveMaxHp(
-                        bonusHp, ctx.hasCard(id, RoundsCard.BLD_GLASS_CANNON));
+                        bonusHp,
+                        ctx.hasCard(id, RoundsCard.BLD_GLASS_CANNON),
+                        ctx.hasCard(id, RoundsCard.BLD_BLOOD_PACT));
         AttributeInstance maxHpAttr = player.getAttribute(Attribute.MAX_HEALTH);
         if (maxHpAttr != null) {
             double delta = effectiveMaxHp - maxHpAttr.getBaseValue();
@@ -142,7 +172,7 @@ final class RoundsAirbornePhysics {
         }
 
         double scale = 1.0;
-        if (ctx.hasCard(id, RoundsCard.PHY_TINY_BUG)) scale -= 0.25;
+        if (ctx.hasCard(id, RoundsCard.PHY_TINY_BUG)) scale -= 0.22;
         if (ctx.hasCard(id, RoundsCard.PHY_GOLIATH)) scale += 0.35;
         if (state != null && state.vampFeastStacks > 0) scale += state.vampFeastStacks * 0.10;
         if (mutator == RoundsMutator.GIANT_BRAWL) scale += 0.20;
@@ -157,18 +187,10 @@ final class RoundsAirbornePhysics {
 
         double speedMod = 0.0;
         if (ctx.hasCard(id, RoundsCard.PHY_TINY_BUG)) speedMod += 0.12;
-        if (ctx.hasCard(id, RoundsCard.PHY_GOLIATH)) speedMod -= 0.15;
+        if (ctx.hasCard(id, RoundsCard.PHY_GOLIATH)) speedMod -= 0.12;
         if (ctx.hasCard(id, RoundsCard.PHY_HEAVY_CURSE)) speedMod -= 0.20;
         if (ctx.hasCard(id, RoundsCard.EL_FROST_CURSE)) speedMod -= 0.20;
-        if (ctx.hasCard(id, RoundsCard.BLD_BLOOD_PACT)) speedMod += 0.15;
-        int adrenStacks = ctx.effectiveStacks(id, RoundsCard.BLD_ADRENALINE);
-        if (adrenStacks > 0) {
-            double maxHpNow = maxHpAttr != null ? maxHpAttr.getValue() : effectiveMaxHp;
-            double missingHearts = Math.max(0.0, (maxHpNow - player.getHealth()) / 2.0);
-            double perHeart = adrenStacks >= 2 ? 0.07 : 0.05;
-            double cap = adrenStacks >= 2 ? 0.35 : 0.30;
-            speedMod += Math.min(cap, missingHearts * perHeart);
-        }
+        if (ctx.hasCard(id, RoundsCard.BLD_BLOOD_PACT)) speedMod += 0.10;
         speedMod = RoundsBalance.clampSpeedMod(speedMod);
         if (Math.abs(speedMod) > 1e-6) {
             addModifier(
@@ -247,6 +269,10 @@ final class RoundsAirbornePhysics {
         lastAirJumpMs.remove(player.getUniqueId());
         peakFall.remove(player.getUniqueId());
         peakAirY.remove(player.getUniqueId());
+        flameTrails.remove(player.getUniqueId());
+        lastFlameTickMs.remove(player.getUniqueId());
+        thunderSpikeReadyTarget.remove(player.getUniqueId());
+        seenAttackModAtMs.remove(player.getUniqueId());
     }
 
     /** Clears per-round airborne and physics state. */
@@ -255,6 +281,10 @@ final class RoundsAirbornePhysics {
         lastAirJumpMs.clear();
         peakFall.clear();
         peakAirY.clear();
+        flameTrails.clear();
+        lastFlameTickMs.clear();
+        thunderSpikeReadyTarget.clear();
+        seenAttackModAtMs.clear();
         lastMineParticleMs = 0L;
     }
 
@@ -293,16 +323,21 @@ final class RoundsAirbornePhysics {
             }
             if (nowMs - lastAirJumpMs.getOrDefault(id, 0L) > 200L) {
                 state.airJumpsUsed = 0;
+                state.wallJumpUsed = false;
                 state.hangTicks = 0;
             }
         }
 
         if (p.getGameMode() != GameMode.CREATIVE && p.getGameMode() != GameMode.SPECTATOR) {
+            boolean heavyCurse = ctx.hasCard(id, RoundsCard.PHY_HEAVY_CURSE);
             int jumpStacks = ctx.effectiveStacks(id, RoundsCard.AIR_DOUBLE_JUMP);
-            boolean canAirJump =
-                    jumpStacks > 0
-                            && !ctx.hasCard(id, RoundsCard.PHY_HEAVY_CURSE)
-                            && state.airJumpsUsed < jumpStacks;
+            boolean hasDoubleJump = jumpStacks > 0 && state.airJumpsUsed < jumpStacks;
+            boolean hasSecondWind = nowMs <= state.secondWindJumpUntilMs;
+            boolean hasWallJump =
+                    ctx.hasCard(id, RoundsCard.PERK_WALL_JUMP)
+                            && !state.wallJumpUsed
+                            && height > 0.35;
+            boolean canAirJump = !heavyCurse && (hasDoubleJump || hasSecondWind || hasWallJump);
             if (p.getAllowFlight() != canAirJump) {
                 p.setAllowFlight(canAirJump);
             }
@@ -338,9 +373,10 @@ final class RoundsAirbornePhysics {
         }
 
         tickFloorIsLava(p, id, state, airborne, nowMs);
+        tickFlameTrail(p, id, state, nowMs);
         tickWallSlam(p, state, nowMs);
-        tickMineWool(p, id, state, arena, nowMs);
         tickCoverBreaker(p, id, state, arena, nowMs);
+        tickMineWool(p, id, state, arena, nowMs);
     }
 
     /**
@@ -353,11 +389,17 @@ final class RoundsAirbornePhysics {
             refreshAttributes(p, sneaking);
         }
         if (!sneaking) return;
+        onSneakInAir(p);
+    }
 
+    /** Handles mid-air sneak press for {@code AIR_GLIDE_DASH}. */
+    void onSneakInAir(Player p) {
+        if (p == null || !ctx.isFighting(p)) return;
+        UUID id = p.getUniqueId();
         RoundsFighterState state = ctx.state(id);
         long nowMs = ctx.nowMs();
         if (state != null
-                && ctx.isAirborne(p)
+                && ctx.arena().heightAboveGround(p.getLocation()) > 0.35
                 && ctx.hasCard(id, RoundsCard.AIR_GLIDE_DASH)
                 && !ctx.hasCard(id, RoundsCard.PHY_HEAVY_CURSE)
                 && state.isReady(RoundsCard.AIR_GLIDE_DASH, nowMs)) {
@@ -365,30 +407,120 @@ final class RoundsAirbornePhysics {
         }
     }
 
-    /** Handles {@code AIR_DOUBLE_JUMP} flight toggle; returns {@code true} if jump was consumed. */
+    /**
+     * Attempts {@code PERK_WALL_JUMP} mid-air adjacent to a solid wall before spending {@code
+     * AIR_DOUBLE_JUMP}.
+     */
+    boolean tryWallJump(Player player) {
+        if (player == null || !ctx.isFighting(player)) return false;
+        if (player.getGameMode() == GameMode.CREATIVE
+                || player.getGameMode() == GameMode.SPECTATOR) {
+            return false;
+        }
+        UUID id = player.getUniqueId();
+        RoundsFighterState state = ctx.state(id);
+        if (state == null || state.wallJumpUsed) return false;
+        if (!ctx.hasCard(id, RoundsCard.PERK_WALL_JUMP)
+                || ctx.hasCard(id, RoundsCard.PHY_HEAVY_CURSE)) {
+            return false;
+        }
+        Location loc = player.getLocation();
+        if (ctx.arena().heightAboveGround(loc) <= 0.35) return false;
+        Vector away = wallJumpAwayVector(loc);
+        if (away == null) return false;
+
+        player.setFlying(false);
+        state.wallJumpUsed = true;
+        lastAirJumpMs.put(id, ctx.nowMs());
+
+        Vector push = away.normalize().multiply(0.45).setY(0.62);
+        player.setVelocity(push);
+        player.setFallDistance(0.0f);
+        peakFall.remove(id);
+        peakAirY.remove(id);
+
+        Location fx = loc.clone().add(0.0, 0.2, 0.0);
+        player.getWorld().spawnParticle(Particle.CLOUD, fx, 10, 0.25, 0.15, 0.25, 0.04);
+        player.getWorld().playSound(fx, Sound.ENTITY_BREEZE_JUMP, 0.85f, 1.3f);
+
+        ctx.onMobilityTrigger(player);
+        ctx.onConditionalProc(player, RoundsCard.PERK_WALL_JUMP);
+        ctx.sendProcToast(player, I18n.tr("rounds.proc.wall_jump").color(NamedTextColor.AQUA));
+        return true;
+    }
+
+    /** Handles {@code PERK_WALL_JUMP}, {@code BLD_ADRENALINE}, and {@code AIR_DOUBLE_JUMP}. */
     boolean onToggleFlight(Player p) {
         if (p == null || !ctx.isFighting(p)) return false;
         if (p.getGameMode() == GameMode.CREATIVE || p.getGameMode() == GameMode.SPECTATOR) {
             return false;
         }
         UUID id = p.getUniqueId();
-        int stacks = ctx.effectiveStacks(id, RoundsCard.AIR_DOUBLE_JUMP);
         RoundsFighterState state = ctx.state(id);
-        if (stacks <= 0
-                || ctx.hasCard(id, RoundsCard.PHY_HEAVY_CURSE)
-                || state == null
-                || state.airJumpsUsed >= stacks) {
+        if (state == null || ctx.hasCard(id, RoundsCard.PHY_HEAVY_CURSE)) {
             p.setFlying(false);
             p.setAllowFlight(false);
+            return false;
+        }
+
+        if (tryWallJump(p)) {
+            return true;
+        }
+
+        long nowMs = ctx.nowMs();
+        int stacks = ctx.effectiveStacks(id, RoundsCard.AIR_DOUBLE_JUMP);
+        if (nowMs <= state.secondWindJumpUntilMs) {
+            p.setFlying(false);
+            state.secondWindJumpUntilMs = 0L;
+            lastAirJumpMs.put(id, nowMs);
+            launchAirJump(p, id);
+            boolean keepFlight =
+                    (stacks > 0 && state.airJumpsUsed < stacks)
+                            || (ctx.hasCard(id, RoundsCard.PERK_WALL_JUMP)
+                                    && !state.wallJumpUsed
+                                    && ctx.arena().heightAboveGround(p.getLocation()) > 0.35);
+            if (!keepFlight) {
+                p.setAllowFlight(false);
+            }
+            ctx.onMobilityTrigger(p);
+            ctx.onConditionalProc(p, RoundsCard.BLD_ADRENALINE);
+            ctx.sendProcToast(p, I18n.tr("rounds.proc.second_wind").color(NamedTextColor.WHITE));
+            return true;
+        }
+
+        if (stacks <= 0 || state.airJumpsUsed >= stacks) {
+            p.setFlying(false);
+            boolean canWall =
+                    ctx.hasCard(id, RoundsCard.PERK_WALL_JUMP)
+                            && !state.wallJumpUsed
+                            && ctx.arena().heightAboveGround(p.getLocation()) > 0.35;
+            if (!canWall) {
+                p.setAllowFlight(false);
+            }
             return false;
         }
 
         p.setFlying(false);
         state.airJumpsUsed++;
         if (state.airJumpsUsed >= stacks) {
-            p.setAllowFlight(false);
+            boolean canWall =
+                    ctx.hasCard(id, RoundsCard.PERK_WALL_JUMP)
+                            && !state.wallJumpUsed
+                            && ctx.arena().heightAboveGround(p.getLocation()) > 0.35;
+            if (!canWall) {
+                p.setAllowFlight(false);
+            }
         }
-        lastAirJumpMs.put(id, ctx.nowMs());
+        lastAirJumpMs.put(id, nowMs);
+        launchAirJump(p, id);
+
+        ctx.onMobilityTrigger(p);
+        ctx.onConditionalProc(p, RoundsCard.AIR_DOUBLE_JUMP);
+        ctx.sendProcToast(p, I18n.tr("rounds.proc.double_jump").color(NamedTextColor.AQUA));
+        return true;
+    }
+
+    private void launchAirJump(Player p, UUID id) {
         Vector vel = p.getVelocity();
         Vector horiz = new Vector(vel.getX(), 0.0, vel.getZ());
         if (horiz.lengthSquared() < 0.04) {
@@ -405,11 +537,6 @@ final class RoundsAirbornePhysics {
         Location fx = p.getLocation().add(0.0, 0.1, 0.0);
         p.getWorld().spawnParticle(Particle.CLOUD, fx, 10, 0.25, 0.1, 0.25, 0.04);
         p.getWorld().playSound(fx, Sound.ENTITY_PHANTOM_FLAP, 0.8f, 1.3f);
-
-        ctx.onMobilityTrigger(p);
-        ctx.onConditionalProc(p, RoundsCard.AIR_DOUBLE_JUMP);
-        ctx.sendProcToast(p, I18n.tr("rounds.proc.double_jump").color(NamedTextColor.AQUA));
-        return true;
     }
 
     void onFallDamage(Player p) {
@@ -442,6 +569,10 @@ final class RoundsAirbornePhysics {
 
         for (Player enemy : ctx.aliveFighters()) {
             if (enemy.equals(p) || !enemy.getWorld().equals(world)) continue;
+            if (nowMs - state.maceLandSmashAtMs <= 400L
+                    && enemy.getUniqueId().equals(state.maceLandSmashTarget)) {
+                continue;
+            }
             if (enemy.getLocation().distanceSquared(center) > 4.5 * 4.5) continue;
             ctx.dealAbilityDamage(p, enemy, dmg, "explosion", false);
             if (ctx.isFighting(enemy)) {
@@ -464,16 +595,32 @@ final class RoundsAirbornePhysics {
      */
     void onProjectileShoot(Player shooter, Projectile proj, float bowForce, boolean isSideShot) {
         if (shooter == null || proj == null || !ctx.isFighting(shooter)) return;
+        if (isDerivedProjectile(proj)) return;
         UUID id = shooter.getUniqueId();
         RoundsFighterState state = ctx.state(id);
         if (state == null) return;
 
-        boolean sideShot =
-                isSideShot
-                        || proj.getPersistentDataContainer()
-                                .has(KEY_MULTISHOT_SIDE, PersistentDataType.BYTE);
+        boolean sideShot = isSideShot || isSideShot(proj);
         long nowMs = ctx.nowMs();
         double cdr = ctx.playerCdr(id);
+        RoundsCard firedWeapon = resolveFiredWeapon(shooter, proj);
+
+        if (!sideShot) {
+            var pdc = proj.getPersistentDataContainer();
+            if (firedWeapon != null && !pdc.has(KEY_PROJ_WEAPON, PersistentDataType.STRING)) {
+                pdc.set(KEY_PROJ_WEAPON, PersistentDataType.STRING, firedWeapon.id());
+            }
+            if (!pdc.has(KEY_ARROW_FORCE, PersistentDataType.FLOAT)) {
+                pdc.set(KEY_ARROW_FORCE, PersistentDataType.FLOAT, bowForce);
+            }
+            if (!pdc.has(KEY_PROJ_ORIGIN, PersistentDataType.STRING)) {
+                Location origin = shooter.getLocation();
+                pdc.set(
+                        KEY_PROJ_ORIGIN,
+                        PersistentDataType.STRING,
+                        origin.getX() + "," + origin.getY() + "," + origin.getZ());
+            }
+        }
 
         if (ctx.hasCard(id, RoundsCard.AIR_ACE) && ctx.isAirborne(shooter)) {
             proj.setVelocity(proj.getVelocity().multiply(1.20));
@@ -483,8 +630,10 @@ final class RoundsAirbornePhysics {
                 && bowForce >= RoundsBalance.MIN_BOW_FORCE
                 && ctx.hasCard(id, RoundsCard.PHY_MULTISHOT)
                 && state.isReady(RoundsCard.PHY_MULTISHOT, nowMs)
-                && isMultishotSupported(proj)) {
-            state.setCooldown(RoundsCard.PHY_MULTISHOT, nowMs, 1_500L, cdr, false);
+                && firedWeapon != null
+                && firedWeapon.supportsMultishot()
+                && !(proj instanceof Trident)) {
+            state.setCooldown(RoundsCard.PHY_MULTISHOT, nowMs, 2_000L, cdr, false);
             spawnSideShot(shooter, proj, Math.toRadians(10.0));
             spawnSideShot(shooter, proj, Math.toRadians(-10.0));
             ctx.onConditionalProc(shooter, RoundsCard.PHY_MULTISHOT);
@@ -492,10 +641,9 @@ final class RoundsAirbornePhysics {
 
         if (!sideShot
                 && bowForce >= RoundsBalance.MIN_BOW_FORCE
-                && !RoundsWeaponPack.isWebCocoon(proj)
-                && (proj instanceof Arrow
-                        || proj instanceof SpectralArrow
-                        || proj instanceof Snowball)
+                && firedWeapon != null
+                && firedWeapon.supportsRicochet()
+                && !(proj instanceof Trident)
                 && ctx.hasCard(id, RoundsCard.PHY_RICOCHET)) {
             proj.getPersistentDataContainer().set(KEY_RICOCHET_LEFT, PersistentDataType.INTEGER, 2);
         }
@@ -503,6 +651,9 @@ final class RoundsAirbornePhysics {
         if (!sideShot
                 && !shooter.isSneaking()
                 && bowForce >= RoundsBalance.MIN_BOW_FORCE
+                && firedWeapon != null
+                && firedWeapon.supportsRecoilFlight()
+                && !(proj instanceof Trident)
                 && ctx.hasCard(id, RoundsCard.AIR_RECOIL_FLIGHT)
                 && !ctx.hasCard(id, RoundsCard.PHY_HEAVY_CURSE)) {
             Vector recoil = shooter.getLocation().getDirection().normalize().multiply(-0.75);
@@ -527,23 +678,99 @@ final class RoundsAirbornePhysics {
     }
 
     /**
-     * Handles {@code PHY_RICOCHET} wall bounces; returns {@code true} if the projectile bounced.
+     * Handles {@code PERK_WOOL_PIERCE} (priority) and {@code PHY_RICOCHET} wall bounces; returns
+     * {@code true} if the projectile pierced wool or bounced (so {@code PERK_ENDER_SHOT} waits
+     * until final landing).
      */
-    boolean onProjectileBounce(ProjectileHitEvent event) {
-        if (event == null || event.getHitBlock() == null || event.getHitBlockFace() == null) {
+    boolean onProjectileHit(ProjectileHitEvent event) {
+        if (event == null || event.getHitBlock() == null) {
             return false;
         }
         Projectile proj = event.getEntity();
-        if (proj.getPersistentDataContainer().has(KEY_MULTISHOT_SIDE, PersistentDataType.BYTE)) {
+        if (isSideShot(proj)) {
+            return false;
+        }
+        if (!(proj.getShooter() instanceof Player shooter) || !ctx.isFighting(shooter)) {
+            return false;
+        }
+        UUID shooterId = shooter.getUniqueId();
+        RoundsFighterState shooterState = ctx.state(shooterId);
+        if (shooterState == null) return false;
+
+        RoundsCard weapon = resolveFiredWeapon(shooter, proj);
+        Block hitBlock = event.getHitBlock();
+        long nowMs = ctx.nowMs();
+
+        // Priority before PHY_RICOCHET: PERK_WOOL_PIERCE smashes 1 temporary wool block.
+        if (proj instanceof AbstractArrow srcArrow
+                && !(proj instanceof Trident)
+                && weapon != null
+                && weapon.supportsWoolPierce()
+                && ctx.hasCard(shooterId, RoundsCard.PERK_WOOL_PIERCE)
+                && shooterState.isReady(RoundsCard.PERK_WOOL_PIERCE, nowMs)) {
+            RoundsArena.PlacedWool wool = ctx.arena().placedWool(hitBlock);
+            if (wool != null) {
+                Vector vel = proj.getVelocity();
+                if (vel.lengthSquared() >= 1e-6) {
+                    shooterState.setCooldown(
+                            RoundsCard.PERK_WOOL_PIERCE,
+                            nowMs,
+                            4_000L,
+                            ctx.playerCdr(shooterId),
+                            false);
+                    ctx.arena().removeWool(wool.pos());
+                    Vector dir = vel.clone().normalize();
+                    Location spawnLoc = proj.getLocation().clone().add(dir.multiply(0.35));
+                    Projectile continuing =
+                            cloneProjectile(
+                                    proj,
+                                    spawnLoc,
+                                    vel,
+                                    shooter,
+                                    child -> {
+                                        var dstPdc = child.getPersistentDataContainer();
+                                        proj.getPersistentDataContainer().copyTo(dstPdc, true);
+                                        dstPdc.set(
+                                                KEY_DERIVED_PROJ,
+                                                PersistentDataType.BYTE,
+                                                (byte) 1);
+                                        dstPdc.set(
+                                                KEY_WOOL_PIERCED,
+                                                PersistentDataType.BYTE,
+                                                (byte) 1);
+                                    });
+                    if (continuing != null) {
+                        if (continuing instanceof AbstractArrow contArrow) {
+                            contArrow.setDamage(srcArrow.getDamage() * 0.75);
+                        }
+                        ctx.onProjectileCloned(proj, continuing, true);
+                        proj.getPersistentDataContainer().remove(KEY_ENDER_SHOT);
+                        ctx.trackEntity(continuing);
+                    }
+                    Location fxLoc = hitBlock.getLocation().add(0.5, 0.5, 0.5);
+                    hitBlock.getWorld().playSound(fxLoc, Sound.BLOCK_WOOL_BREAK, 0.9f, 1.3f);
+                    hitBlock.getWorld()
+                            .spawnParticle(Particle.CRIT, fxLoc, 8, 0.25, 0.25, 0.25, 0.05);
+                    proj.remove();
+                    ctx.onConditionalProc(shooter, RoundsCard.PERK_WOOL_PIERCE);
+                    return true;
+                }
+            }
+        }
+
+        if (event.getHitBlockFace() == null) {
+            return false;
+        }
+        if (weapon != null && !weapon.supportsRicochet()) {
+            return false;
+        }
+        if (proj instanceof Trident) {
             return false;
         }
         Integer left =
                 proj.getPersistentDataContainer()
                         .get(KEY_RICOCHET_LEFT, PersistentDataType.INTEGER);
         if (left == null || left <= 0) return false;
-        if (!(proj.getShooter() instanceof Player shooter) || !ctx.isFighting(shooter)) {
-            return false;
-        }
 
         Vector v = proj.getVelocity();
         if (v.lengthSquared() < 1e-6) return false;
@@ -557,17 +784,26 @@ final class RoundsAirbornePhysics {
         Vector reflected = v.clone().subtract(normal.clone().multiply(2.0 * dot));
         Location spawnLoc = proj.getLocation().clone().add(normal.clone().multiply(0.15));
 
-        Projectile bounced = cloneProjectile(proj, spawnLoc, reflected, shooter);
-        if (bounced == null) return false;
-
-        proj.getPersistentDataContainer().copyTo(bounced.getPersistentDataContainer(), true);
         int prevBounces =
                 proj.getPersistentDataContainer()
                         .getOrDefault(KEY_BOUNCES, PersistentDataType.INTEGER, 0);
-        bounced.getPersistentDataContainer()
-                .set(KEY_RICOCHET_LEFT, PersistentDataType.INTEGER, left - 1);
-        bounced.getPersistentDataContainer()
-                .set(KEY_BOUNCES, PersistentDataType.INTEGER, prevBounces + 1);
+        Projectile bounced =
+                cloneProjectile(
+                        proj,
+                        spawnLoc,
+                        reflected,
+                        shooter,
+                        child -> {
+                            var dstPdc = child.getPersistentDataContainer();
+                            proj.getPersistentDataContainer().copyTo(dstPdc, true);
+                            dstPdc.set(KEY_DERIVED_PROJ, PersistentDataType.BYTE, (byte) 1);
+                            dstPdc.set(KEY_RICOCHET_LEFT, PersistentDataType.INTEGER, left - 1);
+                            dstPdc.set(KEY_BOUNCES, PersistentDataType.INTEGER, prevBounces + 1);
+                        });
+        if (bounced == null) return false;
+
+        ctx.onProjectileCloned(proj, bounced, true);
+        proj.getPersistentDataContainer().remove(KEY_ENDER_SHOT);
         ctx.trackEntity(bounced);
 
         spawnLoc.getWorld().spawnParticle(Particle.CRIT, spawnLoc, 6, 0.1, 0.1, 0.1, 0.05);
@@ -577,30 +813,55 @@ final class RoundsAirbornePhysics {
         return true;
     }
 
+    /** Legacy alias kept compatible with existing {@code RoundsSession} call sites. */
+    boolean onProjectileBounce(ProjectileHitEvent event) {
+        return onProjectileHit(event);
+    }
+
     /** Applies airborne and physics hit modifiers to {@code hit}. */
     void onAttackModifiers(RoundsCombatContext.HitCalculation hit, Projectile projectile) {
         if (hit == null || hit.attacker == null || hit.victim == null) return;
         UUID attackerId = hit.attacker.getUniqueId();
         UUID victimId = hit.victim.getUniqueId();
         RoundsFighterState attackerState = ctx.state(attackerId);
+        RoundsFighterState victimState = ctx.state(victimId);
         long nowMs = ctx.nowMs();
         double cdr = ctx.playerCdr(attackerId);
+        boolean sideShot = projectile != null && isSideShot(projectile);
+        RoundsCard firedWeapon = projectile != null ? resolveWeapon(projectile) : null;
+
+        seenAttackModAtMs.put(attackerId, nowMs);
+        if (hit.melee
+                && !sideShot
+                && ctx.hasCard(attackerId, RoundsCard.PERK_THUNDER_SPIKE)
+                && victimState != null
+                && attackerId.equals(victimState.kbTagAttacker)
+                && nowMs - victimState.kbTagStartedMs <= 1_200L
+                && ctx.arena().heightAboveGround(hit.victim.getLocation()) > 0.4) {
+            thunderSpikeReadyTarget.put(attackerId, victimId);
+        } else {
+            thunderSpikeReadyTarget.remove(attackerId);
+        }
 
         int aceStacks = ctx.effectiveStacks(attackerId, RoundsCard.AIR_ACE);
-        if (aceStacks > 0 && ctx.isAirborne(hit.attacker)) {
+        if (aceStacks > 0 && !sideShot && ctx.isAirborne(hit.attacker)) {
             hit.multiplier += (aceStacks == 1 ? 0.15 : 0.25);
             ctx.onConditionalProc(hit.attacker, RoundsCard.AIR_ACE);
         }
 
-        if (ctx.hasCard(attackerId, RoundsCard.AIR_FLOOR_IS_LAVA) && ctx.isAirborne(hit.attacker)) {
+        if (!sideShot
+                && ctx.hasCard(attackerId, RoundsCard.AIR_FLOOR_IS_LAVA)
+                && ctx.isAirborne(hit.attacker)) {
             hit.multiplier += 0.20;
             ctx.onConditionalProc(hit.attacker, RoundsCard.AIR_FLOOR_IS_LAVA);
         }
 
-        if (ctx.hasCard(attackerId, RoundsCard.AIR_RECOIL_FLIGHT)
+        if (!sideShot
+                && ctx.hasCard(attackerId, RoundsCard.AIR_RECOIL_FLIGHT)
                 && hit.projectile
+                && (firedWeapon == null || firedWeapon.supportsRecoilFlight())
                 && ctx.isAirborne(hit.attacker)) {
-            hit.multiplier += 0.15;
+            hit.multiplier += 0.12;
         }
 
         if (ctx.hasCard(attackerId, RoundsCard.AIR_FLAK)
@@ -702,20 +963,15 @@ final class RoundsAirbornePhysics {
                             .color(NamedTextColor.AQUA));
         }
 
-        if (ctx.hasCard(attackerId, RoundsCard.PHY_PIERCE_SHOT)) {
-            hit.armorIgnoreFraction += 0.35;
-            hit.shieldBreak = true;
-        }
-
-        if (ctx.hasCard(attackerId, RoundsCard.PHY_BREAKER) && hit.victim.isBlocking()) {
-            hit.multiplier += 0.15;
+        if (!sideShot && ctx.hasCard(attackerId, RoundsCard.PHY_PIERCE_SHOT)) {
+            hit.armorIgnoreFraction = Math.max(hit.armorIgnoreFraction, 0.25);
         }
 
         if (hit.melee && ctx.hasCard(attackerId, RoundsCard.PHY_HEAVY_CURSE)) {
             hit.knockbackMultiplier *= 1.35;
         }
 
-        if (ctx.hasCard(victimId, RoundsCard.PHY_TINY_BUG)) {
+        if (!sideShot && ctx.hasCard(victimId, RoundsCard.PHY_TINY_BUG)) {
             hit.knockbackMultiplier *= 1.15;
         }
 
@@ -725,12 +981,7 @@ final class RoundsAirbornePhysics {
                             .getPersistentDataContainer()
                             .getOrDefault(KEY_BOUNCES, PersistentDataType.INTEGER, 0);
             if (bounces > 0) {
-                hit.multiplier += bounces * 0.20;
-            }
-            if (projectile
-                    .getPersistentDataContainer()
-                    .has(KEY_MULTISHOT_SIDE, PersistentDataType.BYTE)) {
-                hit.multiplier *= 0.55;
+                hit.multiplier += bounces * 0.15;
             }
         }
     }
@@ -738,6 +989,17 @@ final class RoundsAirbornePhysics {
     /** Handles {@code AIR_UPPERCUT} and {@code PHY_MAGNET_PULL} after a hit lands. */
     void onPostHit(
             Player attacker, Player victim, boolean melee, boolean isCrit, boolean isExplosion) {
+        onPostHit(attacker, victim, melee, isCrit, isExplosion, false);
+    }
+
+    void onPostHit(
+            Player attacker,
+            Player victim,
+            boolean melee,
+            boolean isCrit,
+            boolean isExplosion,
+            boolean sideShot) {
+        if (sideShot) return;
         if (attacker == null
                 || victim == null
                 || !ctx.isFighting(attacker)
@@ -750,6 +1012,26 @@ final class RoundsAirbornePhysics {
 
         long nowMs = ctx.nowMs();
         double cdr = ctx.playerCdr(attackerId);
+
+        if (melee
+                && !ctx.inProcDamage()
+                && ctx.hasCard(attackerId, RoundsCard.PERK_THUNDER_SPIKE)
+                && attackerState.isReady(RoundsCard.PERK_THUNDER_SPIKE, nowMs)) {
+            RoundsFighterState victimState = ctx.state(victim.getUniqueId());
+            UUID readyTarget = thunderSpikeReadyTarget.remove(attackerId);
+            boolean hadModPass = nowMs - seenAttackModAtMs.getOrDefault(attackerId, 0L) <= 200L;
+            boolean kbEligible =
+                    hadModPass
+                            ? victim.getUniqueId().equals(readyTarget)
+                            : (victimState != null
+                                    && attackerId.equals(victimState.kbTagAttacker)
+                                    && nowMs - victimState.kbTagStartedMs <= 1_200L);
+            if (kbEligible && ctx.arena().heightAboveGround(victim.getLocation()) > 0.4) {
+                triggerThunderSpike(attacker, attackerState, victim, nowMs, cdr);
+            }
+        } else {
+            thunderSpikeReadyTarget.remove(attackerId);
+        }
 
         int uppercutStacks = ctx.effectiveStacks(attackerId, RoundsCard.AIR_UPPERCUT);
         if (melee && uppercutStacks > 0 && attackerState.isReady(RoundsCard.AIR_UPPERCUT, nowMs)) {
@@ -772,28 +1054,10 @@ final class RoundsAirbornePhysics {
             ctx.onConditionalProc(attacker, RoundsCard.AIR_UPPERCUT);
         }
 
-        if ((isCrit || isExplosion)
+        if (((isCrit && melee) || isExplosion)
                 && ctx.hasCard(attackerId, RoundsCard.PHY_MAGNET_PULL)
                 && attackerState.isReady(RoundsCard.PHY_MAGNET_PULL, nowMs)) {
-            Location center = victim.getLocation();
-            World world = center.getWorld();
-            boolean pulled = pullEnemiesToward(attacker, victim, center, world);
-            if (!pulled && world != null && victim.getWorld().equals(attacker.getWorld())) {
-                Vector pull =
-                        attacker.getLocation()
-                                .toVector()
-                                .subtract(victim.getLocation().toVector())
-                                .setY(0.0);
-                if (pull.lengthSquared() > 1e-6) {
-                    pull.normalize().multiply(0.55);
-                }
-                pull.setY(0.15);
-                victim.setVelocity(pull);
-                pulled = true;
-            }
-            if (pulled) {
-                finishMagnetPull(attacker, attackerState, center, world, nowMs, cdr);
-            }
+            scheduleMagnetPull(attacker, attackerState, victim.getLocation(), nowMs, cdr);
         }
     }
 
@@ -814,23 +1078,89 @@ final class RoundsAirbornePhysics {
         if (!attackerState.isReady(RoundsCard.PHY_MAGNET_PULL, nowMs)) {
             return;
         }
-        World world = center.getWorld();
-        if (pullEnemiesToward(attacker, null, center, world)) {
-            finishMagnetPull(
-                    attacker, attackerState, center, world, nowMs, ctx.playerCdr(attackerId));
-        }
+        scheduleMagnetPull(attacker, attackerState, center, nowMs, ctx.playerCdr(attackerId));
     }
 
-    private boolean pullEnemiesToward(
-            Player attacker, Player exclude, Location center, World world) {
+    private void scheduleMagnetPull(
+            Player attacker,
+            RoundsFighterState attackerState,
+            Location center,
+            long nowMs,
+            double cdr) {
+        if (center == null || center.getWorld() == null) return;
+        Location vortexCenter = center.clone();
+        World world = vortexCenter.getWorld();
+        attackerState.setCooldown(RoundsCard.PHY_MAGNET_PULL, nowMs, 5_000L, cdr, false);
+        spawnTelegraphCircle(world, vortexCenter, 4.0);
+        world.playSound(vortexCenter, Sound.BLOCK_BEACON_AMBIENT, 0.8f, 1.6f);
+
+        if (ctx.plugin() == null) return;
+        BukkitTask midTask =
+                Bukkit.getScheduler()
+                        .runTaskLater(
+                                ctx.plugin(),
+                                () -> {
+                                    if (ctx.isFighting(attacker)) {
+                                        spawnTelegraphCircle(world, vortexCenter, 2.2);
+                                    }
+                                },
+                                4L);
+        ctx.trackTask(midTask);
+
+        BukkitTask pullTask =
+                Bukkit.getScheduler()
+                        .runTaskLater(
+                                ctx.plugin(),
+                                () -> {
+                                    if (!ctx.isFighting(attacker)) return;
+                                    long pullNow = ctx.nowMs();
+                                    boolean pulled =
+                                            pullEnemiesToward(
+                                                    attacker, vortexCenter, world, pullNow);
+                                    world.spawnParticle(
+                                            Particle.PORTAL,
+                                            vortexCenter.clone().add(0.0, 1.0, 0.0),
+                                            16,
+                                            0.8,
+                                            0.5,
+                                            0.8,
+                                            0.1);
+                                    world.playSound(
+                                            vortexCenter,
+                                            Sound.BLOCK_BEACON_DEACTIVATE,
+                                            0.8f,
+                                            1.5f);
+                                    if (pulled) {
+                                        ctx.onConditionalProc(attacker, RoundsCard.PHY_MAGNET_PULL);
+                                        ctx.sendProcToast(
+                                                attacker,
+                                                I18n.tr(
+                                                                "rounds.proc.generic",
+                                                                RoundsCard.PHY_MAGNET_PULL.title())
+                                                        .color(NamedTextColor.LIGHT_PURPLE));
+                                    }
+                                },
+                                8L);
+        ctx.trackTask(pullTask);
+    }
+
+    private boolean pullEnemiesToward(Player attacker, Location center, World world, long nowMs) {
         if (world == null) return false;
         boolean pulled = false;
+        Location centerEye = center.clone().add(0.0, 0.9, 0.0);
         for (Player other : ctx.aliveFighters()) {
-            if (other.equals(attacker) || other.equals(exclude)) continue;
+            if (other.equals(attacker)) continue;
             if (!other.getWorld().equals(world)) continue;
             double distSq = other.getLocation().distanceSquared(center);
-            if (distSq > 36.0 || distSq < 0.25) continue;
+            if (distSq > 16.0 || distSq < 0.25) continue;
 
+            RoundsFighterState enemyState = ctx.state(other.getUniqueId());
+            if (enemyState != null && !enemyState.canControl(nowMs)) continue;
+            if (!hasLineOfSight(world, centerEye, other.getEyeLocation())) continue;
+
+            if (enemyState != null) {
+                enemyState.markControlled(nowMs);
+            }
             Vector pull = center.toVector().subtract(other.getLocation().toVector()).setY(0.0);
             if (pull.lengthSquared() > 1e-6) {
                 pull.normalize().multiply(0.65);
@@ -842,22 +1172,103 @@ final class RoundsAirbornePhysics {
         return pulled;
     }
 
-    private void finishMagnetPull(
+    private static void spawnTelegraphCircle(World world, Location center, double radius) {
+        if (world == null) return;
+        int points = 16;
+        for (int i = 0; i < points; i++) {
+            double angle = (Math.PI * 2.0 * i) / points;
+            double x = center.getX() + Math.cos(angle) * radius;
+            double z = center.getZ() + Math.sin(angle) * radius;
+            world.spawnParticle(Particle.PORTAL, x, center.getY() + 0.3, z, 1, 0.0, 0.0, 0.0, 0.02);
+        }
+    }
+
+    private static boolean hasLineOfSight(World world, Location from, Location to) {
+        if (world == null || !world.equals(to.getWorld())) return false;
+        Vector dir = to.toVector().subtract(from.toVector());
+        double dist = dir.length();
+        if (dist < 1e-4) return true;
+        return world.rayTraceBlocks(from, dir.normalize(), dist, FluidCollisionMode.NEVER, true)
+                == null;
+    }
+
+    private void triggerThunderSpike(
             Player attacker,
             RoundsFighterState attackerState,
-            Location center,
-            World world,
+            Player victim,
             long nowMs,
             double cdr) {
-        attackerState.setCooldown(RoundsCard.PHY_MAGNET_PULL, nowMs, 3_000L, cdr, false);
-        world.spawnParticle(
-                Particle.PORTAL, center.clone().add(0.0, 1.0, 0.0), 16, 0.8, 0.5, 0.8, 0.1);
-        world.playSound(center, Sound.BLOCK_BEACON_DEACTIVATE, 0.8f, 1.5f);
-        ctx.onConditionalProc(attacker, RoundsCard.PHY_MAGNET_PULL);
-        ctx.sendProcToast(
-                attacker,
-                I18n.tr("rounds.proc.generic", RoundsCard.PHY_MAGNET_PULL.title())
-                        .color(NamedTextColor.LIGHT_PURPLE));
+        attackerState.setCooldown(RoundsCard.PERK_THUNDER_SPIKE, nowMs, 5_000L, cdr, false);
+        Vector vel = victim.getVelocity();
+        vel.setY(-1.25);
+        victim.setVelocity(vel);
+
+        if (ctx.plugin() == null) return;
+        final int[] ticks = {0};
+        final BukkitTask[] handle = new BukkitTask[1];
+        handle[0] =
+                Bukkit.getScheduler()
+                        .runTaskTimer(
+                                ctx.plugin(),
+                                () -> {
+                                    ticks[0] += 2;
+                                    if (!ctx.isFighting(attacker) || !ctx.isFighting(victim)) {
+                                        if (handle[0] != null) handle[0].cancel();
+                                        return;
+                                    }
+                                    boolean landed =
+                                            ctx.arena().heightAboveGround(victim.getLocation())
+                                                    <= 0.35;
+                                    if (!landed && ticks[0] < 6) {
+                                        return;
+                                    }
+                                    if (handle[0] != null) handle[0].cancel();
+
+                                    Location impact = victim.getLocation().clone();
+                                    World world = impact.getWorld();
+                                    if (world == null) return;
+                                    world.spawnParticle(
+                                            Particle.CLOUD,
+                                            impact.clone().add(0.0, 0.2, 0.0),
+                                            16,
+                                            1.0,
+                                            0.15,
+                                            1.0,
+                                            0.06);
+                                    world.spawnParticle(
+                                            Particle.ELECTRIC_SPARK,
+                                            impact.clone().add(0.0, 0.5, 0.0),
+                                            18,
+                                            1.0,
+                                            0.4,
+                                            1.0,
+                                            0.08);
+                                    world.playSound(
+                                            impact,
+                                            Sound.ENTITY_LIGHTNING_BOLT_THUNDER,
+                                            0.8f,
+                                            1.4f);
+
+                                    for (Player enemy : ctx.aliveFighters()) {
+                                        if (enemy.equals(attacker)
+                                                || !enemy.getWorld().equals(world)) {
+                                            continue;
+                                        }
+                                        if (enemy.getLocation().distanceSquared(impact)
+                                                <= 2.5 * 2.5) {
+                                            ctx.dealAbilityDamage(
+                                                    attacker, enemy, 3.0, "lightning", false);
+                                        }
+                                    }
+                                    ctx.onConditionalProc(attacker, RoundsCard.PERK_THUNDER_SPIKE);
+                                    ctx.sendProcToast(
+                                            attacker,
+                                            I18n.tr("rounds.proc.thunder_spike")
+                                                    .color(NamedTextColor.YELLOW));
+                                },
+                                2L,
+                                2L);
+        ctx.trackTask(handle[0]);
     }
 
     /** Handles {@code AIR_UPDRAFT} when an airborne victim takes damage. */
@@ -972,10 +1383,10 @@ final class RoundsAirbornePhysics {
                 ctx.playerCdr(attacker.getUniqueId()),
                 false);
 
-        ctx.dealAbilityDamage(attacker, victim, 4.5, "physical", false);
+        ctx.dealAbilityDamage(attacker, victim, 4.0, "physical", false);
         if (ctx.isFighting(victim)) {
             ctx.applyControl(
-                    victim, new PotionEffect(PotionEffectType.SLOWNESS, 24, 2, false, true));
+                    victim, new PotionEffect(PotionEffectType.SLOWNESS, 24, 1, false, true));
         }
         Location loc = victim.getLocation();
         victim.getWorld().playSound(loc, Sound.BLOCK_ANVIL_LAND, 0.9f, 1.0f);
@@ -1045,44 +1456,62 @@ final class RoundsAirbornePhysics {
 
     private void tickCoverBreaker(
             Player p, UUID id, RoundsFighterState state, RoundsArena arena, long nowMs) {
-        if (!p.isSprinting() || !ctx.hasCard(id, RoundsCard.PHY_BREAKER)) return;
-
-        Vector flatDir = p.getLocation().getDirection().setY(0.0);
-        if (flatDir.lengthSquared() < 1e-6) return;
-        flatDir.normalize();
+        if (!ctx.hasCard(id, RoundsCard.PHY_BREAKER)) return;
 
         boolean broke = false;
         Location base = p.getLocation();
-        double[] forwardSteps = {0.75, 1.2};
-        double[] heights = {0.2, 1.2};
+        World world = base.getWorld();
+        if (world == null) return;
 
-        for (double step : forwardSteps) {
-            for (double dy : heights) {
-                Block block =
-                        base.clone()
-                                .add(flatDir.getX() * step, dy, flatDir.getZ() * step)
-                                .getBlock();
-                RoundsArena.PlacedWool wool = arena.placedWool(block);
-                boolean enemyWool =
-                        wool != null && wool.owner() != null && !wool.owner().equals(id);
-                if (enemyWool) {
-                    arena.removeWool(wool.pos());
-                    block.getWorld()
-                            .playSound(
-                                    block.getLocation().add(0.5, 0.5, 0.5),
-                                    Sound.BLOCK_WOOL_BREAK,
-                                    0.8f,
-                                    1.1f);
-                    broke = true;
-                } else if (block.getType() == Material.COBWEB) {
-                    block.setType(Material.AIR, false);
-                    block.getWorld()
-                            .playSound(
-                                    block.getLocation().add(0.5, 0.5, 0.5),
-                                    Sound.BLOCK_WOOL_BREAK,
-                                    0.8f,
-                                    0.9f);
-                    broke = true;
+        // Defuse enemy armed mines on contact / before they explode.
+        Location waist = base.clone().add(0.0, 0.5, 0.0);
+        for (RoundsArena.PlacedWool wool : arena.allPlacedWool()) {
+            if (!wool.armedMine() || wool.owner() == null || wool.owner().equals(id)) continue;
+            Location center =
+                    new Location(
+                            world,
+                            wool.pos().x() + 0.5,
+                            wool.pos().y() + 0.5,
+                            wool.pos().z() + 0.5);
+            double minDistSq =
+                    Math.min(base.distanceSquared(center), waist.distanceSquared(center));
+            if (minDistSq <= 2.1 * 2.1) {
+                arena.removeWool(wool.pos());
+                world.playSound(center, Sound.BLOCK_WOOL_BREAK, 0.8f, 1.1f);
+                world.playSound(center, Sound.BLOCK_FIRE_EXTINGUISH, 0.6f, 1.4f);
+                world.spawnParticle(Particle.SMOKE, center, 6, 0.2, 0.2, 0.2, 0.02);
+                broke = true;
+            }
+        }
+
+        // Break enemy placed wool and cobwebs intersecting player's feet/body even when not
+        // sprinting.
+        double[] bodyOffsets = {-0.4, 0.0, 0.4};
+        double[] heights = {0.1, 0.9, 1.5};
+        for (double ox : bodyOffsets) {
+            for (double oz : bodyOffsets) {
+                for (double dy : heights) {
+                    Block block = base.clone().add(ox, dy, oz).getBlock();
+                    if (tryBreakCoverBlock(id, arena, block)) {
+                        broke = true;
+                    }
+                }
+            }
+        }
+
+        Vector flatDir = base.getDirection().setY(0.0);
+        if (flatDir.lengthSquared() >= 1e-6) {
+            flatDir.normalize();
+            double[] forwardSteps = {0.75, 1.2};
+            for (double step : forwardSteps) {
+                for (double dy : new double[] {0.2, 1.2}) {
+                    Block block =
+                            base.clone()
+                                    .add(flatDir.getX() * step, dy, flatDir.getZ() * step)
+                                    .getBlock();
+                    if (tryBreakCoverBlock(id, arena, block)) {
+                        broke = true;
+                    }
                 }
             }
         }
@@ -1090,13 +1519,250 @@ final class RoundsAirbornePhysics {
         if (broke && state.isReady(RoundsCard.PHY_BREAKER, nowMs)) {
             state.setCooldown(RoundsCard.PHY_BREAKER, nowMs, 3_000L, ctx.playerCdr(id), false);
             p.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 30, 1, false, true));
-            ctx.grantAbsorption(p, 1.5, 60);
             ctx.onConditionalProc(p, RoundsCard.PHY_BREAKER);
             ctx.sendProcToast(
                     p,
                     I18n.tr("rounds.proc.generic", RoundsCard.PHY_BREAKER.title())
                             .color(NamedTextColor.YELLOW));
         }
+    }
+
+    private static boolean tryBreakCoverBlock(UUID playerId, RoundsArena arena, Block block) {
+        RoundsArena.PlacedWool wool = arena.placedWool(block);
+        boolean enemyWool = wool != null && wool.owner() != null && !wool.owner().equals(playerId);
+        if (enemyWool) {
+            arena.removeWool(wool.pos());
+            block.getWorld()
+                    .playSound(
+                            block.getLocation().add(0.5, 0.5, 0.5),
+                            Sound.BLOCK_WOOL_BREAK,
+                            0.8f,
+                            1.1f);
+            return true;
+        }
+        if (block.getType() == Material.COBWEB) {
+            block.setType(Material.AIR, false);
+            block.getWorld()
+                    .playSound(
+                            block.getLocation().add(0.5, 0.5, 0.5),
+                            Sound.BLOCK_WOOL_BREAK,
+                            0.8f,
+                            0.9f);
+            return true;
+        }
+        return false;
+    }
+
+    /** Records active {@code PERK_FLAME_DASH} spots on non-ground mobility triggers. */
+    void onMobilityTrigger(Player player) {
+        if (player == null || !ctx.isFighting(player)) return;
+        UUID id = player.getUniqueId();
+        if (!ctx.hasCard(id, RoundsCard.PERK_FLAME_DASH)) return;
+        recordFlameSpot(id, player.getLocation(), ctx.nowMs());
+    }
+
+    /** Records start and end {@code PERK_FLAME_DASH} spots for blink/teleport mobility. */
+    void onMobilityTrigger(Player player, Location from, Location to) {
+        if (player == null || !ctx.isFighting(player)) return;
+        UUID id = player.getUniqueId();
+        if (!ctx.hasCard(id, RoundsCard.PERK_FLAME_DASH)) return;
+        long nowMs = ctx.nowMs();
+        if (from != null) recordFlameSpot(id, from, nowMs);
+        if (to != null) recordFlameSpot(id, to, nowMs);
+    }
+
+    private void recordFlameSpot(UUID ownerId, Location loc, long nowMs) {
+        if (loc == null || loc.getWorld() == null) return;
+        Deque<FlameSpot> spots = flameTrails.computeIfAbsent(ownerId, unused -> new ArrayDeque<>());
+        while (!spots.isEmpty() && nowMs >= spots.peekFirst().expiresAtMs()) {
+            spots.removeFirst();
+        }
+        FlameSpot last = spots.peekLast();
+        if (last != null
+                && last.loc().getWorld() != null
+                && last.loc().getWorld().equals(loc.getWorld())
+                && last.loc().distanceSquared(loc) < 0.09
+                && (last.expiresAtMs() - nowMs) > FLAME_TRAIL_LIFETIME_MS - 100L) {
+            return;
+        }
+        while (spots.size() >= FLAME_TRAIL_MAX_SPOTS) {
+            spots.removeFirst();
+        }
+        spots.addLast(new FlameSpot(loc.clone(), nowMs + FLAME_TRAIL_LIFETIME_MS));
+    }
+
+    private void tickFlameTrail(Player owner, UUID ownerId, RoundsFighterState state, long nowMs) {
+        Deque<FlameSpot> spots = flameTrails.get(ownerId);
+        if (spots == null || spots.isEmpty()) return;
+        while (!spots.isEmpty() && nowMs >= spots.peekFirst().expiresAtMs()) {
+            spots.removeFirst();
+        }
+        if (spots.isEmpty()) {
+            flameTrails.remove(ownerId);
+            return;
+        }
+        long prevTick = lastFlameTickMs.getOrDefault(ownerId, 0L);
+        if (nowMs - prevTick < FLAME_TRAIL_TICK_MS && nowMs >= prevTick) {
+            return;
+        }
+        lastFlameTickMs.put(ownerId, nowMs);
+
+        for (FlameSpot spot : spots) {
+            Location at = spot.loc();
+            World w = at.getWorld();
+            if (w == null) continue;
+            w.spawnParticle(
+                    Particle.FLAME, at.clone().add(0.0, 0.25, 0.0), 4, 0.25, 0.1, 0.25, 0.01);
+            for (Player enemy : ctx.aliveFighters()) {
+                if (enemy.equals(owner) || !enemy.getWorld().equals(w)) continue;
+                Location eFeet = enemy.getLocation();
+                Location eMid = eFeet.clone().add(0.0, 0.5, 0.0);
+                double distSq = Math.min(eFeet.distanceSquared(at), eMid.distanceSquared(at));
+                if (distSq > FLAME_TRAIL_RADIUS_SQ) continue;
+
+                UUID enemyId = enemy.getUniqueId();
+                long nextAllowed = state.igniteCooldownByTarget.getOrDefault(enemyId, 0L);
+                if (nowMs < nextAllowed) continue;
+                state.igniteCooldownByTarget.put(enemyId, nowMs + 3_000L);
+
+                int burnTicks = RoundsElementalStance.adjustBurnTicks(ctx, enemy, 40, nowMs);
+                enemy.setFireTicks(Math.max(enemy.getFireTicks(), burnTicks));
+                ctx.onConditionalProc(owner, RoundsCard.PERK_FLAME_DASH);
+            }
+        }
+    }
+
+    private static Vector wallJumpAwayVector(Location loc) {
+        World world = loc.getWorld();
+        if (world == null) return null;
+        double[][] cardinal = {{1.0, 0.0}, {-1.0, 0.0}, {0.0, 1.0}, {0.0, -1.0}};
+        double[] dists = {0.45, 0.72, 0.90};
+        double[] heights = {0.2, 1.1};
+        Vector away = new Vector();
+        boolean found = false;
+        for (double[] dir : cardinal) {
+            boolean hit = false;
+            for (double d : dists) {
+                int bx = Location.locToBlock(loc.getX() + dir[0] * d);
+                int bz = Location.locToBlock(loc.getZ() + dir[1] * d);
+                for (double dy : heights) {
+                    int by = Location.locToBlock(loc.getY() + dy);
+                    if (world.getBlockAt(bx, by, bz).isSolid()) {
+                        hit = true;
+                        break;
+                    }
+                }
+                if (hit) break;
+            }
+            if (hit) {
+                found = true;
+                away.add(new Vector(-dir[0], 0.0, -dir[1]));
+            }
+        }
+        if (!found) return null;
+        if (away.lengthSquared() < 1e-6) {
+            Vector back = loc.getDirection().setY(0.0).multiply(-1.0);
+            return back.lengthSquared() >= 1e-6 ? back : new Vector(1.0, 0.0, 0.0);
+        }
+        return away;
+    }
+
+    static boolean isSideShot(Projectile proj) {
+        return proj != null
+                && proj.getPersistentDataContainer()
+                        .has(KEY_MULTISHOT_SIDE, PersistentDataType.BYTE);
+    }
+
+    static boolean isWoolPierced(Projectile proj) {
+        return proj != null
+                && proj.getPersistentDataContainer().has(KEY_WOOL_PIERCED, PersistentDataType.BYTE);
+    }
+
+    static boolean isEnderShot(Projectile proj) {
+        return proj != null
+                && proj.getPersistentDataContainer().has(KEY_ENDER_SHOT, PersistentDataType.BYTE);
+    }
+
+    static boolean isDerivedProjectile(Projectile proj) {
+        return proj != null
+                && proj.getPersistentDataContainer().has(KEY_DERIVED_PROJ, PersistentDataType.BYTE);
+    }
+
+    static RoundsCard resolveWeapon(Projectile proj) {
+        if (proj == null) return null;
+        var pdc = proj.getPersistentDataContainer();
+        String cardId = pdc.get(KEY_PROJ_WEAPON, PersistentDataType.STRING);
+        if (cardId != null) {
+            RoundsCard card = RoundsCard.byId(cardId);
+            if (card != null) return card;
+        }
+        String tag = pdc.get(KEY_WEAPON_PROJ_TAG, PersistentDataType.STRING);
+        if (tag != null) {
+            return switch (tag) {
+                case "flame_arrow" -> RoundsCard.W_FLAME_BOW;
+                case "rail_arrow" -> RoundsCard.W_RAIL_CROSSBOW;
+                case "cryo_orb" -> RoundsCard.W_FROST_ORBS;
+                case "harpoon" -> RoundsCard.W_HARPOON;
+                case "web_cocoon" -> RoundsCard.W_SPIDER_COCOON;
+                case "void_pearl" -> RoundsCard.W_VOID_PEARLS;
+                default -> null;
+            };
+        }
+        if (proj instanceof Trident) {
+            return RoundsCard.W_HARPOON;
+        }
+        return null;
+    }
+
+    static Location resolveOrigin(Projectile proj) {
+        if (proj == null || proj.getWorld() == null) return null;
+        String raw =
+                proj.getPersistentDataContainer().get(KEY_PROJ_ORIGIN, PersistentDataType.STRING);
+        if (raw == null) return null;
+        String[] parts = raw.split(",");
+        if (parts.length < 3) return null;
+        try {
+            return new Location(
+                    proj.getWorld(),
+                    Double.parseDouble(parts[0]),
+                    Double.parseDouble(parts[1]),
+                    Double.parseDouble(parts[2]));
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    static float resolveForce(Projectile proj, float fallback) {
+        if (proj == null) return fallback;
+        Float recorded =
+                proj.getPersistentDataContainer().get(KEY_ARROW_FORCE, PersistentDataType.FLOAT);
+        return recorded != null ? recorded : fallback;
+    }
+
+    private static RoundsCard resolveFiredWeapon(Player shooter, Projectile proj) {
+        RoundsCard resolved = resolveWeapon(proj);
+        if (resolved != null) return resolved;
+        if (shooter == null || proj instanceof Trident) return null;
+        if (proj instanceof AbstractArrow) {
+            RoundsCard main = cardFromItem(shooter.getInventory().getItemInMainHand());
+            if (main == RoundsCard.W_RAIL_CROSSBOW || main == RoundsCard.W_FLAME_BOW) {
+                return main;
+            }
+            RoundsCard off = cardFromItem(shooter.getInventory().getItemInOffHand());
+            if (off == RoundsCard.W_RAIL_CROSSBOW || off == RoundsCard.W_FLAME_BOW) {
+                return off;
+            }
+        }
+        return null;
+    }
+
+    private static RoundsCard cardFromItem(ItemStack item) {
+        if (item == null || item.getType().isAir() || !item.hasItemMeta()) return null;
+        String id =
+                item.getItemMeta()
+                        .getPersistentDataContainer()
+                        .get(RoundsWeaponPack.CARD_KEY, PersistentDataType.STRING);
+        return RoundsCard.byId(id);
     }
 
     private static boolean isTouchingSolidWall(Location loc) {
@@ -1115,25 +1781,35 @@ final class RoundsAirbornePhysics {
         return false;
     }
 
-    private static boolean isMultishotSupported(Projectile proj) {
-        return !RoundsWeaponPack.isWebCocoon(proj)
-                && (proj instanceof AbstractArrow || proj instanceof Snowball);
-    }
-
     private void spawnSideShot(Player shooter, Projectile original, double yawRadians) {
         Vector rotated = original.getVelocity().clone().rotateAroundY(yawRadians);
-        Projectile side = cloneProjectile(original, original.getLocation(), rotated, shooter);
+        Projectile side =
+                cloneProjectile(
+                        original,
+                        original.getLocation(),
+                        rotated,
+                        shooter,
+                        child -> {
+                            var dstPdc = child.getPersistentDataContainer();
+                            original.getPersistentDataContainer().copyTo(dstPdc, true);
+                            dstPdc.remove(KEY_RICOCHET_LEFT);
+                            dstPdc.remove(KEY_BOUNCES);
+                            dstPdc.remove(KEY_ENDER_SHOT);
+                            dstPdc.remove(KEY_WOOL_PIERCED);
+                            dstPdc.set(KEY_DERIVED_PROJ, PersistentDataType.BYTE, (byte) 1);
+                            dstPdc.set(KEY_MULTISHOT_SIDE, PersistentDataType.BYTE, (byte) 1);
+                        });
         if (side == null) return;
-        original.getPersistentDataContainer().copyTo(side.getPersistentDataContainer(), true);
-        side.getPersistentDataContainer().remove(KEY_RICOCHET_LEFT);
-        side.getPersistentDataContainer().remove(KEY_BOUNCES);
-        side.getPersistentDataContainer()
-                .set(KEY_MULTISHOT_SIDE, PersistentDataType.BYTE, (byte) 1);
+        ctx.onProjectileCloned(original, side, false);
         ctx.trackEntity(side);
     }
 
     private static Projectile cloneProjectile(
-            Projectile source, Location loc, Vector velocity, Player shooter) {
+            Projectile source,
+            Location loc,
+            Vector velocity,
+            Player shooter,
+            java.util.function.Consumer<Projectile> preAddCustomizer) {
         World world = loc.getWorld();
         if (world == null) return null;
 
@@ -1143,17 +1819,28 @@ final class RoundsAirbornePhysics {
                     world.spawn(
                             loc,
                             SpectralArrow.class,
-                            a -> copyArrowProps(srcArrow, a, velocity, shooter));
+                            a -> {
+                                copyArrowProps(srcArrow, a, velocity, shooter);
+                                if (preAddCustomizer != null) preAddCustomizer.accept(a);
+                            });
         } else if (source instanceof Trident srcTrident) {
             spawned =
                     world.spawn(
                             loc,
                             Trident.class,
-                            a -> copyArrowProps(srcTrident, a, velocity, shooter));
+                            a -> {
+                                copyArrowProps(srcTrident, a, velocity, shooter);
+                                if (preAddCustomizer != null) preAddCustomizer.accept(a);
+                            });
         } else if (source instanceof Arrow srcArrow) {
             spawned =
                     world.spawn(
-                            loc, Arrow.class, a -> copyArrowProps(srcArrow, a, velocity, shooter));
+                            loc,
+                            Arrow.class,
+                            a -> {
+                                copyArrowProps(srcArrow, a, velocity, shooter);
+                                if (preAddCustomizer != null) preAddCustomizer.accept(a);
+                            });
         } else if (source instanceof Snowball srcSnowball) {
             spawned =
                     world.spawn(
@@ -1165,6 +1852,7 @@ final class RoundsAirbornePhysics {
                                 s.setFireTicks(srcSnowball.getFireTicks());
                                 s.setItem(srcSnowball.getItem());
                                 s.setPersistent(false);
+                                if (preAddCustomizer != null) preAddCustomizer.accept(s);
                             });
         } else {
             return null;

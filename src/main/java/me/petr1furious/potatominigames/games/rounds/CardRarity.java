@@ -7,11 +7,11 @@ import net.kyori.adventure.text.format.NamedTextColor;
 
 /** Rarity tiers with base, underdog catch-up and chaos draw weights. */
 enum CardRarity {
-    COMMON("common", NamedTextColor.WHITE, 46, 38, 30),
-    RARE("rare", NamedTextColor.AQUA, 30, 32, 30),
-    EPIC("epic", NamedTextColor.LIGHT_PURPLE, 14, 17, 22),
-    LEGENDARY("legendary", NamedTextColor.GOLD, 5, 7, 10),
-    CURSED("cursed", NamedTextColor.RED, 5, 6, 8);
+    COMMON("common", NamedTextColor.WHITE, 42, 36, 28),
+    RARE("rare", NamedTextColor.AQUA, 32, 33, 30),
+    EPIC("epic", NamedTextColor.LIGHT_PURPLE, 15, 18, 22),
+    LEGENDARY("legendary", NamedTextColor.GOLD, 6, 8, 12),
+    CURSED("cursed", NamedTextColor.RED, 5, 5, 8);
 
     final String id;
     final NamedTextColor color;

@@ -1,6 +1,7 @@
 package me.petr1furious.potatominigames.games.rounds;
 
 import org.bukkit.Location;
+import org.bukkit.scheduler.BukkitTask;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -26,15 +27,21 @@ final class RoundsFighterState {
 
     final Map<UUID, Deque<RoundsBalance.TimedAmount>> burstDealtTo = new HashMap<>();
     final Deque<RoundsBalance.TimedAmount> sustainLog = new ArrayDeque<>();
+    final Deque<RoundsBalance.TimedAmount> satiatedLog = new ArrayDeque<>();
 
+    long antiHealUntilMs;
     long controlImmuneUntilMs;
     long darknessImmuneUntilMs;
 
     boolean cheatDeathUsed;
     double shieldStamina = RoundsBalance.SHIELD_MAX_STAMINA;
     long shieldBrokenUntilMs;
+    long shieldLastBlockMs;
 
     int airJumpsUsed;
+    boolean wallJumpUsed;
+    boolean secondWindUsed;
+    long secondWindJumpUntilMs;
     int hangTicks;
     int skyCharges;
     double groundHeat;
@@ -56,6 +63,7 @@ final class RoundsFighterState {
     int vampFeastStacks;
     int katanaHits;
     long katanaWindowUntilMs;
+    int bloodAxeHealsRemaining;
 
     UUID tunnelTarget;
     int tunnelStacks;
@@ -69,6 +77,7 @@ final class RoundsFighterState {
     UUID lastAttacker;
     long lastAttackerMs;
     final Map<UUID, Long> recentDamagers = new HashMap<>();
+    final Map<UUID, Long> igniteCooldownByTarget = new HashMap<>();
 
     long kbTagUntilMs;
     long kbTagStartedMs;
@@ -95,6 +104,26 @@ final class RoundsFighterState {
     RoundsCard mirroredCard;
     RoundsCard plagiarizedCard;
 
+    long enderShotArmedUntilMs;
+    boolean enderShotInFlight;
+
+    Location lastPlacedWool;
+    long lastPlacedWoolAtMs;
+
+    UUID boardingMarkTarget;
+    long boardingMarkUntilMs;
+
+    UUID hybridLastTarget;
+    long hybridLastAtMs;
+    boolean hybridLastWasMelee;
+
+    long maceLandSmashAtMs;
+    UUID maceLandSmashTarget;
+
+    UUID stickyBombAttacker;
+    long stickyBombDetonateAtMs;
+    BukkitTask stickyBombTask;
+
     final Deque<HistoryPoint> history = new ArrayDeque<>();
 
     long lastMineHitMs;
@@ -110,15 +139,21 @@ final class RoundsFighterState {
         protectedCooldowns.clear();
         burstDealtTo.clear();
         sustainLog.clear();
+        satiatedLog.clear();
 
+        antiHealUntilMs = 0L;
         controlImmuneUntilMs = 0L;
         darknessImmuneUntilMs = 0L;
 
         cheatDeathUsed = false;
         shieldStamina = RoundsBalance.SHIELD_MAX_STAMINA;
         shieldBrokenUntilMs = 0L;
+        shieldLastBlockMs = 0L;
 
         airJumpsUsed = 0;
+        wallJumpUsed = false;
+        secondWindUsed = false;
+        secondWindJumpUntilMs = 0L;
         hangTicks = 0;
         skyCharges = 0;
         groundHeat = 0.0;
@@ -140,6 +175,7 @@ final class RoundsFighterState {
         vampFeastStacks = 0;
         katanaHits = 0;
         katanaWindowUntilMs = 0L;
+        bloodAxeHealsRemaining = 0;
 
         tunnelTarget = null;
         tunnelStacks = 0;
@@ -153,6 +189,7 @@ final class RoundsFighterState {
         lastAttacker = null;
         lastAttackerMs = 0L;
         recentDamagers.clear();
+        igniteCooldownByTarget.clear();
 
         kbTagUntilMs = 0L;
         kbTagStartedMs = 0L;
@@ -178,6 +215,29 @@ final class RoundsFighterState {
 
         mirroredCard = null;
         plagiarizedCard = null;
+
+        enderShotArmedUntilMs = 0L;
+        enderShotInFlight = false;
+
+        lastPlacedWool = null;
+        lastPlacedWoolAtMs = 0L;
+
+        boardingMarkTarget = null;
+        boardingMarkUntilMs = 0L;
+
+        hybridLastTarget = null;
+        hybridLastAtMs = 0L;
+        hybridLastWasMelee = false;
+
+        maceLandSmashAtMs = 0L;
+        maceLandSmashTarget = null;
+
+        stickyBombAttacker = null;
+        stickyBombDetonateAtMs = 0L;
+        if (stickyBombTask != null) {
+            stickyBombTask.cancel();
+            stickyBombTask = null;
+        }
 
         history.clear();
 
@@ -214,6 +274,32 @@ final class RoundsFighterState {
         }
     }
 
+    RoundsCard reduceLongestAccelerableCooldown(long nowMs, long reductionMs) {
+        if (reductionMs <= 0L) return null;
+        RoundsCard best = null;
+        long bestRem = 0L;
+        for (var entry : perkIcdUntil.entrySet()) {
+            RoundsCard card = entry.getKey();
+            if (protectedCooldowns.contains(card)) continue;
+            long rem = entry.getValue() - nowMs;
+            if (rem > bestRem) {
+                bestRem = rem;
+                best = card;
+            }
+        }
+        if (best == null) return null;
+        perkIcdUntil.put(best, Math.max(nowMs, perkIcdUntil.get(best) - reductionMs));
+        return best;
+    }
+
+    boolean hasAntiHeal(long nowMs) {
+        return nowMs < antiHealUntilMs;
+    }
+
+    void applyAntiHeal(long nowMs) {
+        antiHealUntilMs = Math.max(antiHealUntilMs, nowMs + RoundsBalance.ANTI_HEAL_DURATION_MS);
+    }
+
     double applyBurstCap(UUID victim, long nowMs, double dmg) {
         if (dmg <= 0.0) return 0.0;
         if (victim == null) return dmg;
@@ -224,6 +310,10 @@ final class RoundsFighterState {
 
     double applySustainCap(long nowMs, double amount) {
         return RoundsBalance.applySustainBudget(sustainLog, nowMs, amount);
+    }
+
+    double applySatiatedCap(long nowMs, double amount) {
+        return RoundsBalance.applySatiatedBudget(satiatedLog, sustainLog, nowMs, amount);
     }
 
     boolean canControl(long nowMs) {

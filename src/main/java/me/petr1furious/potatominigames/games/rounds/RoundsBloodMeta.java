@@ -59,9 +59,12 @@ final class RoundsBloodMeta {
     private final NamespacedKey rouletteKey;
     private Consumer<UUID> onMartyrKill;
 
+    private record PendingRevenge(UUID victimId, long atMs) {}
+
     private final Set<UUID> plagiarismFallback = new HashSet<>();
     private final Set<UUID> pacifistTriggered = new HashSet<>();
     private final List<BukkitTask> martyrTasks = new ArrayList<>();
+    private final Map<UUID, PendingRevenge> pendingRevenge = new HashMap<>();
     private long nextMirrorAtMs = MIRROR_INTERVAL_MS;
     private long nextRouletteAtMs = ROULETTE_INTERVAL_MS;
 
@@ -93,6 +96,7 @@ final class RoundsBloodMeta {
     void clearRound() {
         plagiarismFallback.clear();
         pacifistTriggered.clear();
+        pendingRevenge.clear();
         for (BukkitTask task : martyrTasks) {
             if (task != null) task.cancel();
         }
@@ -117,17 +121,6 @@ final class RoundsBloodMeta {
 
             if (deck.has(RoundsCard.META_MIRROR_CARD)) {
                 rollMirrorCard(p, state, deck, false);
-            }
-        }
-
-        // Apply Blood Pact starting HP after any round-start max-HP modifiers (e.g. Plagiarism).
-        for (Player p : fighters) {
-            if (p == null) continue;
-            UUID id = p.getUniqueId();
-            if (ctx.hasCard(id, RoundsCard.BLD_BLOOD_PACT)) {
-                double maxHp = maxHealth(p);
-                double startHp = Math.min(maxHp, Math.max(6.0, maxHp * 0.65));
-                p.setHealth(startHp);
             }
         }
     }
@@ -194,27 +187,16 @@ final class RoundsBloodMeta {
         long nowMs = ctx.nowMs();
         long roundElapsedMs = ctx.roundElapsedMs();
 
-        int adrenalineStacks = ctx.effectiveStacks(attackerId, RoundsCard.BLD_ADRENALINE);
-        if (adrenalineStacks > 0) {
-            double attackerMaxHp = maxHealth(hit.attacker);
-            double missingHearts = Math.max(0.0, (attackerMaxHp - hit.attacker.getHealth()) / 2.0);
-            double perHeart = adrenalineStacks == 1 ? 0.06 : 0.09;
-            double cap = adrenalineStacks == 1 ? 0.40 : 0.50;
-            hit.multiplier += Math.min(cap, missingHearts * perHeart);
-        }
-
         if (ctx.hasCard(attackerId, RoundsCard.BLD_REVENGE)
+                && !ctx.inProcDamage()
+                && victimId.equals(state.lastAttacker)
                 && nowMs - state.lastDamagedMs <= 2_500L
                 && state.lastDamageTaken > 0.0
                 && state.isReady(RoundsCard.BLD_REVENGE, nowMs)) {
-            hit.flatBonus += Math.min(5.0, state.lastDamageTaken * 0.40);
-            ctx.grantHeal(hit.attacker, 2.0);
-            state.lastDamageTaken = 0.0;
-            state.setCooldown(
-                    RoundsCard.BLD_REVENGE, nowMs, 3_500L, ctx.playerCdr(attackerId), false);
-            ctx.sendProcToast(
-                    hit.attacker, I18n.tr("rounds.proc.revenge").color(NamedTextColor.RED));
-            ctx.onConditionalProc(hit.attacker, RoundsCard.BLD_REVENGE);
+            hit.flatBonus += Math.min(2.5, state.lastDamageTaken * 0.35);
+            pendingRevenge.put(attackerId, new PendingRevenge(victimId, nowMs));
+        } else {
+            pendingRevenge.remove(attackerId);
         }
 
         if (ctx.hasCard(attackerId, RoundsCard.BLD_VAMP_FEAST)
@@ -224,11 +206,11 @@ final class RoundsBloodMeta {
         }
 
         if (ctx.hasCard(attackerId, RoundsCard.BLD_BLOOD_PACT)) {
-            hit.multiplier += 0.22;
+            hit.multiplier += 0.15;
         }
 
         if (ctx.hasCard(attackerId, RoundsCard.BLD_GLASS_CANNON)) {
-            hit.multiplier += 0.35;
+            hit.multiplier += 0.30;
         }
 
         double victimMaxHp = maxHealth(hit.victim);
@@ -368,7 +350,7 @@ final class RoundsBloodMeta {
                                 .color(NamedTextColor.RED));
                 ctx.onConditionalProc(victim, RoundsCard.BLD_THORNS_RAGE);
             } else if (attacker.getWorld().equals(victim.getWorld())
-                    && attacker.getLocation().distanceSquared(victim.getLocation()) <= 144.0) {
+                    && attacker.getLocation().distanceSquared(victim.getLocation()) <= 64.0) {
                 victimState.setCooldown(
                         RoundsCard.BLD_THORNS_RAGE, nowMs, 2_500L, ctx.playerCdr(victimId), false);
                 ctx.dealAbilityDamage(victim, attacker, 1.5, "thorns_spark", false);
@@ -386,8 +368,7 @@ final class RoundsBloodMeta {
         if (ctx.hasCard(victimId, RoundsCard.BLD_NOVA_LOW)
                 && victimState.isReady(RoundsCard.BLD_NOVA_LOW, nowMs)) {
             double maxHp = maxHealth(victim);
-            double threshold = ctx.hasCard(victimId, RoundsCard.BLD_BLOOD_PACT) ? 0.65 : 0.40;
-            if (maxHp > 0.0 && (victim.getHealth() / maxHp) < threshold) {
+            if (maxHp > 0.0 && (victim.getHealth() / maxHp) < 0.40) {
                 victimState.setCooldown(
                         RoundsCard.BLD_NOVA_LOW, nowMs, 6_000L, ctx.playerCdr(victimId), false);
                 triggerNovaLow(victim);
@@ -397,13 +378,40 @@ final class RoundsBloodMeta {
             }
         }
 
-        if (finalDamage >= 2.0
+        if (attacker != null
+                && !attacker.equals(victim)
+                && finalDamage >= 3.0
                 && ctx.hasCard(victimId, RoundsCard.BLD_BERSERK_TEMPO)
                 && victimState.isReady(RoundsCard.BLD_BERSERK_TEMPO, nowMs)) {
+            victimState.reduceLongestAccelerableCooldown(nowMs, 1_500L);
             victimState.setCooldown(
                     RoundsCard.BLD_BERSERK_TEMPO, nowMs, 4_000L, ctx.playerCdr(victimId), false);
-            victimState.reduceNonProtectedCooldowns(1_500L);
             ctx.onConditionalProc(victim, RoundsCard.BLD_BERSERK_TEMPO);
+        }
+
+        if (attacker != null
+                && !attacker.equals(victim)
+                && ctx.hasCard(victimId, RoundsCard.BLD_ADRENALINE)
+                && !victimState.secondWindUsed
+                && !victim.isDead()
+                && victim.getHealth() > 0.0) {
+            double maxHp = maxHealth(victim);
+            if (maxHp > 0.0 && victim.getHealth() <= maxHp * 0.40) {
+                victimState.secondWindUsed = true;
+                victimState.secondWindJumpUntilMs = nowMs + 3_000L;
+                victim.removePotionEffect(PotionEffectType.SLOWNESS);
+                spawnSecondWindRing(victim.getLocation());
+                victim.getWorld()
+                        .playSound(
+                                victim.getLocation(),
+                                Sound.ENTITY_BREEZE_JUMP,
+                                SoundCategory.PLAYERS,
+                                1.0f,
+                                1.25f);
+                ctx.sendProcToast(
+                        victim, I18n.tr("rounds.proc.second_wind").color(NamedTextColor.WHITE));
+                ctx.onConditionalProc(victim, RoundsCard.BLD_ADRENALINE);
+            }
         }
 
         recordAdaptiveDamage(victim, damageType);
@@ -428,18 +436,7 @@ final class RoundsBloodMeta {
     }
 
     void onSelfNonDotHit(Player player, double amount) {
-        if (player == null || amount < 2.0) return;
-        UUID id = player.getUniqueId();
-        RoundsFighterState state = ctx.state(id);
-        long nowMs = ctx.nowMs();
-        if (state != null
-                && ctx.hasCard(id, RoundsCard.BLD_BERSERK_TEMPO)
-                && state.isReady(RoundsCard.BLD_BERSERK_TEMPO, nowMs)) {
-            state.setCooldown(
-                    RoundsCard.BLD_BERSERK_TEMPO, nowMs, 4_000L, ctx.playerCdr(id), false);
-            state.reduceNonProtectedCooldowns(1_500L);
-            ctx.onConditionalProc(player, RoundsCard.BLD_BERSERK_TEMPO);
-        }
+        // BLD_BERSERK_TEMPO triggers only on direct enemy attacks (not self-cost).
     }
 
     void onPostHit(Player attacker, Player victim) {
@@ -451,23 +448,86 @@ final class RoundsBloodMeta {
         if (attackerState == null || victimState == null) return;
 
         long nowMs = ctx.nowMs();
+        double cdr = ctx.playerCdr(attackerId);
+
+        PendingRevenge rev = pendingRevenge.remove(attackerId);
+        if (rev != null
+                && victimId.equals(rev.victimId())
+                && nowMs - rev.atMs() <= 250L
+                && ctx.hasCard(attackerId, RoundsCard.BLD_REVENGE)
+                && attackerState.isReady(RoundsCard.BLD_REVENGE, nowMs)) {
+            attackerState.lastDamageTaken = 0.0;
+            attackerState.setCooldown(RoundsCard.BLD_REVENGE, nowMs, 4_000L, cdr, false);
+            ctx.sendProcToast(attacker, I18n.tr("rounds.proc.revenge").color(NamedTextColor.RED));
+            ctx.onConditionalProc(attacker, RoundsCard.BLD_REVENGE);
+        }
+
         if (ctx.hasCard(attackerId, RoundsCard.META_DISPELLER)
                 && attackerState.isReady(RoundsCard.META_DISPELLER, nowMs)) {
-            attackerState.setCooldown(
-                    RoundsCard.META_DISPELLER, nowMs, 6_000L, ctx.playerCdr(attackerId), false);
+            if (trySpellsteal(attacker, victim, attackerState, victimState, nowMs, cdr)) {
+                ctx.sendProcToast(
+                        attacker, I18n.tr("rounds.proc.spellsteal").color(NamedTextColor.AQUA));
+                ctx.onConditionalProc(attacker, RoundsCard.META_DISPELLER);
+            }
+        }
 
-            victim.removePotionEffect(PotionEffectType.ABSORPTION);
-            victim.removePotionEffect(PotionEffectType.SPEED);
-            victim.removePotionEffect(PotionEffectType.STRENGTH);
-            victim.removePotionEffect(PotionEffectType.INVISIBILITY);
-            victim.setAbsorptionAmount(0.0);
+        if (ctx.hasCard(attackerId, RoundsCard.BLD_SANGUINE_SHIELD)
+                && attackerState.isReady(RoundsCard.BLD_SANGUINE_SHIELD, nowMs)) {
+            attackerState.setCooldown(RoundsCard.BLD_SANGUINE_SHIELD, nowMs, 2_500L, cdr, false);
+            ctx.grantAbsorption(attacker, 1.0, 80);
+        }
+    }
+
+    private boolean trySpellsteal(
+            Player attacker,
+            Player victim,
+            RoundsFighterState attackerState,
+            RoundsFighterState victimState,
+            long nowMs,
+            double cdr) {
+        PotionEffectType[] buffTypes = {
+            PotionEffectType.SPEED,
+            PotionEffectType.INVISIBILITY,
+            PotionEffectType.RESISTANCE,
+            PotionEffectType.STRENGTH
+        };
+        for (PotionEffectType type : buffTypes) {
+            PotionEffect effect = victim.getPotionEffect(type);
+            if (effect == null) continue;
+            int stolenTicks = Math.max(1, Math.min(40, effect.getDuration()));
+            victim.removePotionEffect(type);
+            if (type == PotionEffectType.INVISIBILITY) {
+                victimState.invisibleUntilMs = 0L;
+                ctx.unmaskEquipment(victim);
+                ctx.maskEquipment(attacker, stolenTicks);
+            } else {
+                attacker.addPotionEffect(
+                        new PotionEffect(
+                                type, stolenTicks, effect.getAmplifier(), true, false, true));
+            }
+            attackerState.setCooldown(RoundsCard.META_DISPELLER, nowMs, 6_000L, cdr, false);
+            return true;
+        }
+
+        if (victimState.invisibleUntilMs > nowMs) {
+            int stolenTicks =
+                    (int) Math.clamp((victimState.invisibleUntilMs - nowMs) / 50L, 1L, 40L);
             victimState.invisibleUntilMs = 0L;
             ctx.unmaskEquipment(victim);
-
-            addNonProtectedCooldowns(victimState, nowMs, 2_000L);
-            ctx.sendProcToast(attacker, I18n.tr("rounds.proc.dispel").color(NamedTextColor.AQUA));
-            ctx.onConditionalProc(attacker, RoundsCard.META_DISPELLER);
+            ctx.maskEquipment(attacker, stolenTicks);
+            attackerState.setCooldown(RoundsCard.META_DISPELLER, nowMs, 6_000L, cdr, false);
+            return true;
         }
+
+        double curAbs = victim.getAbsorptionAmount();
+        if (curAbs > 0.0) {
+            double stolen = Math.min(2.0, curAbs);
+            victim.setAbsorptionAmount(Math.max(0.0, curAbs - stolen));
+            ctx.grantAbsorption(attacker, stolen, 80);
+            attackerState.setCooldown(RoundsCard.META_DISPELLER, nowMs, 6_000L, cdr, false);
+            return true;
+        }
+        return false;
     }
 
     boolean tryCheatDeath(Player victim, Player killer) {
@@ -528,6 +588,7 @@ final class RoundsBloodMeta {
 
         if (ctx.hasCard(victimId, RoundsCard.META_TIME_ANCHOR)
                 && victimState.isReady(RoundsCard.META_TIME_ANCHOR, nowMs)) {
+            Location oldSpot = victim.getLocation().clone();
             RoundsFighterState.HistoryPoint point = victimState.historyAtOrBefore(nowMs - 3_500L);
             Location rawTarget =
                     point != null && point.location() != null
@@ -541,6 +602,7 @@ final class RoundsBloodMeta {
             victim.setHealth(Math.max(0.5, Math.min(3.5, maxHp)));
             victim.setFireTicks(0);
             ctx.safeTeleport(victim, dest);
+            RoundsElementalStance.detachStickyBombToLocation(ctx, victim, oldSpot);
 
             World world = dest.getWorld();
             if (world != null) {
@@ -999,20 +1061,18 @@ final class RoundsBloodMeta {
         return after < before;
     }
 
-    private static void addNonProtectedCooldowns(RoundsFighterState state, long nowMs, long addMs) {
-        if (state.perkIcdUntil.isEmpty() || addMs <= 0L) return;
-        Map<RoundsCard, Long> snapshot = new HashMap<>(state.perkIcdUntil);
-        state.reduceNonProtectedCooldowns(1L);
-        for (var entry : snapshot.entrySet()) {
-            RoundsCard card = entry.getKey();
-            long before = entry.getValue();
-            long after = state.perkIcdUntil.getOrDefault(card, 0L);
-            if (before > nowMs && after < before) {
-                state.perkIcdUntil.put(card, before + addMs);
-            } else {
-                state.perkIcdUntil.put(card, before);
-            }
+    private static void spawnSecondWindRing(Location origin) {
+        if (origin == null || origin.getWorld() == null) return;
+        World world = origin.getWorld();
+        Particle.DustOptions white = new Particle.DustOptions(Color.WHITE, 1.1f);
+        for (int i = 0; i < 16; i++) {
+            double angle = (Math.PI * 2.0 * i) / 16.0;
+            double x = origin.getX() + Math.cos(angle) * 1.1;
+            double z = origin.getZ() + Math.sin(angle) * 1.1;
+            world.spawnParticle(Particle.DUST, x, origin.getY() + 0.9, z, 1, 0, 0, 0, 0, white);
         }
+        world.spawnParticle(
+                Particle.CLOUD, origin.clone().add(0.0, 0.8, 0.0), 8, 0.35, 0.2, 0.35, 0.04);
     }
 
     private static double maxHealth(Player player) {

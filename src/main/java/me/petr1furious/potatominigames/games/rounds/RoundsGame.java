@@ -22,7 +22,6 @@ import java.util.Collection;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -144,16 +143,18 @@ public final class RoundsGame implements Minigame {
         for (CardCategory cat : CardCategory.values()) {
             counts.put(cat, 0);
         }
-        for (RoundsCard card : RoundsCard.values()) {
+        List<RoundsCard> active = RoundsCard.activeValues();
+        for (RoundsCard card : active) {
             counts.merge(card.category, 1, Integer::sum);
         }
         sender.sendMessage(
-                I18n.tr("rounds.cmd.cards_header", RoundsCard.values().length)
+                I18n.tr("rounds.cmd.cards_header", active.size())
                         .color(NamedTextColor.LIGHT_PURPLE));
         for (CardCategory cat : CardCategory.values()) {
-            String label = cat.name().charAt(0) + cat.name().substring(1).toLowerCase(Locale.ROOT);
             sender.sendMessage(
-                    Component.text(" • " + label + ": ", NamedTextColor.GRAY)
+                    Component.text(" • ", NamedTextColor.GRAY)
+                            .append(cat.label())
+                            .append(Component.text(": ", NamedTextColor.GRAY))
                             .append(Component.text(counts.get(cat), NamedTextColor.AQUA)));
         }
     }
