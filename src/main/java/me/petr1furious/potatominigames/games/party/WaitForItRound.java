@@ -1,247 +1,246 @@
 package me.petr1furious.potatominigames.games.party;
 
-import static me.petr1furious.potatominigames.games.party.WaitForItRound.Goal.*;
+import static me.petr1furious.potatominigames.games.party.WaitForItRound.Scoring.*;
 
-import java.util.Collection;
-import java.util.EnumMap;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Random;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
 
+/**
+ * Everyone plays the same command. Native events only record progress, the clock awards it once.
+ */
 final class WaitForItRound {
-    enum Goal {
-        POPPY,
-        CORNFLOWER,
-        ALLIUM,
-        PICKAXE,
-        WHEAT,
-        CARROT,
-        BUTTON_LEFT,
-        BUTTON_RIGHT,
-        SPRUCE,
-        BIRCH,
-        COPPER,
-        IRON,
-        WEB,
-        ITEM,
-        FIRST,
-        SECOND,
-        THIRD
+    enum Scoring {
+        ALL,
+        SPEED,
+        MOST
     }
 
     enum Family {
-        SEARCH,
+        GAZE,
+        POSE,
+        LINE,
+        MATERIAL,
+        PROPS,
+        TOOLS,
+        WORKSHOP,
         GATHER,
-        MAKE,
-        SKILL
-    }
-
-    enum Action {
-        BREAK,
-        CRAFT,
-        USE,
-        LOOT,
-        PLACE,
-        WALK,
-        SHOOT
+        HARVEST,
+        ROUTE,
+        BUILD,
+        LANDING,
+        ESCAPE,
+        OBSTACLES,
+        PUZZLE,
+        AIM,
+        CONTROL,
+        BONUS
     }
 
     enum Task {
-        FLOWER("flower", Family.GATHER, Action.BREAK, Map.of(POPPY, 1, CORNFLOWER, 1, ALLIUM, 1)),
-        CRAFT("craft", Family.MAKE, Action.CRAFT, Map.of(PICKAXE, 1)),
-        CROP("crop", Family.GATHER, Action.BREAK, Map.of(WHEAT, 3, CARROT, 3)),
-        BUTTON("button", Family.SEARCH, Action.USE, Map.of(BUTTON_LEFT, 1, BUTTON_RIGHT, 1)),
-        LOGS("logs", Family.GATHER, Action.BREAK, Map.of(SPRUCE, 2, BIRCH, 2)),
-        ORES("ores", Family.GATHER, Action.BREAK, Map.of(COPPER, 2, IRON, 2)),
-        WEBS("webs", Family.GATHER, Action.BREAK, Map.of(WEB, 6)),
-        LADDER("ladder", Family.MAKE, Action.CRAFT, Map.of(ITEM, 1)),
-        BOOTS("boots", Family.MAKE, Action.CRAFT, Map.of(ITEM, 1)),
-        STACK("stack", Family.MAKE, Action.PLACE, FIRST, SECOND, THIRD),
-        LIGHT("light", Family.MAKE, Action.PLACE, threeGoals()),
-        LEVERS("levers", Family.SEARCH, Action.USE, threeGoals()),
-        TREASURE("treasure", Family.SEARCH, Action.LOOT, Map.of(ITEM, 1)),
-        CHECKPOINTS("checkpoints", Family.SKILL, Action.WALK, FIRST, SECOND, THIRD),
-        PARKOUR("parkour", Family.SKILL, Action.WALK, FIRST, SECOND, THIRD),
-        TARGETS("targets", Family.SKILL, Action.SHOOT, threeGoals()),
-        EXCAVATE("excavate", Family.GATHER, Action.BREAK, threeGoals()),
-        VINES("vines", Family.GATHER, Action.BREAK, threeGoals()),
-        GATES("gates", Family.SEARCH, Action.USE, threeGoals()),
-        BOOKS("books", Family.MAKE, Action.USE, threeGoals()),
-        CANDLES("candles", Family.MAKE, Action.USE, threeGoals()),
-        STAIRS("stairs", Family.MAKE, Action.CRAFT, Map.of(ITEM, 1)),
-        PLANT("plant", Family.MAKE, Action.PLACE, threeGoals()),
-        SLALOM("slalom", Family.SKILL, Action.WALK, FIRST, SECOND, THIRD, SECOND, FIRST);
+        SKY(Family.GAZE, ALL, 5, 1),
+        NOD(Family.GAZE, ALL, 6, 2),
+        SPIN(Family.GAZE, ALL, 6, 1),
+        JUMPS(Family.POSE, ALL, 6, 2),
+        BOW_DOWN(Family.POSE, ALL, 5, 1),
+        FREEZE(Family.POSE, ALL, 6, 1),
+        REVERSE(Family.LINE, ALL, 8, 1),
+        SPRINT(Family.LINE, SPEED, 6, 1),
+        SNEAK(Family.LINE, ALL, 9, 1),
+        GOLD(Family.MATERIAL, ALL, 6, 1),
+        ICE(Family.MATERIAL, ALL, 6, 1),
+        HAY(Family.MATERIAL, ALL, 6, 1),
+        BELL(Family.PROPS, SPEED, 6, 1),
+        MUSIC(Family.PROPS, SPEED, 7, 1),
+        LIGHT(Family.PROPS, ALL, 7, 1),
+        FARM(Family.TOOLS, ALL, 5, 1),
+        FISH(Family.TOOLS, ALL, 5, 1),
+        MILK(Family.TOOLS, ALL, 5, 1),
+        CRAFT(Family.WORKSHOP, SPEED, 14, 1),
+        LADDER(Family.WORKSHOP, SPEED, 14, 1),
+        BOOTS(Family.WORKSHOP, SPEED, 12, 1),
+        STAIRS(Family.WORKSHOP, SPEED, 14, 1),
+        LOGS(Family.GATHER, SPEED, 9, 4),
+        DIAMOND(Family.GATHER, SPEED, 8, 1),
+        MELON(Family.GATHER, ALL, 7, 1),
+        GRASS(Family.HARVEST, MOST, 7, 0),
+        SNOW(Family.HARVEST, MOST, 7, 0),
+        WHEAT(Family.HARVEST, MOST, 7, 0),
+        CHECKPOINTS(Family.ROUTE, SPEED, 10, 3),
+        PARKOUR(Family.ROUTE, SPEED, 12, 3),
+        SLALOM(Family.ROUTE, SPEED, 13, 5),
+        BRIDGE(Family.BUILD, SPEED, 13, 4),
+        TOWER(Family.BUILD, SPEED, 12, 4),
+        STEPS(Family.BUILD, SPEED, 13, 4),
+        DIVE(Family.LANDING, ALL, 9, 1),
+        BOUNCE(Family.LANDING, ALL, 10, 1),
+        BULLSEYE(Family.LANDING, SPEED, 9, 1),
+        GATES(Family.ESCAPE, SPEED, 10, 1),
+        TUNNEL(Family.ESCAPE, SPEED, 11, 1),
+        WEBS(Family.ESCAPE, SPEED, 10, 1),
+        HURDLES(Family.OBSTACLES, SPEED, 10, 1),
+        BEAM(Family.OBSTACLES, SPEED, 12, 1),
+        LAVA(Family.OBSTACLES, SPEED, 11, 1),
+        ODD(Family.PUZZLE, ALL, 7, 1),
+        MATCH(Family.PUZZLE, ALL, 7, 1),
+        LAMP(Family.PUZZLE, SPEED, 7, 1),
+        TARGETS(Family.AIM, SPEED, 13, 3),
+        FOCUS(Family.AIM, ALL, 7, 1),
+        PUMPKIN(Family.AIM, ALL, 7, 1),
+        CLIMB(Family.CONTROL, SPEED, 10, 1),
+        WELL(Family.CONTROL, ALL, 9, 1),
+        CORNERS(Family.CONTROL, SPEED, 11, 2),
+        SHUTTLE(Family.BONUS, MOST, 10, 0),
+        PAINT(Family.BONUS, MOST, 9, 0),
+        GARDEN(Family.BONUS, MOST, 8, 0);
 
-        final String key;
         final Family family;
-        final Action action;
-        private final Map<Goal, Integer> goals;
-        private final List<Goal> route;
+        final Scoring scoring;
+        final int seconds, needed;
+        final String key;
 
-        Task(String key, Family family, Action action, Map<Goal, Integer> goals) {
-            this.key = key;
+        Task(Family family, Scoring scoring, int seconds, int needed) {
             this.family = family;
-            this.action = action;
-            this.goals = goals;
-            route = List.of();
+            this.scoring = scoring;
+            this.seconds = seconds;
+            this.needed = needed;
+            key = name().toLowerCase(Locale.ROOT);
         }
 
-        Task(String key, Family family, Action action, Goal... steps) {
-            this.key = key;
-            this.family = family;
-            this.action = action;
-            route = List.of(steps);
-            var counts = new EnumMap<Goal, Integer>(Goal.class);
-            for (Goal step : route) counts.merge(step, 1, Integer::sum);
-            goals = Map.copyOf(counts);
-        }
-
-        int required(Goal goal) {
-            return goals.getOrDefault(goal, 0);
-        }
-
-        int requiredTotal() {
-            return goals.values().stream().mapToInt(Integer::intValue).sum();
-        }
-
-        boolean ordered() {
-            return !route.isEmpty();
-        }
-
-        private static Map<Goal, Integer> threeGoals() {
-            return Map.of(FIRST, 1, SECOND, 1, THIRD, 1);
+        boolean personal() {
+            return switch (family) {
+                case GATHER, HARVEST, BUILD, ESCAPE -> true;
+                default ->
+                        this == LIGHT
+                                || this == PUMPKIN
+                                || this == PAINT
+                                || this == GARDEN
+                                || this == TARGETS;
+            };
         }
     }
 
-    enum Progress {
-        IGNORED,
-        PARTIAL,
-        COMPLETE
-    }
-
-    private static final int TICKS_PER_SECOND = 20;
-    static final int TASK_COUNT = 12;
-    static final int DURATION_SECONDS = 180;
-    private static final int RACE_TICKS = DURATION_SECONDS * TICKS_PER_SECOND;
-
-    private final List<Task> tasks;
-    private final ParkourRace race;
-    private final Map<UUID, EnumMap<Goal, Integer>> progress = new HashMap<>();
-    // Blocks and inventories change on the next game tick, after the native event commits.
-    private final Set<UUID> advancing = new HashSet<>();
-    private boolean started;
+    static final int TASK_COUNT = Family.values().length;
+    static final int RESULT_TICKS = 20;
+    private final List<Task> deck;
+    private final Map<UUID, Integer> totals = new LinkedHashMap<>();
+    private final Map<UUID, Integer> counts = new HashMap<>();
+    private final Map<UUID, Integer> order = new HashMap<>();
+    private final Map<UUID, Integer> awards = new LinkedHashMap<>();
+    private int index = -1, sequence;
+    private long start, deadline, next;
+    private boolean active;
 
     WaitForItRound(Collection<UUID> players, List<Task> tasks) {
-        this.tasks = List.copyOf(tasks);
-        if (tasks.isEmpty()
-                || tasks.size() > TASK_COUNT
-                || new HashSet<>(tasks).size() != tasks.size())
-            throw new IllegalArgumentException("Invalid Wait For It task list");
-        race = new ParkourRace(players, tasks.size());
+        if (tasks.isEmpty() || players.isEmpty() || tasks.size() != Set.copyOf(tasks).size())
+            throw new IllegalArgumentException("Empty or duplicate command list");
+        deck = List.copyOf(tasks);
+        for (UUID player : players) totals.put(player, 0);
     }
 
     static List<Task> selectTasks(Random random) {
-        // Alternate controls and keep the longer, precision-heavy tasks towards the finish.
-        Task switches = pick(random, Task.GATES, Task.LEVERS);
-        Task place = pick(random, Task.PLANT, Task.LIGHT);
-        boolean switchesFirst = random.nextBoolean();
-        Task recipe = pick(random, Task.BOOTS, Task.LADDER, Task.CRAFT, Task.STAIRS);
-        boolean craftFirst = random.nextBoolean();
-        return List.of(
-                switchesFirst ? switches : place,
-                pick(random, Task.WEBS, Task.VINES, Task.EXCAVATE),
-                switchesFirst ? place : switches,
-                Task.CHECKPOINTS,
-                pick(random, Task.LOGS, Task.ORES),
-                pick(random, Task.BOOKS, Task.CANDLES),
-                pick(random, Task.FLOWER, Task.CROP),
-                pick(random, Task.BUTTON, Task.TREASURE),
-                craftFirst ? recipe : Task.STACK,
-                pick(random, Task.PARKOUR, Task.TARGETS),
-                craftFirst ? Task.STACK : recipe,
-                Task.SLALOM);
+        var deck = new ArrayList<Task>();
+        for (var family : Family.values()) {
+            var choices = Arrays.stream(Task.values()).filter(t -> t.family == family).toList();
+            deck.add(choices.get(random.nextInt(choices.size())));
+        }
+        Collections.shuffle(deck, random);
+        // A quick whole-group command introduces scoring before any precision tasks.
+        int first = 0;
+        while (deck.get(first).scoring != ALL || deck.get(first).seconds > 6) first++;
+        Collections.swap(deck, 0, first);
+        return List.copyOf(deck);
     }
 
-    private static Task pick(Random random, Task... choices) {
-        return choices[random.nextInt(choices.length)];
+    boolean advance(long tick) {
+        if (active || tick < next || index + 1 >= deck.size()) return false;
+        index++;
+        start = tick;
+        deadline = tick + task().seconds * 20L;
+        active = true;
+        sequence = 0;
+        counts.clear();
+        order.clear();
+        awards.clear();
+        return true;
     }
 
-    void start() {
-        started = true;
+    int number() {
+        return index + 1;
     }
 
-    boolean running(long tick) {
-        return started && tick >= 0 && tick < RACE_TICKS;
+    Task task() {
+        return index < 0 ? null : deck.get(index);
     }
 
-    Task task(UUID player) {
-        int completed = race.checkpoint(player);
-        if (!started || completed < 0 || completed >= tasks.size() || advancing.contains(player))
-            return null;
-        return tasks.get(completed);
+    boolean active() {
+        return active;
     }
 
-    boolean advance(UUID player) {
-        return advancing.remove(player);
+    boolean ready(long tick) {
+        return !active && tick >= next;
     }
 
-    boolean finished(UUID player) {
-        return race.finished(player);
+    long left(long tick) {
+        return Math.max(0, deadline - tick + 19) / 20;
     }
 
-    long finishTime(UUID player) {
-        return race.time(player);
+    int count(UUID id) {
+        return counts.getOrDefault(id, 0);
     }
 
-    int completed(UUID player) {
-        return Math.max(0, race.checkpoint(player));
+    int score(UUID id) {
+        return totals.getOrDefault(id, 0);
     }
 
-    long secondsLeft(long tick) {
-        return Math.max(0, RACE_TICKS - tick + TICKS_PER_SECOND - 1) / TICKS_PER_SECOND;
+    int award(UUID id) {
+        return awards.getOrDefault(id, 0);
     }
 
-    int count(UUID player, Goal goal) {
-        var counts = progress.get(player);
-        return counts == null ? 0 : counts.getOrDefault(goal, 0);
+    boolean done(UUID id) {
+        return task() != null && task().needed > 0 && count(id) >= task().needed;
     }
 
-    int collected(UUID player) {
-        var counts = progress.get(player);
-        return counts == null ? 0 : counts.values().stream().mapToInt(Integer::intValue).sum();
+    boolean accepts(UUID id, long tick) {
+        return active && tick >= start && tick < deadline && totals.containsKey(id) && !done(id);
     }
 
-    Goal nextGoal(UUID player) {
-        Task current = task(player);
-        return current == null || !current.ordered() ? null : current.route.get(collected(player));
+    boolean record(UUID id, long tick) {
+        if (!accepts(id, tick)) return false;
+        counts.merge(id, 1, Integer::sum);
+        order.put(id, sequence++);
+        return true;
     }
 
-    boolean canRecord(UUID player, Goal goal, long tick) {
-        Task task = task(player);
-        if (goal == null
-                || task == null
-                || !running(tick)
-                || count(player, goal) >= task.required(goal)) return false;
-        return !task.ordered() || goal == nextGoal(player);
-    }
-
-    Progress record(UUID player, Goal goal, long tick) {
-        if (!canRecord(player, goal, tick)) return Progress.IGNORED;
-        Task task = task(player);
-        var counts = progress.computeIfAbsent(player, id -> new EnumMap<>(Goal.class));
-        counts.merge(goal, 1, Integer::sum);
-        if (!task.goals.equals(counts)) return Progress.PARTIAL;
-        race.reach(player, race.checkpoint(player) + 1, tick);
-        progress.remove(player);
-        if (!finished(player)) advancing.add(player);
-        return Progress.COMPLETE;
+    boolean settle(long tick, Collection<UUID> playing) {
+        if (!active) return false;
+        if (tick < deadline) {
+            int needed = task().scoring == SPEED ? Math.min(3, playing.size()) : playing.size();
+            if (playing.stream().filter(this::done).count() < needed) return false;
+        }
+        active = false;
+        next = tick + RESULT_TICKS;
+        var kind = task().scoring;
+        // Native event order breaks ties, including the first to reach an equal high count.
+        var ranked =
+                order.keySet().stream()
+                        .filter(playing::contains)
+                        .filter(id -> kind == MOST || done(id))
+                        .sorted(
+                                Comparator.comparingInt(this::count)
+                                        .reversed()
+                                        .thenComparingInt(order::get))
+                        .limit(kind == ALL ? Long.MAX_VALUE : 3)
+                        .toList();
+        for (UUID id : ranked) {
+            int points = kind == ALL ? 1 : 3 - awards.size();
+            awards.put(id, points);
+            totals.merge(id, points, Integer::sum);
+        }
+        return true;
     }
 
     PartyRoundResult result(Set<UUID> eligible) {
-        return race.result(eligible);
+        return PartyRoundResult.ordered(
+                totals.keySet().stream().filter(eligible::contains).toList(),
+                Comparator.comparingInt(this::score).reversed());
     }
 }

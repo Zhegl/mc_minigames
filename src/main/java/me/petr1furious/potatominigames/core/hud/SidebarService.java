@@ -33,7 +33,8 @@ public final class SidebarService {
 
     private final Map<UUID, View> views = new LinkedHashMap<>();
     private final Map<UUID, TeamColor> nameColors = new HashMap<>();
-    private java.util.Set<String> hiddenNonCollidingPlayers = java.util.Set.of();
+    private java.util.Set<String> nonCollidingPlayers = java.util.Set.of();
+    private boolean showNonCollidingNames;
     private final Supplier<Collection<Player>> spectators;
     private boolean nameTagsVisible = true;
 
@@ -158,7 +159,8 @@ public final class SidebarService {
         views.clear();
         nameColors.clear();
         nameTagsVisible = true;
-        hiddenNonCollidingPlayers = java.util.Set.of();
+        nonCollidingPlayers = java.util.Set.of();
+        showNonCollidingNames = false;
     }
 
     /** Controls vanilla overhead names on this session's private scoreboards only. */
@@ -180,7 +182,12 @@ public final class SidebarService {
 
     /** Round-scoped rules, also applied to boards created later for new spectators. */
     public void setHiddenNonCollidingPlayers(Collection<String> names) {
-        hiddenNonCollidingPlayers = java.util.Set.copyOf(names);
+        setNonCollidingPlayers(names, false);
+    }
+
+    public void setNonCollidingPlayers(Collection<String> names, boolean showNames) {
+        nonCollidingPlayers = java.util.Set.copyOf(names);
+        showNonCollidingNames = showNames;
         for (View view : views.values()) applyNameColors(view.scoreboard);
     }
 
@@ -221,12 +228,14 @@ public final class SidebarService {
             applyNameTagVisibility(team);
             team.addEntry(player.getName());
         }
-        if (!hiddenNonCollidingPlayers.isEmpty()) {
+        if (!nonCollidingPlayers.isEmpty()) {
             hidden = scoreboard.registerNewTeam("hidden_no_push");
             hidden.setOption(Team.Option.COLLISION_RULE, Team.OptionStatus.NEVER);
-            hidden.setOption(Team.Option.NAME_TAG_VISIBILITY, Team.OptionStatus.NEVER);
+            hidden.setOption(
+                    Team.Option.NAME_TAG_VISIBILITY,
+                    showNonCollidingNames ? Team.OptionStatus.ALWAYS : Team.OptionStatus.NEVER);
             hidden.setCanSeeFriendlyInvisibles(false);
-            for (String name : hiddenNonCollidingPlayers) hidden.addEntry(name);
+            for (String name : nonCollidingPlayers) hidden.addEntry(name);
         }
     }
 }
