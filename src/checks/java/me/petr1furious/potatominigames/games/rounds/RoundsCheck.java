@@ -5,10 +5,10 @@ import me.petr1furious.potatominigames.i18n.I18n;
 import org.bukkit.Location;
 
 import java.util.ArrayDeque;
-import java.util.Collections;
 import java.util.Deque;
 import java.util.EnumMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -17,8 +17,8 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Pure JVM checks for ROUNDS v3 card catalog integrity, combat balance guardrails, draft engine
- * rules, standings/bounty anti-snowball logic, and per-round fighter state tracking.
+ * Pure JVM checks for ROUNDS v4 card catalog integrity, combat balance guardrails, 3-card starter
+ * and N+1 shared draft rules, standings/pick-order logic, and per-round fighter state tracking.
  */
 public final class RoundsCheck {
     private static final double EPS = 1e-9;
@@ -31,18 +31,18 @@ public final class RoundsCheck {
         fighterState();
         textWrapping();
         System.out.println(
-                "Rounds: 63-active/108-total catalog, v3 balance guardrails, draft engine,"
+                "Rounds: 74-active/110-total catalog, v4 balance guardrails, shared draft engine,"
                         + " standings, fighter state and text wrapping passed");
     }
 
     private static void catalog() {
         RoundsCard[] cards = RoundsCard.values();
-        check(cards.length == 108, "Catalog must contain exactly 108 cards, got " + cards.length);
+        check(cards.length == 110, "Catalog must contain exactly 110 cards, got " + cards.length);
 
         List<RoundsCard> activeCards = RoundsCard.activeValues();
         check(
-                activeCards.size() == 63,
-                "Active pool must contain 63 cards, got " + activeCards.size());
+                activeCards.size() == 74,
+                "Active pool must contain 74 cards, got " + activeCards.size());
 
         int activeWeapons = 0;
         int activePerks = 0;
@@ -93,8 +93,8 @@ public final class RoundsCheck {
 
         check(RoundsCard.byId(null) == null, "byId(null) must return null");
         check(
-                activeWeapons == 13 && activePerks == 50 && inactiveCount == 45,
-                "Expected 13 active weapons, 50 active perks, 45 inactive legacy cards; got "
+                activeWeapons == 20 && activePerks == 54 && inactiveCount == 36,
+                "Expected 20 active weapons, 54 active perks, 36 inactive legacy cards; got "
                         + activeWeapons
                         + "/"
                         + activePerks
@@ -102,12 +102,18 @@ public final class RoundsCheck {
                         + inactiveCount);
         check(
                 activePerkRarities.get(CardRarity.COMMON) == 13
-                        && activePerkRarities.get(CardRarity.RARE) == 18
-                        && activePerkRarities.get(CardRarity.EPIC) == 11
-                        && activePerkRarities.get(CardRarity.LEGENDARY) == 5
+                        && activePerkRarities.get(CardRarity.RARE) == 19
+                        && activePerkRarities.get(CardRarity.EPIC) == 12
+                        && activePerkRarities.get(CardRarity.LEGENDARY) == 7
                         && activePerkRarities.get(CardRarity.CURSED) == 3,
-                "Expected 13 Common / 18 Rare / 11 Epic / 5 Legendary / 3 Cursed active perks, got "
+                "Expected 13 Common / 19 Rare / 12 Epic / 7 Legendary / 3 Cursed active perks, got "
                         + activePerkRarities);
+        check(
+                RoundsCard.W_SHOTGUN_CROSSBOW.activePool
+                        && RoundsCard.W_SHOTGUN_CROSSBOW.isWeapon()
+                        && RoundsCard.W_FANG_STAFF.activePool
+                        && RoundsCard.W_FANG_STAFF.isWeapon(),
+                "W_SHOTGUN_CROSSBOW and W_FANG_STAFF must be active weapons");
 
         check(
                 RoundsCard.AIR_RECOIL_FLIGHT.rarity == CardRarity.RARE
@@ -158,28 +164,64 @@ public final class RoundsCheck {
                         !I18n.plain(I18n.tr(threat.hintKey), ruLocale).isBlank(),
                         "Blank RU hint for " + threat.hintKey);
             }
+            Map<String, Object[]> sharedDraftKeys = new LinkedHashMap<>();
+            sharedDraftKeys.put("rounds.draft.title_weapon_3", new Object[0]);
+            sharedDraftKeys.put("rounds.draft.queue_title", new Object[0]);
+            sharedDraftKeys.put("rounds.draft.banner_shared_turn", new Object[0]);
+            sharedDraftKeys.put("rounds.draft.banner_shared_wait", new Object[0]);
+            sharedDraftKeys.put("rounds.draft.turn_yours", new Object[] {12});
+            sharedDraftKeys.put("rounds.draft.claimed_by", new Object[] {"Steve"});
+            sharedDraftKeys.put("rounds.draft.wait_turn_lore", new Object[] {"Steve"});
+            sharedDraftKeys.put("rounds.draft.shared_start", new Object[] {5});
+            sharedDraftKeys.put("rounds.draft.your_turn_bar", new Object[] {12});
+            sharedDraftKeys.put("rounds.draft.turn_waiting", new Object[] {"Steve", 12});
+            sharedDraftKeys.put("rounds.draft.queue_current", new Object[] {1, "Steve"});
+            sharedDraftKeys.put("rounds.draft.queue_done", new Object[] {1, "Steve"});
+            sharedDraftKeys.put("rounds.draft.queue_pending", new Object[] {2, "Alex"});
+            sharedDraftKeys.put("rounds.draft.shared_picked", new Object[] {"Steve", "Katana"});
+            sharedDraftKeys.put("rounds.draft.wait_turn_bar", new Object[] {"Steve", 12});
+            sharedDraftKeys.put("rounds.bar.shared_draft", new Object[] {2, 3, "Steve", 12});
+            for (var entry : sharedDraftKeys.entrySet()) {
+                String sharedKey = entry.getKey();
+                Object[] sampleArgs = entry.getValue();
+                check(I18n.has(sharedKey), "Missing shared draft i18n key: " + sharedKey);
+                check(
+                        !I18n.plain(I18n.tr(sharedKey, sampleArgs), Locale.ENGLISH).isBlank(),
+                        "Blank EN key: " + sharedKey);
+                check(
+                        !I18n.plain(I18n.tr(sharedKey, sampleArgs), ruLocale).isBlank(),
+                        "Blank RU key: " + sharedKey);
+            }
         } finally {
             I18n.unregister();
         }
     }
 
     private static void balanceGuardrails() {
-        checkApprox(RoundsBalance.MAX_BURST_DAMAGE, 12.0, "MAX_BURST_DAMAGE must be 12.0");
-        checkApprox(RoundsBalance.MAX_FLAT_BONUS, 4.5, "MAX_FLAT_BONUS must be 4.5");
+        checkApprox(RoundsBalance.MAX_BURST_DAMAGE, 18.0, "MAX_BURST_DAMAGE must be 18.0");
+        checkApprox(RoundsBalance.MAX_FLAT_BONUS, 9.0, "MAX_FLAT_BONUS must be 9.0");
         checkApprox(
-                RoundsBalance.MAX_DAMAGE_MULTIPLIER, 1.65, "MAX_DAMAGE_MULTIPLIER must be 1.65");
-        check(RoundsBalance.MAX_WEAPONS == 2, "MAX_WEAPONS must be 2");
+                RoundsBalance.MAX_DAMAGE_MULTIPLIER, 2.50, "MAX_DAMAGE_MULTIPLIER must be 2.50");
+        checkApprox(RoundsBalance.MAX_MAX_HP, 44.0, "MAX_MAX_HP must be 44.0");
+        checkApprox(RoundsBalance.MIN_SCALE, 0.65, "MIN_SCALE must be 0.65");
+        checkApprox(
+                RoundsBalance.MAX_SATIATED_PER_WINDOW, 3.5, "MAX_SATIATED_PER_WINDOW must be 3.5");
+        checkApprox(
+                RoundsBalance.MAX_SUSTAIN_PER_WINDOW, 8.0, "MAX_SUSTAIN_PER_WINDOW must be 8.0");
+        checkApprox(RoundsBalance.ANTI_HEAL_MULT, 0.40, "ANTI_HEAL_MULT must be 0.40");
+        check(RoundsBalance.MAX_WEAPONS == 3, "MAX_WEAPONS must be 3");
+        check(RoundsBalance.STARTER_CHOICE_COUNT == 3, "STARTER_CHOICE_COUNT must be 3");
         check(RoundsBalance.MAX_ACTIVE_PERK_GADGETS == 2, "MAX_ACTIVE_PERK_GADGETS must be 2");
         check(RoundsBalance.MAX_CURSED_CARDS == 1, "MAX_CURSED_CARDS must be 1");
-        checkApprox(
-                RoundsBalance.MAX_SATIATED_PER_WINDOW, 3.0, "MAX_SATIATED_PER_WINDOW must be 3.0");
-        checkApprox(
-                RoundsBalance.MAX_SUSTAIN_PER_WINDOW, 6.0, "MAX_SUSTAIN_PER_WINDOW must be 6.0");
+        check(
+                RoundsBalance.SHARED_DRAFT_TURN_SECONDS == 12L,
+                "SHARED_DRAFT_TURN_SECONDS must be 12");
+        checkApprox(RoundsBalance.SHIELD_MAX_STAMINA, 14.0, "SHIELD_MAX_STAMINA must be 14.0");
 
         checkApprox(
                 RoundsBalance.computeHitDamage(10.0, 5.0, 20.0),
-                21.0,
-                "Hit damage must clamp mult to 1.65 and flat bonus to 4.5");
+                34.0,
+                "Hit damage must clamp mult to 2.50 and flat bonus to 9.0");
         checkApprox(
                 RoundsBalance.computeHitDamage(10.0, 0.1, 0.0),
                 4.0,
@@ -189,66 +231,57 @@ public final class RoundsCheck {
                 0.0,
                 "Hit damage must never go negative");
 
-        // Separate weaponBonus bypasses perk MAX_FLAT_BONUS=4.5 while perk flatBonus remains capped
+        // Separate weaponBonus bypasses perk MAX_FLAT_BONUS=9.0 while perk flatBonus remains capped
         checkApprox(
                 RoundsBalance.computeHitDamage(6.0, 1.0, RoundsBalance.maceSmashBonus(5.0), 0.0),
-                11.0,
-                "Mace smash 6.0 + 5.0 must not be clipped by MAX_FLAT_BONUS");
+                12.0,
+                "Mace smash 6.0 + 6.0 must not be clipped by MAX_FLAT_BONUS");
         checkApprox(
-                RoundsBalance.computeHitDamage(6.5, 1.0, 2.5, 0.0),
-                9.0,
-                "Rail longshot 6.5 + 2.5 must not be clipped by MAX_FLAT_BONUS");
+                RoundsBalance.computeHitDamage(6.5, 1.0, 3.0, 0.0),
+                9.5,
+                "Rail longshot 6.5 + 3.0 must not be clipped by MAX_FLAT_BONUS");
         checkApprox(
-                RoundsBalance.computeHitDamage(6.0, 1.0, 5.0, 10.0),
-                15.5,
-                "Perk flatBonus caps at 4.5 while weaponBonus 5.0 remains intact");
+                RoundsBalance.computeHitDamage(6.0, 1.0, 5.0, 12.0),
+                20.0,
+                "Perk flatBonus caps at 9.0 while weaponBonus 5.0 remains intact");
 
-        // TURN 8 4-event burst check: Blood Axe active (+0.10) + Glass Cannon (+0.30) + Point Blank
-        // (+0.15)
-        // t=0ms crit 13.5625 -> 12.0 -> 8.640; t=650ms afterimage 3.85 -> 2.144;
-        // t=900ms crit 13.5625 -> remaining 8.15 -> 5.240; t=1500ms sticky bomb 3.0 -> 1.620
-        Deque<RoundsBalance.TimedAmount> burstTurn8 = new ArrayDeque<>();
-        double critReq = RoundsBalance.computeHitDamage(7.0 * 1.25, 1.0 + 0.10 + 0.30 + 0.15, 0.0);
-        checkApprox(critReq, 13.5625, "TURN 8 Blood Axe crit request");
-        double e1Raw = RoundsBalance.applyBurstBudget(burstTurn8, 0L, critReq);
-        double e2Raw = RoundsBalance.applyBurstBudget(burstTurn8, 650L, 3.85);
-        double e3Raw = RoundsBalance.applyBurstBudget(burstTurn8, 900L, critReq);
-        double e4Raw = RoundsBalance.applyBurstBudget(burstTurn8, 1_500L, 3.0);
-        checkApprox(e1Raw, 12.0, "TURN 8 t=0ms clamped to 12.0");
-        checkApprox(e2Raw, 3.85, "TURN 8 t=650ms afterimage unclipped");
-        checkApprox(e3Raw, 8.15, "TURN 8 t=900ms clamped to 12.0 - 3.85 = 8.15");
-        checkApprox(e4Raw, 3.0, "TURN 8 t=1500ms sticky bomb unclipped");
-        double totalAfterArmor =
-                RoundsBalance.armorAfter13(e1Raw)
-                        + RoundsBalance.armorAfter13(e2Raw)
-                        + RoundsBalance.armorAfter13(e3Raw)
-                        + RoundsBalance.armorAfter13(e4Raw);
-        check(
-                Math.abs(totalAfterArmor - 17.6449) < 0.01 && totalAfterArmor < 20.0,
-                "TURN 8 4-event burst after 13 armor must be ~17.645 HP < 20.0, got "
-                        + totalAfterArmor);
+        // 4-event burst check: Blood Axe active (+0.10) + Glass Cannon (+0.60) + Point Blank
+        // (+0.40) -> mult 2.10, crit request 19.845 -> clamped to 18.0 burst cap
+        Deque<RoundsBalance.TimedAmount> burstTurn = new ArrayDeque<>();
+        double critReq =
+                RoundsBalance.computeHitDamage(
+                        7.0 * 1.5 * RoundsBalance.MELEE_CRIT_SCALE, 1.0 + 0.10 + 0.60 + 0.40, 0.0);
+        checkApprox(critReq, 19.845, "Blood Axe v4 crit request");
+        double e1Raw = RoundsBalance.applyBurstBudget(burstTurn, 0L, critReq);
+        double e2Raw = RoundsBalance.applyBurstBudget(burstTurn, 650L, 4.8);
+        double e3Raw = RoundsBalance.applyBurstBudget(burstTurn, 900L, critReq);
+        double e4Raw = RoundsBalance.applyBurstBudget(burstTurn, 1_500L, 5.5);
+        checkApprox(e1Raw, 18.0, "t=0ms clamped to MAX_BURST_DAMAGE 18.0");
+        checkApprox(e2Raw, 4.8, "t=650ms afterimage unclipped after 500ms window");
+        checkApprox(e3Raw, 13.2, "t=900ms clamped to 18.0 - 4.8 = 13.2");
+        checkApprox(e4Raw, 5.5, "t=1500ms sticky bomb unclipped");
 
         // 500ms vs 501ms burst window boundary
         Deque<RoundsBalance.TimedAmount> burst = new ArrayDeque<>();
-        checkApprox(RoundsBalance.applyBurstBudget(burst, 1_000L, 8.0), 8.0, "First burst hit");
+        checkApprox(RoundsBalance.applyBurstBudget(burst, 1_000L, 12.0), 12.0, "First burst hit");
         checkApprox(
-                RoundsBalance.applyBurstBudget(burst, 1_200L, 8.0),
-                4.0,
-                "Second burst hit capped at remaining 4.0");
+                RoundsBalance.applyBurstBudget(burst, 1_200L, 10.0),
+                6.0,
+                "Second burst hit capped at remaining 6.0");
         checkApprox(
                 RoundsBalance.applyBurstBudget(burst, 1_500L, 5.0),
                 0.0,
                 "Exact 500ms boundary still within window");
         checkApprox(
-                RoundsBalance.applyBurstBudget(burst, 1_501L, 12.0),
-                8.0,
-                "At 501ms only the 1000ms entry expires, leaving 8.0 capacity");
-        checkApprox(
-                RoundsBalance.applyBurstBudget(burst, 2_002L, 12.0),
+                RoundsBalance.applyBurstBudget(burst, 1_501L, 18.0),
                 12.0,
+                "At 501ms only the 1000ms entry expires, leaving 12.0 capacity");
+        checkApprox(
+                RoundsBalance.applyBurstBudget(burst, 2_002L, 18.0),
+                18.0,
                 "Burst budget resets cleanly after all entries age past 500ms");
 
-        // Shared sustain (6.0/5s) + SATIATED sub-limit (3.0/5s)
+        // Shared sustain (8.0/5s) + SATIATED sub-limit (3.5/5s)
         Deque<RoundsBalance.TimedAmount> satiated = new ArrayDeque<>();
         Deque<RoundsBalance.TimedAmount> sustain = new ArrayDeque<>();
         checkApprox(
@@ -257,38 +290,38 @@ public final class RoundsCheck {
                 "First satiated heal granted");
         checkApprox(
                 RoundsBalance.applySatiatedBudget(satiated, sustain, 12_000L, 2.0),
-                1.0,
-                "Second satiated heal capped at 3.0 SATIATED limit");
+                1.5,
+                "Second satiated heal capped at 3.5 SATIATED limit");
         checkApprox(
                 RoundsBalance.remainingSustainBudget(sustain, 12_000L),
-                3.0,
-                "3.0 card/absorption sustain must remain out of 6.0 after 3.0 SATIATED");
+                4.5,
+                "4.5 card/absorption sustain must remain out of 8.0 after 3.5 SATIATED");
         checkApprox(
-                RoundsBalance.applySustainBudget(sustain, 12_500L, 4.0),
-                3.0,
-                "Card heal uses remaining 3.0 sustain budget");
+                RoundsBalance.applySustainBudget(sustain, 12_500L, 6.0),
+                4.5,
+                "Card heal uses remaining 4.5 sustain budget");
         checkApprox(
                 RoundsBalance.applySatiatedBudget(satiated, sustain, 15_000L, 2.0),
                 0.0,
                 "Sustain cap holds at exact 5000ms boundary");
         checkApprox(
                 RoundsBalance.applySatiatedBudget(satiated, sustain, 17_501L, 5.0),
-                3.0,
-                "Satiated resets to 3.0 after 5001ms");
+                3.5,
+                "Satiated resets to 3.5 after 5001ms");
         checkApprox(
                 RoundsBalance.applySustainBudget(sustain, 17_501L, 5.0),
-                3.0,
-                "Shared sustain respects 3.0 already spent by satiated in the new window");
+                4.5,
+                "Shared sustain respects 3.5 already spent by satiated in the new window");
 
-        // Effective max HP with Blood Pact (80%) and Glass Cannon (cap 12.0)
+        // Effective max HP with Blood Pact (75%) and Glass Cannon (cap 12.0)
         checkApprox(
                 RoundsBalance.computeEffectiveMaxHp(0.0, false, true),
-                16.0,
-                "Blood Pact reduces default 20.0 max HP to 80% (16.0)");
+                15.0,
+                "Blood Pact reduces default 20.0 max HP to 75% (15.0)");
         checkApprox(
                 RoundsBalance.computeEffectiveMaxHp(4.0, false, true),
-                19.2,
-                "Blood Pact applies 80% after bonus HP");
+                18.0,
+                "Blood Pact applies 75% after bonus HP");
         checkApprox(
                 RoundsBalance.computeEffectiveMaxHp(-12.0, false, true),
                 10.0,
@@ -304,23 +337,23 @@ public final class RoundsCheck {
         checkApprox(
                 RoundsBalance.computeEffectiveMaxHp(0.0, false), 20.0, "Default max HP is 20.0");
         checkApprox(
-                RoundsBalance.computeEffectiveMaxHp(25.0, false),
-                34.0,
-                "Non-Glass Cannon clamps high max HP to 34.0");
+                RoundsBalance.computeEffectiveMaxHp(30.0, false),
+                44.0,
+                "Non-Glass Cannon clamps high max HP to 44.0");
 
-        checkApprox(RoundsBalance.clampScale(0.3), 0.75, "Scale min clamp");
+        checkApprox(RoundsBalance.clampScale(0.3), 0.65, "Scale min clamp");
         checkApprox(RoundsBalance.clampScale(1.1), 1.1, "Scale mid passthrough");
         checkApprox(RoundsBalance.clampScale(2.2), 1.40, "Scale max clamp");
 
         checkApprox(RoundsBalance.clampPassiveDr(-0.1), 0.0, "Passive DR min clamp");
         checkApprox(RoundsBalance.clampPassiveDr(0.25), 0.25, "Passive DR mid passthrough");
-        checkApprox(RoundsBalance.clampPassiveDr(0.75), 0.35, "Passive DR max clamp");
+        checkApprox(RoundsBalance.clampPassiveDr(0.75), 0.50, "Passive DR max clamp");
 
         checkApprox(RoundsBalance.clampKnockback(0.05), 0.25, "Knockback min clamp");
         checkApprox(RoundsBalance.clampKnockback(1.25), 1.25, "Knockback mid passthrough");
         checkApprox(RoundsBalance.clampKnockback(3.0), 1.80, "Knockback max clamp");
 
-        check(RoundsBalance.applyCooldown(10_000L, 0.80, false) == 6_500L, "CDR must cap at 35%");
+        check(RoundsBalance.applyCooldown(10_000L, 0.80, false) == 4_500L, "CDR must cap at 55%");
         check(
                 RoundsBalance.applyCooldown(10_000L, 0.20, false) == 8_000L,
                 "20% CDR reduces 10s cooldown to 8s");
@@ -330,11 +363,11 @@ public final class RoundsCheck {
 
         checkApprox(RoundsBalance.maceSmashBonus(1.49), 0.0, "Mace smash < 1.5 blocks is 0");
         checkApprox(RoundsBalance.maceSmashBonus(2.0), 1.5, "Mace smash at 2 blocks is 1.5");
-        checkApprox(RoundsBalance.maceSmashBonus(10.0), 5.0, "Mace smash caps at 5.0");
+        checkApprox(RoundsBalance.maceSmashBonus(10.0), 6.0, "Mace smash caps at 6.0");
 
-        checkApprox(RoundsBalance.meteorDamage(3.49), 0.0, "Meteor slam < 3.5 blocks is 0");
-        checkApprox(RoundsBalance.meteorDamage(3.5), 3.0, "Meteor slam at 3.5 blocks is 3.0");
-        checkApprox(RoundsBalance.meteorDamage(15.0), 5.5, "Meteor slam caps at 5.5");
+        checkApprox(RoundsBalance.meteorDamage(2.49), 0.0, "Meteor slam < 2.5 blocks is 0");
+        checkApprox(RoundsBalance.meteorDamage(2.5), 5.0, "Meteor slam at 2.5 blocks is 5.0");
+        checkApprox(RoundsBalance.meteorDamage(15.0), 8.5, "Meteor slam caps at 8.5");
         checkApprox(
                 RoundsBalance.AIRBORNE_MIN_HEIGHT, 0.60, "Airborne height threshold must be 0.60");
     }
@@ -345,16 +378,19 @@ public final class RoundsCheck {
         verifyModeProgression(RoundsMode.DUEL, 1, 6, 7);
         verifyModeProgression(RoundsMode.CHAOS, 1, 4, 5);
 
-        // Starter draft always offers 4 distinct active weapons with MELEE + RANGED via 2 distinct
-        // items (W_HARPOON alone must never satisfy both).
+        // Starter draft always offers 3 distinct active weapons with MELEE + RANGED via 2 distinct
+        // items (W_HARPOON alone must never satisfy both), and 0 rerolls.
         UUID starterP = UUID.randomUUID();
         RoundsDraftEngine starterVerifyEngine =
                 new RoundsDraftEngine(RoundsMode.ENDURANCE, new Random(77L));
         for (int i = 0; i < 200; i++) {
             starterVerifyEngine.beginStarterDraft(List.of(starterP));
-            List<RoundsCard> offer = starterVerifyEngine.state(starterP).currentOffer;
-            check(offer.size() == 4, "Starter draft must offer 4 weapons");
-            check(Set.copyOf(offer).size() == 4, "Starter offers must be 4 distinct cards");
+            RoundsDraftEngine.DraftState ds = starterVerifyEngine.state(starterP);
+            check(ds.rerollsRemaining == 0, "Starter draft must have 0 rerolls");
+            check(!starterVerifyEngine.reroll(starterP, false, false), "reroll() must be false");
+            List<RoundsCard> offer = ds.currentOffer;
+            check(offer.size() == 3, "Starter draft must offer 3 weapons");
+            check(Set.copyOf(offer).size() == 3, "Starter offers must be 3 distinct cards");
             boolean distinctPair = false;
             for (int a = 0; a < offer.size(); a++) {
                 RoundsCard ca = offer.get(a);
@@ -371,54 +407,115 @@ public final class RoundsCheck {
                     "Starter draft must include MELEE and RANGED via 2 distinct weapons: " + offer);
         }
 
-        // Underdog vs leader choices (everyone gets 4) and extra reroll
-        UUID leader = UUID.randomUUID();
-        UUID underdog = UUID.randomUUID();
-        List<UUID> duelPair = List.of(leader, underdog);
-        RoundsStandings standings = new RoundsStandings(duelPair, RoundsMode.GROUP);
-        standings.startRound(duelPair);
-        standings.recordElimination(underdog);
-        standings.finishRound(List.of(leader));
+        // Sequential Shared-Pool N + 1 Draft (between rounds)
+        UUID p1 = UUID.randomUUID();
+        UUID p2 = UUID.randomUUID();
+        UUID p3 = UUID.randomUUID();
+        UUID p4 = UUID.randomUUID();
+        List<UUID> pickOrder = List.of(p4, p3, p2, p1);
+        RoundsStandings standings = new RoundsStandings(pickOrder, RoundsMode.GROUP);
+        standings.startRound(pickOrder);
+        standings.recordElimination(p4);
+        standings.recordElimination(p3);
+        standings.recordElimination(p2);
+        standings.finishRound(List.of(p1));
 
-        RoundsDraftEngine betweenEngine = new RoundsDraftEngine(RoundsMode.GROUP, new Random(101L));
-        betweenEngine.beginBetweenDraft(duelPair, standings);
-        RoundsDraftEngine.DraftState underdogState = betweenEngine.state(underdog);
-        RoundsDraftEngine.DraftState leaderState = betweenEngine.state(leader);
-        check(underdogState.currentOffer.size() == 4, "Underdog must receive 4 choices");
-        check(underdogState.rerollsRemaining == 2, "Underdog must receive extra reroll");
-        check(leaderState.currentOffer.size() == 4, "Leader must also receive 4 choices");
-        check(leaderState.rerollsRemaining == 1, "Leader gets base 1 reroll");
+        RoundsDraftEngine sharedEngine = new RoundsDraftEngine(RoundsMode.GROUP, new Random(101L));
+        for (UUID id : pickOrder) {
+            sharedEngine.deck(id).addCard(RoundsCard.W_KATANA);
+        }
+        RoundsDraftEngine.SharedDraftState shared =
+                sharedEngine.beginSharedBetweenDraft(pickOrder, standings);
+        check(
+                shared.pool.size() == pickOrder.size() + 1,
+                "Shared pool must contain N + 1 cards (5), got " + shared.pool.size());
+        check(
+                Set.copyOf(shared.pool).size() == shared.pool.size(),
+                "Shared pool cards must all be distinct");
+        for (RoundsCard c : shared.pool) {
+            check(c.activePool, "Shared pool must only contain active cards: " + c);
+        }
+        check(p4.equals(shared.currentPicker()), "1st eliminated must pick 1st");
+        check(
+                sharedEngine.pickShared(p1, 0) == null,
+                "Non-current picker must not be allowed to pick");
+        check(
+                sharedEngine.pickShared(p4, -1) == null
+                        && sharedEngine.pickShared(p4, shared.pool.size()) == null,
+                "Out-of-bounds slot must return null");
 
-        // Between-round 4-card offers: 4 distinct eligible active cards; 2nd weapon only in Slot 4
-        RoundsDraftEngine.PlayerDeck oneWeaponDeck = new RoundsDraftEngine.PlayerDeck();
-        oneWeaponDeck.addCard(RoundsCard.W_KATANA);
-        for (int i = 0; i < 300; i++) {
-            List<RoundsCard> offer =
-                    betweenEngine.rollOffer(oneWeaponDeck, false, false, false, false, 4, Set.of());
-            check(offer.size() == 4, "Between-round offer must contain 4 choices");
-            check(Set.copyOf(offer).size() == 4, "Between-round offer must have 4 distinct cards");
-            for (int slot = 0; slot < offer.size(); slot++) {
-                RoundsCard card = offer.get(slot);
-                check(
-                        card.activePool,
-                        "Between-round offer must never contain inactive card: " + card);
-                if (slot < 3) {
-                    check(
-                            !card.isWeapon(),
-                            "2nd weapon may only appear in Slot 4, found in slot "
-                                    + slot
-                                    + ": "
-                                    + card);
-                }
+        RoundsCard p4Pick = sharedEngine.pickShared(p4, 0);
+        check(p4Pick != null, "Current picker p4 must succeed on slot 0");
+        check(!shared.isAvailable(0), "Claimed slot 0 must become unavailable");
+        check(
+                sharedEngine.pickShared(p3, 0) == null,
+                "Already claimed slot 0 must return null for p3");
+        check(p3.equals(shared.currentPicker()), "2nd eliminated p3 must pick next");
+        check(sharedEngine.pickShared(p3, 1) != null, "p3 pick slot 1 must succeed");
+        check(p2.equals(shared.currentPicker()), "p2 must pick 3rd");
+        check(sharedEngine.pickShared(p2, 2) != null, "p2 pick slot 2 must succeed");
+        check(p1.equals(shared.currentPicker()), "Winner p1 must pick last");
+        check(sharedEngine.pickShared(p1, 3) != null, "p1 pick slot 3 must succeed");
+        check(shared.isDone() && shared.currentPicker() == null, "Shared draft must be done");
+        check(shared.remainingCount() == 1, "Exactly 1 card must remain unclaimed after N picks");
+
+        // Duel mode shared draft respects duelAllowed and pool size 3
+        RoundsDraftEngine duelSharedEngine =
+                new RoundsDraftEngine(RoundsMode.DUEL, new Random(202L));
+        List<UUID> duelOrder = List.of(p2, p1);
+        for (int seed = 0; seed < 25; seed++) {
+            RoundsDraftEngine.SharedDraftState duelShared =
+                    duelSharedEngine.beginSharedBetweenDraft(duelOrder, null);
+            check(duelShared.pool.size() == 3, "Duel shared pool must have N + 1 = 3 cards");
+            for (RoundsCard c : duelShared.pool) {
+                check(c.duelAllowed && c.activePool, "Duel shared card must be duelAllowed: " + c);
             }
         }
 
-        // Max 2 weapons and no weapons offered once holding 2 weapons
+        // autoPickCurrentShared() avoids CURSED cards whenever any non-cursed slot is available
+        boolean sawCursedAndNonCursed = false;
+        for (long seed = 0; seed < 300; seed++) {
+            RoundsDraftEngine autoSharedEngine =
+                    new RoundsDraftEngine(RoundsMode.CHAOS, new Random(seed));
+            RoundsDraftEngine.SharedDraftState customShared =
+                    autoSharedEngine.beginSharedBetweenDraft(List.of(p1, p2, p3, p4), null);
+            boolean hasCursed = false;
+            int nonCursedCount = 0;
+            for (int i = 0; i < customShared.pool.size(); i++) {
+                if (customShared.pool.get(i).isCursed()) {
+                    hasCursed = true;
+                } else {
+                    nonCursedCount++;
+                }
+            }
+            if (hasCursed && nonCursedCount >= 1) {
+                sawCursedAndNonCursed = true;
+                int claimed = 0;
+                for (int i = 0; i < customShared.pool.size() && claimed < nonCursedCount - 1; i++) {
+                    if (!customShared.pool.get(i).isCursed()) {
+                        customShared.claimedBy.put(i, p1);
+                        claimed++;
+                    }
+                }
+                RoundsCard autoPicked = autoSharedEngine.autoPickCurrentShared();
+                check(
+                        autoPicked != null && !autoPicked.isCursed(),
+                        "autoPickCurrentShared must avoid CURSED when any non-cursed option"
+                                + " exists");
+                break;
+            }
+        }
+        check(
+                sawCursedAndNonCursed,
+                "Expected at least one shared pool with both cursed and non-cursed cards");
+
+        // Max 3 weapons and no weapons offered once holding 3 weapons
         RoundsDraftEngine.PlayerDeck cappedWeaponsDeck = new RoundsDraftEngine.PlayerDeck();
         cappedWeaponsDeck.addCard(RoundsCard.W_KATANA);
         cappedWeaponsDeck.addCard(RoundsCard.W_FLAME_BOW);
         cappedWeaponsDeck.addCard(RoundsCard.W_AEGIS_SHIELD);
-        check(cappedWeaponsDeck.weaponCount() == 2, "PlayerDeck must enforce MAX_WEAPONS == 2");
+        cappedWeaponsDeck.addCard(RoundsCard.W_SHOTGUN_CROSSBOW);
+        check(cappedWeaponsDeck.weaponCount() == 3, "PlayerDeck must enforce MAX_WEAPONS == 3");
         RoundsDraftEngine weaponCapEngine =
                 new RoundsDraftEngine(RoundsMode.GROUP, new Random(303L));
         for (int i = 0; i < 200; i++) {
@@ -428,9 +525,11 @@ public final class RoundsCheck {
             for (RoundsCard card : offer) {
                 check(
                         !card.isWeapon(),
-                        "No weapons may be offered once player holds MAX_WEAPONS (2)");
+                        "No weapons may be offered once player holds MAX_WEAPONS (3)");
             }
         }
+
+        RoundsDraftEngine betweenEngine = new RoundsDraftEngine(RoundsMode.GROUP, new Random(101L));
 
         // MAX_ACTIVE_PERK_GADGETS == 2
         RoundsDraftEngine.PlayerDeck gadgetDeck = new RoundsDraftEngine.PlayerDeck();
@@ -509,7 +608,7 @@ public final class RoundsCheck {
         verifyMutualExclusion(betweenEngine, RoundsCard.PHY_GOLIATH, RoundsCard.PHY_TINY_BUG);
 
         // Capability gates: W_HARPOON alone never gets
-        // Multishot/Ricochet/RecoilFlight/EnderShot/WoolPierce
+        // RecoilFlight/EnderShot/WoolPierce (while Multishot/Ricochet have v4 melee modes)
         RoundsDraftEngine.PlayerDeck harpoonDeck = new RoundsDraftEngine.PlayerDeck();
         harpoonDeck.addCard(RoundsCard.W_HARPOON);
         RoundsDraftEngine gateEngine = new RoundsDraftEngine(RoundsMode.GROUP, new Random(404L));
@@ -518,16 +617,14 @@ public final class RoundsCheck {
                     gateEngine.rollOffer(harpoonDeck, false, false, false, false, 4, Set.of());
             for (RoundsCard card : offer) {
                 check(
-                        card != RoundsCard.PHY_MULTISHOT
-                                && card != RoundsCard.PHY_RICOCHET
-                                && card != RoundsCard.AIR_RECOIL_FLIGHT
+                        card != RoundsCard.AIR_RECOIL_FLIGHT
                                 && card != RoundsCard.PERK_ENDER_SHOT
                                 && card != RoundsCard.PERK_WOOL_PIERCE,
                         "W_HARPOON-only deck must never be offered " + card);
             }
         }
 
-        // PERK_WOOL_PIERCE only for Bow / Crossbow (never Frost Orbs)
+        // PERK_WOOL_PIERCE only for Bow / Crossbow / Shotgun Crossbow (never Frost Orbs)
         RoundsDraftEngine.PlayerDeck frostDeck = new RoundsDraftEngine.PlayerDeck();
         frostDeck.addCard(RoundsCard.W_FROST_ORBS);
         check(
@@ -543,24 +640,26 @@ public final class RoundsCheck {
         check(
                 gateEngine.isEligible(railDeck, RoundsCard.PERK_WOOL_PIERCE, false, false, false),
                 "PERK_WOOL_PIERCE must be eligible for W_RAIL_CROSSBOW");
+        RoundsDraftEngine.PlayerDeck shotgunDeck = new RoundsDraftEngine.PlayerDeck();
+        shotgunDeck.addCard(RoundsCard.W_SHOTGUN_CROSSBOW);
+        check(
+                gateEngine.isEligible(
+                        shotgunDeck, RoundsCard.PERK_WOOL_PIERCE, false, false, false),
+                "PERK_WOOL_PIERCE must be eligible for W_SHOTGUN_CROSSBOW");
 
-        // EL_CATALYST requires hasStatusSource; EL_PYRO_SKIN alone does NOT satisfy it
+        // EL_CATALYST requires hasStatusSource; EL_PYRO_SKIN counts as a status source (fire aura)
         RoundsDraftEngine.PlayerDeck katanaOnlyDeck = new RoundsDraftEngine.PlayerDeck();
         katanaOnlyDeck.addCard(RoundsCard.W_KATANA);
         check(
                 !gateEngine.isEligible(katanaOnlyDeck, RoundsCard.EL_CATALYST, false, false, false),
                 "EL_CATALYST must not be eligible for W_KATANA alone");
-        katanaOnlyDeck.addCard(RoundsCard.EL_PYRO_SKIN);
-        check(
-                !gateEngine.isEligible(katanaOnlyDeck, RoundsCard.EL_CATALYST, false, false, false),
-                "EL_PYRO_SKIN alone must NOT satisfy EL_CATALYST hasStatusSource");
         katanaOnlyDeck.addCard(RoundsCard.EL_IGNITE_CRIT);
         check(
                 gateEngine.isEligible(katanaOnlyDeck, RoundsCard.EL_CATALYST, false, false, false),
                 "EL_CATALYST must become eligible once a real status source is owned");
 
         // Counterpick snapshot: opponent with W_FLAME_BOW triggers EL_PYRO_SKIN with hint
-        // rounds.counter.fire, never self-counters, and reroll preserves snapshot & avoids prior 4
+        // rounds.counter.fire, never self-counters, and reroll() returns false
         UUID fireOpp = UUID.randomUUID();
         UUID defender = UUID.randomUUID();
         boolean sawCounterPick = false;
@@ -585,42 +684,13 @@ public final class RoundsCheck {
                     && "rounds.counter.fire"
                             .equals(defState.offerCounterHints.get(RoundsCard.EL_PYRO_SKIN))) {
                 sawCounterPick = true;
-                List<RoundsCard> beforeReroll = defState.currentOffer;
-                Map<RoundsDraftEngine.LobbyThreat, Integer> snapshotBefore =
-                        defState.threatSnapshot;
-                check(counterEngine.reroll(defender, false, false), "Counter reroll must succeed");
-                check(
-                        defState.threatSnapshot.equals(snapshotBefore),
-                        "Reroll must preserve threatSnapshot");
-                check(
-                        defState.currentOffer.size() == 4
-                                && Collections.disjoint(beforeReroll, defState.currentOffer),
-                        "Reroll must avoid previous 4 offers when pool allows");
+                check(!counterEngine.reroll(defender, false, false), "Reroll is removed in v4");
                 break;
             }
         }
         check(sawCounterPick, "Expected EL_PYRO_SKIN counterpick with rounds.counter.fire hint");
 
-        // Reroll decrements rerollsRemaining and deals fresh 4-card offer, returns false at 0
-        UUID p = UUID.randomUUID();
-        RoundsDraftEngine rerollEngine = new RoundsDraftEngine(RoundsMode.GROUP, new Random(202L));
-        rerollEngine.beginStarterDraft(List.of(p));
-        RoundsDraftEngine.DraftState rerollState = rerollEngine.state(p);
-        List<RoundsCard> initialOffer = rerollState.currentOffer;
-        check(initialOffer.size() == 4, "Starter draft must offer 4 weapons");
-        check(rerollState.rerollsRemaining == 1, "Starter draft begins with 1 reroll");
-        check(rerollEngine.reroll(p, false, false), "First reroll must succeed");
-        check(rerollState.rerollsRemaining == 0, "Reroll must decrement rerollsRemaining");
-        check(
-                rerollState.currentOffer.size() == 4
-                        && Collections.disjoint(initialOffer, rerollState.currentOffer),
-                "Reroll must deal 4 fresh distinct weapons avoiding previous 4");
-        List<RoundsCard> afterReroll = rerollState.currentOffer;
-        check(!rerollEngine.reroll(p, false, false), "Reroll at 0 must return false");
-        check(rerollState.rerollsRemaining == 0, "Rerolls must stay at 0");
-        check(rerollState.currentOffer.equals(afterReroll), "Failed reroll must not change offer");
-
-        // Duel mode exclusion and starter exclusion for META_PLAGIARISM
+        // Duel mode exclusion for active cards and starter exclusion for META_PLAGIARISM
         RoundsDraftEngine duelEngine = new RoundsDraftEngine(RoundsMode.DUEL, new Random(505L));
         RoundsDraftEngine.PlayerDeck emptyDeck = new RoundsDraftEngine.PlayerDeck();
         for (int i = 0; i < 200; i++) {
@@ -695,14 +765,12 @@ public final class RoundsCheck {
                         && state.picksRemaining == expectedStarterPicks,
                 mode.id + " starter picks mismatch");
         check(state.weaponOnlyCurrentPick, mode.id + " first starter pick must be weapon-only");
+        check(state.currentOffer.size() == 3, mode.id + " starter draft must offer 3 weapons");
         for (RoundsCard card : state.currentOffer) {
             check(card.isWeapon(), mode.id + " starter pick 1 must offer strictly weapons");
         }
 
         for (int pickIdx = 0; pickIdx < expectedStarterPicks; pickIdx++) {
-            if (pickIdx > 0) {
-                check(!state.weaponOnlyCurrentPick, mode.id + " perk slot must not be weapon-only");
-            }
             check(engine.pick(player, 0, false, false) != null, "Starter pick must succeed");
         }
         check(state.done(), "Starter draft must complete after all starter picks");
@@ -711,11 +779,11 @@ public final class RoundsCheck {
                 mode.id + " deck size after starter draft");
 
         for (int round = 0; round < betweenRoundsCount; round++) {
-            engine.beginBetweenDraft(roster, null);
-            RoundsDraftEngine.DraftState between = engine.state(player);
-            while (!between.done()) {
-                check(engine.pick(player, 0, false, false) != null, "Between pick must succeed");
-            }
+            RoundsDraftEngine.SharedDraftState shared =
+                    engine.beginSharedBetweenDraft(roster, null);
+            check(shared.pool.size() == 2, mode.id + " 1-player shared pool must be N + 1 = 2");
+            check(engine.pickShared(player, 0) != null, "Shared between pick must succeed");
+            check(shared.isDone(), "Shared draft must finish after all players pick");
         }
         check(
                 engine.deck(player).totalCardCount() == expectedTotalCards,
@@ -829,6 +897,43 @@ public final class RoundsCheck {
             sweep.finishRound(List.of(d1));
             check(sweep.matchComplete() == (i == 3), "End a sweep on the third point");
         }
+
+        // draftPickOrder: 1st eliminated picks 1st, 2nd eliminated picks 2nd, winner picks last
+        RoundsStandings pickOrderStd = new RoundsStandings(players, RoundsMode.GROUP);
+        pickOrderStd.startRound(players);
+        pickOrderStd.recordElimination(p3);
+        pickOrderStd.recordElimination(p2);
+        pickOrderStd.recordElimination(p4);
+        pickOrderStd.finishRound(List.of(p1));
+        check(
+                pickOrderStd
+                        .draftPickOrder(players, Map.of(p1, 12.0))
+                        .equals(List.of(p3, p2, p4, p1)),
+                "draftPickOrder must order 1st dead -> 2nd dead -> 3rd dead -> winner");
+
+        // Draw survivors: lowest HP picks earlier, ties broken by lowest points then roster order
+        RoundsStandings drawOrder = new RoundsStandings(players, RoundsMode.GROUP);
+        drawOrder.startRound(players);
+        drawOrder.recordElimination(p4);
+        drawOrder.finishRound(List.of(p1, p2, p3));
+        // p1, p2, p3 all have 3 pts; sort by survivor HP: p2 (5.0) < p3 (14.0) < p1 (18.0)
+        List<UUID> drawPick =
+                drawOrder.draftPickOrder(players, Map.of(p1, 18.0, p2, 5.0, p3, 14.0));
+        check(
+                drawPick.equals(List.of(p4, p2, p3, p1)),
+                "Draw survivors must be ordered after eliminated by lowest HP, got " + drawPick);
+        // Equal HP tie-break by lowest match points
+        drawOrder.startRound(players);
+        drawOrder.recordKill(p1, p4);
+        drawOrder.recordKill(p1, p4); // p1 now has +1 kill pt (4 pts vs p2's 3 pts)
+        drawOrder.recordElimination(p4);
+        drawOrder.finishRound(List.of(p1, p2, p3));
+        List<UUID> hpTiedPick =
+                drawOrder.draftPickOrder(players, Map.of(p1, 10.0, p2, 10.0, p3, 10.0));
+        check(
+                hpTiedPick.equals(List.of(p4, p2, p3, p1)),
+                "Equal-HP draw survivors must break ties by lowest points then roster order, got "
+                        + hpTiedPick);
     }
 
     private static void fighterState() {
@@ -863,11 +968,11 @@ public final class RoundsCheck {
         check(!state.canDarken(6_999L), "Darkness immunity must hold for 6000ms");
         check(state.canDarken(7_000L), "Darkness immunity expires at 6000ms");
 
-        // Unified non-stacking anti-heal (3s)
+        // Unified non-stacking anti-heal (4s)
         check(!state.hasAntiHeal(1_000L), "Anti-heal initially inactive");
         state.applyAntiHeal(1_000L);
-        check(state.hasAntiHeal(3_999L), "Anti-heal lasts 3000ms");
-        check(!state.hasAntiHeal(4_000L), "Anti-heal expires at 3000ms");
+        check(state.hasAntiHeal(4_999L), "Anti-heal lasts 4000ms");
+        check(!state.hasAntiHeal(5_000L), "Anti-heal expires at 4000ms");
 
         // healthLostInLast over 3.5s window
         Location pos = new Location(null, 0.5, 80.0, 0.5);

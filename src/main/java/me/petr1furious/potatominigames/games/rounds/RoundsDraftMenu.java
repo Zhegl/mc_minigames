@@ -22,15 +22,24 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-/** Per-viewer 45-slot draft chest menu for ROUNDS weapon and perk card selection. */
+/**
+ * Per-viewer draft chest menus: 45-slot starter weapon draft and 54-slot sequential shared-pool
+ * between-round draft.
+ */
 final class RoundsDraftMenu {
     private static final int INVENTORY_SIZE = 45;
-    private static final int REROLL_SLOT = 38;
-    private static final int PROGRESS_SLOT = 40;
-    private static final int BUILD_SLOT = 42;
+    private static final int INVENTORY_SIZE_SHARED = 54;
+    private static final int PROGRESS_SLOT = 39;
+    private static final int BUILD_SLOT = 41;
+    private static final int SHARED_QUEUE_SLOT = 48;
+    private static final int SHARED_BUILD_SLOT = 50;
     private static final int MAX_BUILD_LINES = 12;
     private static final int[] BORDER_SLOTS = {
-        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 18, 26, 27, 35, 36, 37, 39, 41, 43, 44
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 18, 26, 27, 35, 36, 37, 38, 40, 42, 43, 44
+    };
+    private static final int[] SHARED_BORDER_SLOTS = {
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 18, 26, 27, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+        46, 47, 49, 51, 52, 53
     };
 
     enum Action {
@@ -47,13 +56,13 @@ final class RoundsDraftMenu {
         final RoundsDraftMenu owner;
         final UUID player;
         final Map<Integer, Integer> choiceSlots = new HashMap<>();
-        final boolean canReroll;
+        final boolean isCurrentPicker;
         Inventory inventory;
 
-        Holder(RoundsDraftMenu owner, UUID player, boolean canReroll) {
+        Holder(RoundsDraftMenu owner, UUID player, boolean isCurrentPicker) {
             this.owner = owner;
             this.player = player;
-            this.canReroll = canReroll;
+            this.isCurrentPicker = isCurrentPicker;
         }
 
         @Override
@@ -71,15 +80,13 @@ final class RoundsDraftMenu {
                 || player == null
                 || !(inv.getHolder() instanceof Holder holder)
                 || holder.owner != this
-                || !holder.player.equals(player.getUniqueId())) {
+                || !holder.player.equals(player.getUniqueId())
+                || !holder.isCurrentPicker) {
             return ClickResult.NONE;
         }
         Integer index = holder.choiceSlots.get(slot);
         if (index != null) {
             return new ClickResult(Action.PICK, index);
-        }
-        if (slot == REROLL_SLOT && holder.canReroll) {
-            return new ClickResult(Action.REROLL, -1);
         }
         return ClickResult.NONE;
     }
@@ -118,7 +125,7 @@ final class RoundsDraftMenu {
             List<RoundsCard> ownedWeapons,
             boolean weaponOnly,
             Map<RoundsCard, String> counterHints) {
-        Holder holder = new Holder(this, player.getUniqueId(), rerolls > 0);
+        Holder holder = new Holder(this, player.getUniqueId(), true);
         Component title =
                 totalPicks == 1
                         ? I18n.tr(
@@ -145,11 +152,10 @@ final class RoundsDraftMenu {
             int current = ownedStacks != null ? ownedStacks.getOrDefault(card, 0) : 0;
             String hintKey = counterHints != null ? counterHints.get(card) : null;
             holder.choiceSlots.put(slot, i);
-            holder.inventory.setItem(slot, buildCardItem(card, current, hintKey, player));
+            holder.inventory.setItem(slot, buildCardItem(card, current, hintKey, true, player));
             holder.inventory.setItem(slot + 9, buildRarityPane(card.rarity, player));
         }
 
-        holder.inventory.setItem(REROLL_SLOT, I18n.item(buildRerollItem(rerolls), player));
         holder.inventory.setItem(
                 PROGRESS_SLOT,
                 I18n.item(buildProgressItem(pickNumber, totalPicks, underdog), player));
@@ -157,6 +163,72 @@ final class RoundsDraftMenu {
                 BUILD_SLOT, I18n.item(buildSummaryBook(ownedStacks, ownedWeapons), player));
 
         player.openInventory(holder.inventory);
+    }
+
+    void openShared(
+            Player viewer,
+            RoundsDraftEngine.SharedDraftState shared,
+            Map<UUID, String> playerNames,
+            long turnSecondsLeft,
+            Map<RoundsCard, Integer> ownedStacks,
+            List<RoundsCard> ownedWeapons) {
+        if (viewer == null || shared == null) return;
+        UUID currentPicker = shared.currentPicker();
+        boolean isCurrentPicker = viewer.getUniqueId().equals(currentPicker);
+        String currentPickerName =
+                currentPicker == null
+                        ? "?"
+                        : (playerNames != null
+                                ? playerNames.getOrDefault(currentPicker, "?")
+                                : "?");
+
+        Holder holder = new Holder(this, viewer.getUniqueId(), isCurrentPicker);
+        Component title =
+                isCurrentPicker
+                        ? I18n.tr("rounds.draft.turn_yours", Math.max(0L, turnSecondsLeft))
+                                .color(NamedTextColor.GOLD)
+                        : I18n.tr(
+                                        "rounds.draft.turn_waiting",
+                                        currentPickerName,
+                                        Math.max(0L, turnSecondsLeft))
+                                .color(NamedTextColor.YELLOW);
+        holder.inventory =
+                Bukkit.createInventory(holder, INVENTORY_SIZE_SHARED, I18n.render(title, viewer));
+
+        ItemStack borderPane = buildBorderPane();
+        for (int borderSlot : SHARED_BORDER_SLOTS) {
+            holder.inventory.setItem(borderSlot, borderPane);
+        }
+
+        int[] slots = sharedSlotsFor(shared.pool.size());
+        int count = Math.min(shared.pool.size(), slots.length);
+        for (int i = 0; i < count; i++) {
+            RoundsCard card = shared.pool.get(i);
+            int slot = slots[i];
+            if (shared.claimedBy.containsKey(i)) {
+                UUID claimer = shared.claimedBy.get(i);
+                String claimerName =
+                        playerNames != null ? playerNames.getOrDefault(claimer, "?") : "?";
+                boolean byViewer = viewer.getUniqueId().equals(claimer);
+                holder.inventory.setItem(
+                        slot, buildClaimedPane(card, claimerName, byViewer, viewer));
+            } else {
+                int current = ownedStacks != null ? ownedStacks.getOrDefault(card, 0) : 0;
+                if (isCurrentPicker) {
+                    holder.choiceSlots.put(slot, i);
+                }
+                holder.inventory.setItem(
+                        slot, buildCardItem(card, current, null, isCurrentPicker, viewer));
+            }
+        }
+
+        holder.inventory.setItem(
+                SHARED_QUEUE_SLOT,
+                I18n.item(buildQueueItem(shared, playerNames, viewer.getUniqueId()), viewer));
+        holder.inventory.setItem(
+                SHARED_BUILD_SLOT, I18n.item(buildSummaryBook(ownedStacks, ownedWeapons), viewer));
+
+        viewer.openInventory(holder.inventory);
     }
 
     ItemStack openerItem(Player viewer) {
@@ -189,6 +261,108 @@ final class RoundsDraftMenu {
         };
     }
 
+    private static int[] sharedSlotsFor(int poolSize) {
+        int count = Math.min(21, Math.max(0, poolSize));
+        if (count == 0) return new int[0];
+        if (count <= 7) {
+            return centerRow(19, count);
+        }
+        if (count <= 14) {
+            int row1 = (count + 1) / 2;
+            int row2 = count - row1;
+            return concat(centerRow(10, row1), centerRow(19, row2));
+        }
+        int row1 = Math.min(7, (count + 2) / 3);
+        int rem = count - row1;
+        int row2 = Math.min(7, (rem + 1) / 2);
+        int row3 = count - row1 - row2;
+        return concat(centerRow(10, row1), centerRow(19, row2), centerRow(28, row3));
+    }
+
+    private static int[] centerRow(int base, int count) {
+        return switch (count) {
+            case 1 -> new int[] {base + 3};
+            case 2 -> new int[] {base + 2, base + 4};
+            case 3 -> new int[] {base + 1, base + 3, base + 5};
+            case 4 -> new int[] {base, base + 2, base + 4, base + 6};
+            case 5 -> new int[] {base + 1, base + 2, base + 3, base + 4, base + 5};
+            case 6 -> new int[] {base, base + 1, base + 2, base + 4, base + 5, base + 6};
+            case 7 -> new int[] {base, base + 1, base + 2, base + 3, base + 4, base + 5, base + 6};
+            default -> new int[0];
+        };
+    }
+
+    private static int[] concat(int[]... parts) {
+        int len = 0;
+        for (int[] p : parts) len += p.length;
+        int[] out = new int[len];
+        int pos = 0;
+        for (int[] p : parts) {
+            System.arraycopy(p, 0, out, pos, p.length);
+            pos += p.length;
+        }
+        return out;
+    }
+
+    private static ItemStack buildClaimedPane(
+            RoundsCard card, String claimerName, boolean byViewer, Player viewer) {
+        Material mat =
+                byViewer ? Material.LIME_STAINED_GLASS_PANE : Material.GRAY_STAINED_GLASS_PANE;
+        ItemStack pane = new ItemStack(mat);
+        pane.editMeta(
+                meta -> {
+                    meta.displayName(card.title().decoration(TextDecoration.ITALIC, false));
+                    meta.lore(
+                            List.of(
+                                    I18n.tr("rounds.draft.claimed_by", claimerName)
+                                            .color(
+                                                    byViewer
+                                                            ? NamedTextColor.GREEN
+                                                            : NamedTextColor.GRAY)
+                                            .decoration(TextDecoration.ITALIC, false)));
+                });
+        return viewer != null ? I18n.item(pane, viewer) : I18n.item(pane, Locale.ENGLISH);
+    }
+
+    private static ItemStack buildQueueItem(
+            RoundsDraftEngine.SharedDraftState shared,
+            Map<UUID, String> playerNames,
+            UUID viewerId) {
+        ItemStack item = new ItemStack(Material.PAPER);
+        List<Component> lines = new ArrayList<>(shared.pickOrder.size());
+        for (int i = 0; i < shared.pickOrder.size(); i++) {
+            UUID id = shared.pickOrder.get(i);
+            String name = playerNames != null ? playerNames.getOrDefault(id, "?") : "?";
+            boolean isViewer = id.equals(viewerId);
+            if (i < shared.currentIndex) {
+                lines.add(
+                        Component.text("✓ " + (i + 1) + ". " + name, NamedTextColor.GREEN)
+                                .decoration(TextDecoration.ITALIC, false));
+            } else if (i == shared.currentIndex) {
+                lines.add(
+                        Component.text(
+                                        "▶ " + (i + 1) + ". " + name,
+                                        isViewer ? NamedTextColor.GOLD : NamedTextColor.YELLOW)
+                                .decoration(TextDecoration.ITALIC, false));
+            } else {
+                lines.add(
+                        Component.text(
+                                        "  " + (i + 1) + ". " + name,
+                                        isViewer ? NamedTextColor.AQUA : NamedTextColor.GRAY)
+                                .decoration(TextDecoration.ITALIC, false));
+            }
+        }
+        item.editMeta(
+                meta -> {
+                    meta.displayName(
+                            I18n.tr("rounds.draft.queue_title")
+                                    .color(NamedTextColor.GOLD)
+                                    .decoration(TextDecoration.ITALIC, false));
+                    meta.lore(lines);
+                });
+        return item;
+    }
+
     private static ItemStack buildBorderPane() {
         ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
         pane.editMeta(
@@ -215,7 +389,11 @@ final class RoundsDraftMenu {
     }
 
     private static ItemStack buildCardItem(
-            RoundsCard card, int currentStacks, String counterHintKey, Player viewer) {
+            RoundsCard card,
+            int currentStacks,
+            String counterHintKey,
+            boolean canPick,
+            Player viewer) {
         ItemStack icon = new ItemStack(card.icon);
         boolean glint =
                 card.rarity == CardRarity.EPIC
@@ -259,36 +437,16 @@ final class RoundsDraftMenu {
                     }
                     lore.add(Component.empty());
                     lore.add(
-                            I18n.tr("rounds.draft.click")
-                                    .color(NamedTextColor.GREEN)
+                            (canPick
+                                            ? I18n.tr("rounds.draft.click")
+                                                    .color(NamedTextColor.GREEN)
+                                            : I18n.tr("rounds.draft.wait_turn_lore")
+                                                    .color(NamedTextColor.YELLOW))
                                     .decoration(TextDecoration.ITALIC, false));
                     meta.lore(lore);
                     meta.setEnchantmentGlintOverride(glint);
                 });
         return viewer != null ? I18n.item(icon, viewer) : I18n.item(icon, Locale.ENGLISH);
-    }
-
-    private static ItemStack buildRerollItem(int rerolls) {
-        boolean available = rerolls > 0;
-        ItemStack item = new ItemStack(available ? Material.GOLD_INGOT : Material.GRAY_DYE);
-        item.editMeta(
-                meta -> {
-                    meta.displayName(
-                            I18n.tr("rounds.draft.reroll")
-                                    .color(
-                                            available
-                                                    ? NamedTextColor.GOLD
-                                                    : NamedTextColor.DARK_GRAY));
-                    meta.lore(
-                            List.of(
-                                    I18n.tr("rounds.draft.reroll_lore", rerolls)
-                                            .color(
-                                                    available
-                                                            ? NamedTextColor.YELLOW
-                                                            : NamedTextColor.GRAY)));
-                    meta.setEnchantmentGlintOverride(available);
-                });
-        return item;
     }
 
     private static ItemStack buildProgressItem(int pickNumber, int totalPicks, boolean underdog) {

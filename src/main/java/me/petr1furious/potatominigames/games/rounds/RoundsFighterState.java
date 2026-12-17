@@ -89,6 +89,11 @@ final class RoundsFighterState {
     long actionBarLockUntilMs;
 
     long dashBuffUntilMs;
+    long voidPearlBuffUntilMs;
+    long glideDashBuffUntilMs;
+    long wallJumpBuffUntilMs;
+    long enderTeleBuffUntilMs;
+    int igniteHitCounter;
     boolean sparkArmed;
     long sparkUntilMs;
 
@@ -201,6 +206,11 @@ final class RoundsFighterState {
         actionBarLockUntilMs = 0L;
 
         dashBuffUntilMs = 0L;
+        voidPearlBuffUntilMs = 0L;
+        glideDashBuffUntilMs = 0L;
+        wallJumpBuffUntilMs = 0L;
+        enderTeleBuffUntilMs = 0L;
+        igniteHitCounter = 0;
         sparkArmed = false;
         sparkUntilMs = 0L;
 

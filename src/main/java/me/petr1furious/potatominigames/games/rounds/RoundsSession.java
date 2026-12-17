@@ -35,6 +35,7 @@ import org.bukkit.damage.DamageType;
 import org.bukkit.entity.AbstractArrow;
 import org.bukkit.entity.EnderPearl;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.EvokerFangs;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
@@ -154,6 +155,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
     private final Map<UUID, String> names = new LinkedHashMap<>();
     private final Map<UUID, RoundsFighterState> states = new HashMap<>();
     private final Map<UUID, Location> spawnAnchors = new HashMap<>();
+    private final Map<UUID, Double> lastRoundSurvivorHp = new LinkedHashMap<>();
     private final Map<UUID, Float> projBowForce = new HashMap<>();
     private final Set<UUID> maskedPlayers = new HashSet<>();
     private final Set<UUID> activeDraftPlayers = new HashSet<>();
@@ -302,7 +304,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         if (closed || phase == Phase.DONE) return;
 
         switch (phase) {
-            case STARTER_DRAFT, BETWEEN_DRAFT -> {
+            case STARTER_DRAFT -> {
                 phaseSecondsLeft--;
                 updateHud();
                 if (phaseSecondsLeft <= 0L) {
@@ -310,6 +312,65 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                     startCountdown();
                 } else {
                     sendDraftReminders();
+                }
+            }
+            case BETWEEN_DRAFT -> {
+                phaseSecondsLeft--;
+                if (phaseSecondsLeft <= 0L) {
+                    RoundsDraftEngine.SharedDraftState shared = draft.sharedState();
+                    if (shared == null || shared.isDone()) {
+                        closeDraftMenus();
+                        startCountdown();
+                        break;
+                    }
+                    UUID picker = shared.currentPicker();
+                    RoundsCard chosen = draft.autoPickCurrentShared();
+                    if (chosen != null && picker != null) {
+                        Player pickerPlayer = player(picker);
+                        if (pickerPlayer != null) {
+                            pickerPlayer.sendMessage(
+                                    services.messages()
+                                            .prefixed(
+                                                    I18n.tr(
+                                                                    "rounds.draft.auto_picked",
+                                                                    chosen.title())
+                                                            .color(NamedTextColor.YELLOW)));
+                            pickerPlayer.sendMessage(
+                                    Component.text("  ", NamedTextColor.DARK_GRAY)
+                                            .append(
+                                                    chosen.description()
+                                                            .color(NamedTextColor.GRAY)));
+                        }
+                        services.messages()
+                                .broadcast(
+                                        I18n.tr(
+                                                        "rounds.draft.shared_picked",
+                                                        Component.text(
+                                                                nameOf(picker),
+                                                                NamedTextColor.GOLD),
+                                                        chosen.title())
+                                                .color(NamedTextColor.AQUA));
+                        for (Player online : services.participants().onlinePlayers()) {
+                            online.playSound(
+                                    online.getLocation(),
+                                    Sound.ENTITY_EXPERIENCE_ORB_PICKUP,
+                                    0.7f,
+                                    1.2f);
+                        }
+                    }
+                    skipOfflineSharedPickers(null);
+                    if (shared.isDone()) {
+                        closeDraftMenus();
+                        startCountdown();
+                    } else {
+                        phaseSecondsLeft = RoundsBalance.SHARED_DRAFT_TURN_SECONDS;
+                        openSharedDraftForAll();
+                        announceSharedTurn(shared);
+                        updateHud();
+                    }
+                } else {
+                    updateHud();
+                    sendSharedDraftActionBars();
                 }
             }
             case COUNTDOWN -> {
@@ -452,7 +513,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         activeDraftPlayers.addAll(onlineIds);
         draft.beginStarterDraft(onlineIds);
 
-        prepareDraftViewers(onlineIds);
+        prepareDraftViewers(onlineIds, true);
         showDraftBanner(onlineIds, "rounds.draft.banner_weapon", NamedTextColor.GOLD);
         services.messages()
                 .broadcast(
@@ -463,8 +524,8 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
 
     private void beginBetweenDraft() {
         phase = Phase.BETWEEN_DRAFT;
-        draftTotalSeconds = Math.max(12, config.betweenDraftSeconds.get());
-        phaseSecondsLeft = draftTotalSeconds;
+        draftTotalSeconds = RoundsBalance.SHARED_DRAFT_TURN_SECONDS;
+        phaseSecondsLeft = RoundsBalance.SHARED_DRAFT_TURN_SECONDS;
 
         List<UUID> onlineIds = onlineRosterIds();
         if (onlineIds.isEmpty()) {
@@ -473,18 +534,26 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         }
         activeDraftPlayers.clear();
         activeDraftPlayers.addAll(onlineIds);
-        draft.beginBetweenDraft(onlineIds, standings);
 
-        prepareDraftViewers(onlineIds);
-        showDraftBanner(onlineIds, "rounds.draft.banner_card", NamedTextColor.LIGHT_PURPLE);
+        List<UUID> pickOrder = standings.draftPickOrder(onlineIds, lastRoundSurvivorHp);
+        RoundsDraftEngine.SharedDraftState shared =
+                draft.beginSharedBetweenDraft(pickOrder, standings);
+        if (shared == null || shared.isDone()) {
+            startCountdown();
+            return;
+        }
+
+        prepareDraftViewers(onlineIds, false);
+        openSharedDraftForAll();
         services.messages()
                 .broadcast(
-                        I18n.tr("rounds.draft.start_chat", phaseSecondsLeft)
+                        I18n.tr("rounds.draft.shared_start", shared.pool.size())
                                 .color(NamedTextColor.AQUA));
+        announceSharedTurn(shared);
         updateHud();
     }
 
-    private void prepareDraftViewers(List<UUID> onlineIds) {
+    private void prepareDraftViewers(List<UUID> onlineIds, boolean openMenu) {
         spawnAnchors.clear();
         int count = onlineIds.size();
         for (int i = 0; i < count; i++) {
@@ -503,7 +572,9 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             teleportDirect(p, spawn);
             p.getInventory().setItem(4, draftMenu.openerItem(p));
             p.getInventory().setHeldItemSlot(4);
-            openDraftMenu(p);
+            if (openMenu) {
+                openDraftMenu(p);
+            }
         }
     }
 
@@ -520,6 +591,15 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
     private void openDraftMenu(Player player) {
         if (player == null || closed) return;
         UUID id = player.getUniqueId();
+        if (phase == Phase.BETWEEN_DRAFT) {
+            RoundsDraftEngine.SharedDraftState shared = draft.sharedState();
+            if (shared != null && !shared.isDone()) {
+                RoundsDraftEngine.PlayerDeck deck = draft.deck(id);
+                draftMenu.openShared(
+                        player, shared, names, phaseSecondsLeft, deck.perks(), deck.weapons());
+            }
+            return;
+        }
         RoundsDraftEngine.DraftState ds = draft.state(id);
         if (ds == null || ds.done()) return;
         RoundsDraftEngine.PlayerDeck deck = draft.deck(id);
@@ -528,12 +608,29 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                 ds.currentOffer,
                 ds.currentPickNumber(),
                 ds.totalPicks,
-                ds.rerollsRemaining,
-                standings.isUnderdog(id),
+                0,
+                false,
                 deck.perks(),
                 deck.weapons(),
                 ds.weaponOnlyCurrentPick,
-                ds.offerCounterHints);
+                Map.of());
+    }
+
+    private void openSharedDraftForAll() {
+        RoundsDraftEngine.SharedDraftState shared = draft.sharedState();
+        if (shared == null || shared.isDone()) return;
+        for (UUID id : onlineRosterIds()) {
+            Player p = player(id);
+            if (p == null) continue;
+            RoundsDraftEngine.PlayerDeck deck = draft.deck(id);
+            draftMenu.openShared(p, shared, names, phaseSecondsLeft, deck.perks(), deck.weapons());
+        }
+    }
+
+    private void closeDraftMenus() {
+        for (Player p : services.participants().onlinePlayers()) {
+            draftMenu.close(p);
+        }
     }
 
     private void autoFinishDrafts() {
@@ -735,6 +832,13 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                         0L);
 
         List<UUID> survivors = standings.alive();
+        lastRoundSurvivorHp.clear();
+        for (UUID sid : survivors) {
+            Player sp = player(sid);
+            if (sp != null) {
+                lastRoundSurvivorHp.put(sid, sp.getHealth());
+            }
+        }
         standings.finishRound(survivors);
 
         Component titleHeadline;
@@ -1087,8 +1191,27 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                         ? roundTitle(displayRound)
                         : I18n.tr("rounds.bar.round", displayRound, mode.matchTarget);
         switch (phase) {
-            case STARTER_DRAFT, BETWEEN_DRAFT -> {
+            case STARTER_DRAFT -> {
                 bossBar.name(I18n.tr("rounds.bar.draft", round, Math.max(0L, phaseSecondsLeft)));
+                bossBar.color(BossBar.Color.PURPLE);
+                bossBar.progress(
+                        Math.clamp(
+                                (float) phaseSecondsLeft / Math.max(1L, draftTotalSeconds),
+                                0f,
+                                1f));
+            }
+            case BETWEEN_DRAFT -> {
+                RoundsDraftEngine.SharedDraftState shared =
+                        draft != null ? draft.sharedState() : null;
+                UUID picker = shared != null ? shared.currentPicker() : null;
+                String pickerName = picker != null ? nameOf(picker) : "?";
+                bossBar.name(
+                        I18n.tr(
+                                "rounds.bar.shared_draft",
+                                displayRound,
+                                mode.matchTarget,
+                                pickerName,
+                                Math.max(0L, phaseSecondsLeft)));
                 bossBar.color(BossBar.Color.PURPLE);
                 bossBar.progress(
                         Math.clamp(
@@ -1326,8 +1449,16 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             return;
         }
 
+        if (event.getDamager() instanceof EvokerFangs) {
+            // W_FANG_STAFF deals custom 5.5 ability damage in RoundsWeaponPack.
+            event.setCancelled(true);
+            return;
+        }
+
         if (event.getDamager() instanceof Projectile p
-                && (RoundsWeaponPack.isCryoOrb(p) || RoundsWeaponPack.isWebCocoon(p))) {
+                && (RoundsWeaponPack.isCryoOrb(p)
+                        || RoundsWeaponPack.isWebCocoon(p)
+                        || RoundsWeaponPack.isShotgunPellet(p))) {
             event.setCancelled(true);
             return;
         }
@@ -1394,10 +1525,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                         hit.baseDamage, hit.multiplier, hit.weaponBonus, hit.flatBonus);
         boolean sideShot = projectile && RoundsAirbornePhysics.isSideShot(proj);
         if (sideShot) {
-            rawDmg *= 0.45;
-        }
-        if (projectile && RoundsAirbornePhysics.isWoolPierced(proj)) {
-            rawDmg *= 0.75;
+            rawDmg *= RoundsAirbornePhysics.SIDE_SHOT_DAMAGE_FACTOR;
         }
 
         if (vanillaBlocked) {
@@ -1424,7 +1552,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         }
 
         if (parried) {
-            rawDmg *= 0.35;
+            rawDmg *= RoundsElementalStance.parryDamageFactor();
         }
         double dmg = rawDmg * bloodMeta.incomingDamageMultiplier(victim, hit.damageType);
         if (hit.armorIgnoreFraction > 0.0) {
@@ -1703,6 +1831,56 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             RoundsDraftMenu.ClickResult res =
                     draftMenu.inspectClick(event.getView().getTopInventory(), p, event.getSlot());
             UUID id = p.getUniqueId();
+
+            if (phase == Phase.BETWEEN_DRAFT) {
+                if (res.action() == RoundsDraftMenu.Action.PICK) {
+                    RoundsCard chosen = draft.pickShared(id, res.choiceIndex());
+                    if (chosen != null) {
+                        services.messages()
+                                .broadcast(
+                                        I18n.tr(
+                                                        "rounds.draft.shared_picked",
+                                                        Component.text(
+                                                                nameOf(id), NamedTextColor.GOLD),
+                                                        chosen.title())
+                                                .color(NamedTextColor.AQUA));
+                        p.sendMessage(
+                                Component.text("  ", NamedTextColor.DARK_GRAY)
+                                        .append(chosen.description().color(NamedTextColor.GRAY)));
+                        for (Player online : services.participants().onlinePlayers()) {
+                            online.playSound(
+                                    online.getLocation(),
+                                    Sound.ENTITY_EXPERIENCE_ORB_PICKUP,
+                                    0.8f,
+                                    1.3f);
+                        }
+                        RoundsDraftEngine.SharedDraftState shared = draft.sharedState();
+                        BukkitTask task =
+                                Bukkit.getScheduler()
+                                        .runTask(
+                                                services.plugin(),
+                                                () -> {
+                                                    if (closed || phase != Phase.BETWEEN_DRAFT)
+                                                        return;
+                                                    skipOfflineSharedPickers(null);
+                                                    if (shared == null || shared.isDone()) {
+                                                        closeDraftMenus();
+                                                        startCountdown();
+                                                    } else {
+                                                        phaseSecondsLeft =
+                                                                RoundsBalance
+                                                                        .SHARED_DRAFT_TURN_SECONDS;
+                                                        openSharedDraftForAll();
+                                                        announceSharedTurn(shared);
+                                                        updateHud();
+                                                    }
+                                                });
+                        trackTask(task);
+                    }
+                }
+                return;
+            }
+
             boolean underdog = standings.isUnderdog(id);
             boolean topHalf = standings.isTopHalf(id);
 
@@ -1733,8 +1911,7 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                                             () -> {
                                                 if (closed) return;
                                                 if (allDone) {
-                                                    if (phase == Phase.STARTER_DRAFT
-                                                            || phase == Phase.BETWEEN_DRAFT) {
+                                                    if (phase == Phase.STARTER_DRAFT) {
                                                         autoFinishDrafts();
                                                         startCountdown();
                                                     }
@@ -1745,20 +1922,6 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                                                     openDraftMenu(p);
                                                 } else {
                                                     draftMenu.close(p);
-                                                }
-                                            });
-                    trackTask(task);
-                }
-            } else if (res.action() == RoundsDraftMenu.Action.REROLL) {
-                if (draft.reroll(id, underdog, topHalf)) {
-                    p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.8f, 1.2f);
-                    BukkitTask task =
-                            Bukkit.getScheduler()
-                                    .runTask(
-                                            services.plugin(),
-                                            () -> {
-                                                if (!closed && p.isOnline()) {
-                                                    openDraftMenu(p);
                                                 }
                                             });
                     trackTask(task);
@@ -2200,12 +2363,14 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                     finishRound();
                 }
             }
-        } else if (phase == Phase.STARTER_DRAFT || phase == Phase.BETWEEN_DRAFT) {
+        } else if (phase == Phase.STARTER_DRAFT) {
             List<UUID> online = onlineRosterIdsExcluding(id);
             if (!online.isEmpty() && draft.allDone(online)) {
                 autoFinishDrafts();
                 startCountdown();
             }
+        } else if (phase == Phase.BETWEEN_DRAFT) {
+            handleSharedDraftDisconnect(id);
         }
     }
 
@@ -2248,12 +2413,14 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
                     finishRound();
                 }
             }
-        } else if (phase == Phase.STARTER_DRAFT || phase == Phase.BETWEEN_DRAFT) {
+        } else if (phase == Phase.STARTER_DRAFT) {
             List<UUID> online = onlineRosterIdsExcluding(id);
             if (!online.isEmpty() && draft.allDone(online)) {
                 autoFinishDrafts();
                 startCountdown();
             }
+        } else if (phase == Phase.BETWEEN_DRAFT) {
+            handleSharedDraftDisconnect(id);
         }
     }
 
@@ -2262,15 +2429,26 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
         if (closed || player == null) return;
         UUID id = player.getUniqueId();
         services.bossBars().sync(player);
-        if ((phase == Phase.STARTER_DRAFT || phase == Phase.BETWEEN_DRAFT)
-                && rosterIds.contains(id)) {
+        if (phase == Phase.BETWEEN_DRAFT && rosterIds.contains(id)) {
+            RoundsDraftEngine.SharedDraftState shared = draft.sharedState();
+            if (shared != null && !shared.isDone()) {
+                activeDraftPlayers.add(id);
+                Location anchor = draftAnchorFor(id);
+                resetForRound(player, GameMode.ADVENTURE);
+                player.setAllowFlight(false);
+                player.setFlying(false);
+                player.setInvulnerable(true);
+                teleportDirect(player, anchor);
+                player.getInventory().setItem(4, draftMenu.openerItem(player));
+                player.getInventory().setHeldItemSlot(4);
+                openDraftMenu(player);
+                updateHud();
+                return;
+            }
+        } else if (phase == Phase.STARTER_DRAFT && rosterIds.contains(id)) {
             if (!activeDraftPlayers.contains(id)) {
                 activeDraftPlayers.add(id);
-                if (phase == Phase.STARTER_DRAFT) {
-                    draft.beginStarterDraft(List.of(id));
-                } else {
-                    draft.beginBetweenDraft(List.of(id), standings);
-                }
+                draft.beginStarterDraft(List.of(id));
             }
             RoundsDraftEngine.DraftState ds = draft.state(id);
             if (ds != null && !ds.done()) {
@@ -2549,13 +2727,13 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
 
         if (overflow > 0.0 && hasCard(id, RoundsCard.BLD_SANGUINE_SHIELD)) {
             double curAbs = player.getAbsorptionAmount();
-            double absRoom = Math.max(0.0, 4.0 - curAbs);
+            double absRoom = Math.max(0.0, 8.0 - curAbs);
             double remainingAfterHp = RoundsBalance.remainingSustainBudget(st.sustainLog, now);
             double absGrant = Math.min(Math.min(overflow, absRoom), remainingAfterHp);
             if (absGrant > 0.0) {
                 absGrant = st.applySustainCap(now, absGrant);
                 if (absGrant > 0.0) {
-                    player.setAbsorptionAmount(Math.min(4.0, curAbs + absGrant));
+                    player.setAbsorptionAmount(Math.min(8.0, curAbs + absGrant));
                     final double decayAmt = absGrant;
                     BukkitTask task =
                             Bukkit.getScheduler()
@@ -2882,6 +3060,106 @@ final class RoundsSession implements GameSession, RoundsCombatContext, Listener 
             if (p != null) {
                 p.showTitle(banner);
             }
+        }
+    }
+
+    private void announceSharedTurn(RoundsDraftEngine.SharedDraftState shared) {
+        if (shared == null || shared.isDone()) return;
+        UUID picker = shared.currentPicker();
+        if (picker == null) return;
+        long secs = Math.max(0L, phaseSecondsLeft);
+        Component pickerName = Component.text(nameOf(picker), NamedTextColor.GOLD);
+
+        Title pickerTitle =
+                Title.title(
+                        I18n.tr("rounds.draft.banner_shared_turn").color(NamedTextColor.GOLD),
+                        I18n.tr("rounds.draft.your_turn_bar", secs).color(NamedTextColor.YELLOW),
+                        BANNER_TIMES);
+        Title waitTitle =
+                Title.title(
+                        I18n.tr("rounds.draft.banner_shared_wait")
+                                .color(NamedTextColor.LIGHT_PURPLE),
+                        I18n.tr("rounds.draft.wait_turn_bar", pickerName, secs)
+                                .color(NamedTextColor.YELLOW),
+                        BANNER_TIMES);
+
+        for (UUID id : onlineRosterIds()) {
+            Player p = player(id);
+            if (p == null) continue;
+            if (id.equals(picker)) {
+                p.showTitle(pickerTitle);
+                p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.5f);
+                p.sendActionBar(
+                        I18n.tr("rounds.draft.your_turn_bar", secs).color(NamedTextColor.GOLD));
+            } else {
+                p.showTitle(waitTitle);
+                p.sendActionBar(
+                        I18n.tr("rounds.draft.wait_turn_bar", pickerName, secs)
+                                .color(NamedTextColor.YELLOW));
+            }
+        }
+    }
+
+    private void sendSharedDraftActionBars() {
+        RoundsDraftEngine.SharedDraftState shared = draft.sharedState();
+        if (shared == null || shared.isDone()) return;
+        UUID picker = shared.currentPicker();
+        if (picker == null) return;
+        long secs = Math.max(0L, phaseSecondsLeft);
+        Component pickerName = Component.text(nameOf(picker), NamedTextColor.GOLD);
+        for (UUID id : onlineRosterIds()) {
+            Player p = player(id);
+            if (p == null) continue;
+            if (id.equals(picker)) {
+                p.sendActionBar(
+                        I18n.tr("rounds.draft.your_turn_bar", secs).color(NamedTextColor.GOLD));
+            } else {
+                p.sendActionBar(
+                        I18n.tr("rounds.draft.wait_turn_bar", pickerName, secs)
+                                .color(NamedTextColor.YELLOW));
+            }
+        }
+    }
+
+    private boolean skipOfflineSharedPickers(UUID disconnectedId) {
+        RoundsDraftEngine.SharedDraftState shared = draft.sharedState();
+        boolean advanced = false;
+        while (shared != null && !shared.isDone()) {
+            UUID cur = shared.currentPicker();
+            boolean curOnline =
+                    cur != null
+                            && !cur.equals(disconnectedId)
+                            && rosterIds.contains(cur)
+                            && player(cur) != null;
+            if (curOnline) break;
+            RoundsCard chosen = draft.autoPickCurrentShared();
+            advanced = true;
+            if (chosen != null && cur != null) {
+                services.messages()
+                        .broadcast(
+                                I18n.tr(
+                                                "rounds.draft.shared_picked",
+                                                Component.text(nameOf(cur), NamedTextColor.GOLD),
+                                                chosen.title())
+                                        .color(NamedTextColor.AQUA));
+            }
+        }
+        return advanced;
+    }
+
+    private void handleSharedDraftDisconnect(UUID disconnectedId) {
+        RoundsDraftEngine.SharedDraftState shared = draft.sharedState();
+        if (shared == null) return;
+        boolean wasCurrent = disconnectedId.equals(shared.currentPicker());
+        boolean advanced = skipOfflineSharedPickers(disconnectedId);
+        if (shared.isDone()) {
+            closeDraftMenus();
+            startCountdown();
+        } else if (wasCurrent || advanced) {
+            phaseSecondsLeft = RoundsBalance.SHARED_DRAFT_TURN_SECONDS;
+            openSharedDraftForAll();
+            announceSharedTurn(shared);
+            updateHud();
         }
     }
 

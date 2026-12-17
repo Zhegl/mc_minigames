@@ -28,6 +28,7 @@ final class RoundsStandings {
     private final RoundsMode mode;
     private final Map<UUID, PlayerStats> stats = new LinkedHashMap<>();
     private final Set<UUID> roundParticipants = new LinkedHashSet<>();
+    private final List<UUID> roundEliminationOrder = new ArrayList<>();
     private int currentRound;
     private int nextEliminationOrder = 1;
 
@@ -44,6 +45,7 @@ final class RoundsStandings {
     void startRound(Collection<UUID> activeParticipants) {
         currentRound++;
         roundParticipants.clear();
+        roundEliminationOrder.clear();
         nextEliminationOrder = 1;
         for (PlayerStats s : stats.values()) {
             s.roundKills = 0;
@@ -109,12 +111,61 @@ final class RoundsStandings {
     }
 
     void recordElimination(UUID victim) {
+        recordElimination(victim, null);
+    }
+
+    void recordElimination(UUID victim, UUID killer) {
         if (victim == null || !roundParticipants.contains(victim)) return;
         PlayerStats s = stats.get(victim);
         if (s != null && !s.eliminated) {
             s.eliminated = true;
             s.eliminationOrder = nextEliminationOrder++;
+            if (!roundEliminationOrder.contains(victim)) {
+                roundEliminationOrder.add(victim);
+            }
         }
+    }
+
+    List<UUID> draftPickOrder(Collection<UUID> onlineIds) {
+        return draftPickOrder(onlineIds, Map.of());
+    }
+
+    List<UUID> draftPickOrder(Collection<UUID> onlineIds, Map<UUID, Double> survivorHp) {
+        if (onlineIds == null || onlineIds.isEmpty()) return List.of();
+        List<UUID> roster = new ArrayList<>();
+        Map<UUID, Integer> rosterIndex = new LinkedHashMap<>();
+        for (UUID id : onlineIds) {
+            if (id != null && !rosterIndex.containsKey(id)) {
+                rosterIndex.put(id, roster.size());
+                roster.add(id);
+            }
+        }
+        Set<UUID> onlineSet = rosterIndex.keySet();
+        List<UUID> order = new ArrayList<>(roster.size());
+        Set<UUID> added = new LinkedHashSet<>();
+
+        for (UUID victim : roundEliminationOrder) {
+            if (onlineSet.contains(victim) && added.add(victim)) {
+                order.add(victim);
+            }
+        }
+
+        List<UUID> remaining = new ArrayList<>();
+        for (UUID id : roster) {
+            if (!added.contains(id)) {
+                remaining.add(id);
+            }
+        }
+        remaining.sort(
+                Comparator.comparingDouble(
+                                (UUID id) ->
+                                        survivorHp != null
+                                                ? survivorHp.getOrDefault(id, Double.MAX_VALUE)
+                                                : Double.MAX_VALUE)
+                        .thenComparingInt(this::points)
+                        .thenComparingInt(id -> rosterIndex.getOrDefault(id, Integer.MAX_VALUE)));
+        order.addAll(remaining);
+        return List.copyOf(order);
     }
 
     List<UUID> alive() {

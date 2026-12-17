@@ -23,8 +23,10 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.AbstractArrow;
+import org.bukkit.entity.Arrow;
 import org.bukkit.entity.EnderPearl;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.EvokerFangs;
 import org.bukkit.entity.FishHook;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -55,15 +57,17 @@ import org.bukkit.util.Vector;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
- * Implements all 13 active ROUNDS v3 starter weapons (plus preserved legacy {@code W_*} IDs) and
- * dedicated active perk gadgets/triggers ({@code PHY_QUANTUM_SWAP}, {@code META_TIME_ANCHOR},
+ * Implements all ROUNDS v4 weapons (including {@code W_SHOTGUN_CROSSBOW} and {@code W_FANG_STAFF})
+ * and dedicated active perk gadgets/triggers ({@code PHY_QUANTUM_SWAP}, {@code META_TIME_ANCHOR},
  * {@code PHY_BOUNCE_PAD}, {@code PERK_BLOOD_OFFERING}, {@code PERK_ENDER_SHOT}, and {@code
  * PERK_WOOL_RETURN}).
  */
@@ -119,8 +123,9 @@ final class RoundsWeaponPack {
 
     private static final long WIND_REFILL_MS = 7_000L;
     private static final long FROST_REFILL_MS = 2_000L;
-    private static final long TNT_REFILL_MS = 4_000L;
-    private static final long PEARL_REFILL_MS = 11_000L;
+    private static final long TNT_REFILL_MS = 3_500L;
+    private static final long PEARL_REFILL_MS = 7_000L;
+    private static final double AEGIS_MAX_STAMINA = 14.0;
 
     private final RoundsCombatContext ctx;
     private final Map<UUID, Long> bloodAxeBuffUntilMs = new HashMap<>();
@@ -159,6 +164,7 @@ final class RoundsWeaponPack {
         }
 
         if (ctx.hasCard(id, RoundsCard.W_AEGIS_SHIELD)) {
+            state.shieldStamina = AEGIS_MAX_STAMINA;
             inv.setItemInOffHand(buildCardItem(player, RoundsCard.W_AEGIS_SHIELD, state));
         } else {
             inv.setItemInOffHand(null);
@@ -181,7 +187,9 @@ final class RoundsWeaponPack {
             if (weapon.isMeleeWeapon()) {
                 hasMeleeWeapon = true;
             }
-            if (weapon == RoundsCard.W_RAIL_CROSSBOW || weapon == RoundsCard.W_FLAME_BOW) {
+            if (weapon == RoundsCard.W_RAIL_CROSSBOW
+                    || weapon == RoundsCard.W_FLAME_BOW
+                    || weapon == RoundsCard.W_SHOTGUN_CROSSBOW) {
                 needsArrows = true;
             }
             if (weapon == RoundsCard.W_MACE_WIND) {
@@ -275,6 +283,7 @@ final class RoundsWeaponPack {
         if (tag == null) return null;
         return switch (tag) {
             case "rail_arrow" -> RoundsCard.W_RAIL_CROSSBOW;
+            case "shotgun_arrow", "shotgun_pellet" -> RoundsCard.W_SHOTGUN_CROSSBOW;
             case "flame_arrow" -> RoundsCard.W_FLAME_BOW;
             case "cryo_orb" -> RoundsCard.W_FROST_ORBS;
             case "web_cocoon" -> RoundsCard.W_SPIDER_COCOON;
@@ -430,6 +439,11 @@ final class RoundsWeaponPack {
         return hasProjectileTag(proj, "web_cocoon");
     }
 
+    /** Returns {@code true} if {@code proj} is an extra Shotgun Crossbow pellet. */
+    static boolean isShotgunPellet(Projectile proj) {
+        return hasProjectileTag(proj, "shotgun_pellet");
+    }
+
     /** Returns {@code true} if {@code proj} is a Flame Bow arrow or burning arrow. */
     static boolean isFlameArrow(Projectile proj) {
         return hasProjectileTag(proj, "flame_arrow")
@@ -447,12 +461,14 @@ final class RoundsWeaponPack {
                     W_TNT_SATCHEL,
                     W_SPIDER_COCOON,
                     W_GRAVITY_STAFF,
+                    W_CHARGE_SPEAR,
                     W_BLOOD_AXE,
                     W_CHAOS_DIE,
                     W_LIGHTNING_ROD,
                     W_BLINK_DAGGER,
                     W_HARPOON,
                     W_SOUL_SCYTHE,
+                    W_FANG_STAFF,
                     PHY_QUANTUM_SWAP,
                     META_TIME_ANCHOR,
                     PHY_BOUNCE_PAD,
@@ -472,10 +488,12 @@ final class RoundsWeaponPack {
                     W_TNT_SATCHEL,
                     W_SPIDER_COCOON,
                     W_GRAVITY_STAFF,
+                    W_CHARGE_SPEAR,
                     W_BLOOD_AXE,
                     W_CHAOS_DIE,
                     W_LIGHTNING_ROD,
                     W_BLINK_DAGGER,
+                    W_FANG_STAFF,
                     PHY_QUANTUM_SWAP,
                     META_TIME_ANCHOR,
                     PHY_BOUNCE_PAD,
@@ -538,10 +556,12 @@ final class RoundsWeaponPack {
             case W_FROST_ORBS -> activateFrostOrb(player, state, hand, item, now, event);
             case W_SPIDER_COCOON -> activateSpiderCocoon(player, state, now, event);
             case W_GRAVITY_STAFF -> activateGravityStaff(player, state, now, event);
+            case W_CHARGE_SPEAR -> activateChargeSpear(player, state, now, event);
             case W_BLOOD_AXE -> activateBloodAxe(player, state, now, event);
             case W_CHAOS_DIE -> activateChaosDie(player, state, hand, item, now, event);
             case W_LIGHTNING_ROD -> activateLightningRod(player, state, now, event);
             case W_BLINK_DAGGER -> activateBlinkDagger(player, state, now, event);
+            case W_FANG_STAFF -> activateFangStaff(player, state, now, event);
             case PHY_QUANTUM_SWAP -> activateQuantumSwap(player, state, now, event);
             case META_TIME_ANCHOR -> activateTimeAnchor(player, state, now, event);
             case PHY_BOUNCE_PAD -> activateBouncePad(player, state, now, event);
@@ -617,7 +637,7 @@ final class RoundsWeaponPack {
                 .playSound(player.getLocation(), Sound.ENTITY_FISHING_BOBBER_RETRIEVE, 1.0f, 1.3f);
         ctx.onMobilityTrigger(player);
         completeActiveUse(
-                player, state, RoundsCard.W_GRAPPLE_HOOK, 3_500L, now, Material.FISHING_ROD);
+                player, state, RoundsCard.W_GRAPPLE_HOOK, 3_000L, now, Material.FISHING_ROD);
         hook.remove();
     }
 
@@ -641,7 +661,7 @@ final class RoundsWeaponPack {
         target.getWorld()
                 .playSound(target.getLocation(), Sound.ENTITY_FISHING_BOBBER_RETRIEVE, 1.0f, 0.8f);
         completeActiveUse(
-                player, state, RoundsCard.W_GRAPPLE_HOOK, 4_500L, now, Material.FISHING_ROD);
+                player, state, RoundsCard.W_GRAPPLE_HOOK, 4_000L, now, Material.FISHING_ROD);
         hook.remove();
     }
 
@@ -701,7 +721,7 @@ final class RoundsWeaponPack {
             ctx.trackEntity(proj);
             if (state != null) {
                 completeActiveUse(
-                        player, state, RoundsCard.W_HARPOON, 3_500L, now, Material.TRIDENT);
+                        player, state, RoundsCard.W_HARPOON, 2_000L, now, Material.TRIDENT);
             }
             stampProjectileMetadata(
                     trident, "harpoon", RoundsCard.W_HARPOON, player.getLocation(), 1.0f);
@@ -764,11 +784,17 @@ final class RoundsWeaponPack {
             RoundsCard weapon = weaponOfProjectile(proj);
             if (weapon == null) {
                 RoundsCard main = cardOf(player.getInventory().getItemInMainHand());
-                RoundsCard off = cardOf(player.getInventory().getItemInOffHand());
-                if (main == RoundsCard.W_RAIL_CROSSBOW || off == RoundsCard.W_RAIL_CROSSBOW) {
-                    weapon = RoundsCard.W_RAIL_CROSSBOW;
-                } else if (main == RoundsCard.W_FLAME_BOW || off == RoundsCard.W_FLAME_BOW) {
-                    weapon = RoundsCard.W_FLAME_BOW;
+                if (main == RoundsCard.W_RAIL_CROSSBOW
+                        || main == RoundsCard.W_SHOTGUN_CROSSBOW
+                        || main == RoundsCard.W_FLAME_BOW) {
+                    weapon = main;
+                } else {
+                    RoundsCard off = cardOf(player.getInventory().getItemInOffHand());
+                    if (off == RoundsCard.W_RAIL_CROSSBOW
+                            || off == RoundsCard.W_SHOTGUN_CROSSBOW
+                            || off == RoundsCard.W_FLAME_BOW) {
+                        weapon = off;
+                    }
                 }
             }
             float force = forceOfProjectile(proj);
@@ -783,6 +809,8 @@ final class RoundsWeaponPack {
                 if (isPrimaryProjectile(proj)) {
                     tryArmEnderShotOnLaunch(player, state, proj, RoundsCard.W_RAIL_CROSSBOW, now);
                 }
+            } else if (weapon == RoundsCard.W_SHOTGUN_CROSSBOW) {
+                launchShotgunFan(player, state, proj, force, now);
             } else if (weapon == RoundsCard.W_FLAME_BOW) {
                 stampProjectileMetadata(
                         proj, "flame_arrow", RoundsCard.W_FLAME_BOW, player.getLocation(), force);
@@ -806,6 +834,7 @@ final class RoundsWeaponPack {
                 case "cryo_orb" -> handleCryoOrbHit(shooter, proj, event);
                 case "web_cocoon" -> handleWebCocoonHit(shooter, proj, event);
                 case "void_pearl" -> handleVoidPearlHit(shooter, proj, event);
+                case "shotgun_pellet" -> handleShotgunPelletHit(shooter, proj, event);
                 default -> {}
             }
         }
@@ -836,7 +865,7 @@ final class RoundsWeaponPack {
         if (owner == null || !ctx.isFighting(owner)) return;
 
         boolean satchel = "satchel".equals(kind);
-        double maxDmg = satchel ? 5.5 : 3.5;
+        double maxDmg = satchel ? 6.5 : 6.0;
         double radius = satchel ? 4.5 : 3.5;
         Location center = entity.getLocation();
         center.getWorld()
@@ -897,67 +926,68 @@ final class RoundsWeaponPack {
                     hit.weaponBonus += smash;
                     hit.isCrit = false;
                 }
-                return;
-            }
-
-            if (mainCard == RoundsCard.W_KATANA) {
+            } else if (mainCard == RoundsCard.W_KATANA) {
                 if (attackerState != null
                         && attackerState.katanaHits == 2
                         && now <= attackerState.katanaWindowUntilMs
                         && isFullMeleeSwing(hit.attacker)) {
                     hit.weaponBonus += 2.0;
                 }
-                return;
-            }
-
-            if (mainCard == RoundsCard.W_CHARGE_SPEAR) {
-                Vector vel = hit.attacker.getVelocity();
-                double speed = Math.hypot(vel.getX(), vel.getZ());
-                if (hit.attacker.isSprinting()) {
-                    speed = Math.max(speed, 0.28);
-                    if (hit.attacker.hasPotionEffect(PotionEffectType.SPEED)) {
-                        speed = Math.max(speed, 0.36);
-                    }
+            } else if (mainCard == RoundsCard.W_CHARGE_SPEAR) {
+                if (hit.attacker.isSprinting()
+                        || (attackerState != null && now < attackerState.dashBuffUntilMs)) {
+                    hit.weaponBonus += 3.5;
+                    hit.shieldBreak = true;
                 }
-                if (attackerState != null && now < attackerState.dashBuffUntilMs) {
-                    speed = Math.max(speed, 0.55);
-                }
-                if (speed >= 0.25) {
-                    double t = Math.clamp((speed - 0.28) / (0.55 - 0.28), 0.0, 1.0);
-                    hit.flatBonus += 2.0 + 1.5 * t;
-                }
-                return;
-            }
-
-            if (mainCard == RoundsCard.W_BLOOD_AXE
+            } else if (mainCard == RoundsCard.W_BLOOD_AXE
                     && now < bloodAxeBuffUntilMs.getOrDefault(attackerId, 0L)) {
                 hit.multiplier += 0.10;
             }
-            return;
-        }
-
-        if (hit.projectile && event != null && event.getDamager() instanceof Projectile proj) {
+        } else if (hit.projectile
+                && event != null
+                && event.getDamager() instanceof Projectile proj) {
             RoundsCard weapon = weaponOfProjectile(proj);
             if (weapon == RoundsCard.W_RAIL_CROSSBOW) {
                 hit.baseDamage = 6.5;
                 double dist = shotDistance(proj, hit.attacker, hit.victim, hit.distance);
-                if (dist >= 12.0) {
-                    hit.weaponBonus += 2.5;
+                if (dist >= 10.0) {
+                    hit.weaponBonus += 3.0;
                 }
+            } else if (weapon == RoundsCard.W_SHOTGUN_CROSSBOW
+                    || hasProjectileTag(proj, "shotgun_arrow")
+                    || hasProjectileTag(proj, "shotgun_pellet")) {
+                hit.baseDamage = 3.5;
+                hit.isCrit = false;
+                hit.victim.setNoDamageTicks(0);
             } else if (weapon == RoundsCard.W_FLAME_BOW) {
                 float force = Math.clamp(forceOfProjectile(proj), 0.1f, 1.0f);
                 hit.baseDamage = 7.0 * force;
                 hit.isCrit = false;
             } else if (weapon == RoundsCard.W_HARPOON
                     || (proj instanceof Trident && ctx.hasCard(attackerId, RoundsCard.W_HARPOON))) {
-                hit.baseDamage = 5.5;
+                hit.baseDamage = 7.5;
                 double dist = shotDistance(proj, hit.attacker, hit.victim, hit.distance);
-                if (dist >= 7.0) {
-                    hit.weaponBonus += 1.25;
+                if (dist >= 5.0) {
+                    hit.weaponBonus += 1.5;
                     if (isPrimaryProjectile(proj)) {
                         hit.knockbackMultiplier = 0.0;
                     }
                 }
+            }
+        }
+
+        if (attackerState != null) {
+            if (now < attackerState.voidPearlBuffUntilMs) {
+                hit.flatBonus += 3.5;
+            }
+            if (now < attackerState.glideDashBuffUntilMs) {
+                hit.flatBonus += 4.0;
+            }
+            if (now < attackerState.wallJumpBuffUntilMs) {
+                hit.flatBonus += 3.0;
+            }
+            if (now < attackerState.enderTeleBuffUntilMs) {
+                hit.flatBonus += 4.0;
             }
         }
     }
@@ -1009,10 +1039,7 @@ final class RoundsWeaponPack {
                         attacker,
                         I18n.tr("rounds.proc.generic", RoundsCard.W_MACE_WIND.title())
                                 .color(NamedTextColor.AQUA));
-                return;
-            }
-
-            if (mainCard == RoundsCard.W_KATANA && fullMeleeSwing) {
+            } else if (mainCard == RoundsCard.W_KATANA && fullMeleeSwing) {
                 if (now > attackerState.katanaWindowUntilMs) {
                     attackerState.katanaHits = 0;
                 }
@@ -1042,20 +1069,14 @@ final class RoundsWeaponPack {
                             I18n.tr("rounds.proc.generic", RoundsCard.W_KATANA.title())
                                     .color(NamedTextColor.GOLD));
                 }
-                return;
-            }
-
-            if (mainCard == RoundsCard.W_BLOOD_AXE
+            } else if (mainCard == RoundsCard.W_BLOOD_AXE
                     && fullMeleeSwing
                     && now < bloodAxeBuffUntilMs.getOrDefault(attackerId, 0L)
                     && attackerState.bloodAxeHealsRemaining > 0) {
                 attackerState.bloodAxeHealsRemaining--;
                 ctx.grantHeal(attacker, 1.0);
                 ctx.onConditionalProc(attacker, RoundsCard.W_BLOOD_AXE);
-                return;
-            }
-
-            if (mainCard == RoundsCard.W_SOUL_SCYTHE
+            } else if (mainCard == RoundsCard.W_SOUL_SCYTHE
                     && fullMeleeSwing
                     && attackerState.isReady(RoundsCard.W_SOUL_SCYTHE, now)) {
                 attackerState.setCooldown(
@@ -1063,16 +1084,12 @@ final class RoundsWeaponPack {
                 ctx.grantHeal(attacker, 1.5);
                 ctx.applyAntiHeal(victim);
                 ctx.onConditionalProc(attacker, RoundsCard.W_SOUL_SCYTHE);
-                return;
-            }
-
-            if (mainCard == RoundsCard.W_CHARGE_SPEAR && hit != null && hit.flatBonus > 0.0) {
+            } else if (mainCard == RoundsCard.W_CHARGE_SPEAR
+                    && hit != null
+                    && hit.weaponBonus > 0.0) {
                 ctx.onConditionalProc(attacker, RoundsCard.W_CHARGE_SPEAR);
             }
-            return;
-        }
-
-        if (projectile && proj != null && isPrimaryProjectile(proj)) {
+        } else if (projectile && proj != null && isPrimaryProjectile(proj)) {
             RoundsCard weapon = weaponOfProjectile(proj);
             if (weapon == RoundsCard.W_FLAME_BOW) {
                 float force = bowForce > 0.0f ? bowForce : forceOfProjectile(proj);
@@ -1086,15 +1103,30 @@ final class RoundsWeaponPack {
                 }
             } else if (weapon == RoundsCard.W_RAIL_CROSSBOW) {
                 double dist = shotDistance(proj, attacker, victim, fallbackDist);
-                if (dist >= 12.0) {
+                if (dist >= 10.0) {
                     victim.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 80, 0));
                     ctx.onConditionalProc(attacker, RoundsCard.W_RAIL_CROSSBOW);
                 }
             } else if (weapon == RoundsCard.W_HARPOON
                     || (proj instanceof Trident && ctx.hasCard(attackerId, RoundsCard.W_HARPOON))) {
                 double dist = shotDistance(proj, attacker, victim, fallbackDist);
-                if (dist >= 7.0) {
+                if (dist >= 5.0) {
                     victim.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 60, 0));
+                    victim.getWorld()
+                            .spawnParticle(
+                                    Particle.ELECTRIC_SPARK,
+                                    victim.getLocation().add(0, 1.0, 0),
+                                    16,
+                                    0.35,
+                                    0.5,
+                                    0.35,
+                                    0.08);
+                    victim.getWorld()
+                            .playSound(
+                                    victim.getLocation(),
+                                    Sound.ENTITY_LIGHTNING_BOLT_IMPACT,
+                                    0.6f,
+                                    1.5f);
                     Location attackerLoc = attacker.getLocation().clone();
                     int epoch = this.roundEpoch;
                     BukkitTask pullTask =
@@ -1114,24 +1146,25 @@ final class RoundsWeaponPack {
                                                                 .subtract(
                                                                         victim.getLocation()
                                                                                 .toVector());
-                                                double horiz =
-                                                        Math.hypot(pull.getX(), pull.getZ()) * 0.35;
+                                                double horizDist =
+                                                        Math.hypot(pull.getX(), pull.getZ());
                                                 Vector flat = pull.clone().setY(0);
                                                 Vector vel =
                                                         flat.lengthSquared() > 1.0e-6
                                                                 ? flat.normalize()
                                                                         .multiply(
                                                                                 Math.clamp(
-                                                                                        horiz
-                                                                                                * 0.18,
-                                                                                        0.25,
-                                                                                        1.15))
+                                                                                        horizDist
+                                                                                                        * 0.10
+                                                                                                + 0.30,
+                                                                                        0.55,
+                                                                                        1.35))
                                                                 : new Vector();
                                                 vel.setY(
                                                         Math.clamp(
-                                                                pull.getY() * 0.15 + 0.18,
-                                                                0.12,
-                                                                0.42));
+                                                                pull.getY() * 0.18 + 0.22,
+                                                                0.16,
+                                                                0.45));
                                                 victim.setVelocity(vel);
                                                 ctx.tagKnockback(
                                                         victim,
@@ -1142,6 +1175,21 @@ final class RoundsWeaponPack {
                     ctx.trackTask(pullTask);
                     ctx.onConditionalProc(attacker, RoundsCard.W_HARPOON);
                 }
+            }
+        }
+
+        if (melee || (projectile && proj != null && isPrimaryProjectile(proj))) {
+            if (now < attackerState.voidPearlBuffUntilMs) {
+                attackerState.voidPearlBuffUntilMs = 0L;
+            }
+            if (now < attackerState.glideDashBuffUntilMs) {
+                attackerState.glideDashBuffUntilMs = 0L;
+            }
+            if (now < attackerState.wallJumpBuffUntilMs) {
+                attackerState.wallJumpBuffUntilMs = 0L;
+            }
+            if (now < attackerState.enderTeleBuffUntilMs) {
+                attackerState.enderTeleBuffUntilMs = 0L;
             }
         }
     }
@@ -1180,8 +1228,8 @@ final class RoundsWeaponPack {
         if (closeRange
                 && ctx.hasCard(defId, RoundsCard.W_AEGIS_SHIELD)
                 && state.isReady(RoundsCard.W_AEGIS_SHIELD, now)) {
-            state.setCooldown(RoundsCard.W_AEGIS_SHIELD, now, 3_000L, 0.0, true);
-            defender.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 30, 0));
+            state.setCooldown(RoundsCard.W_AEGIS_SHIELD, now, 2_500L, 0.0, true);
+            defender.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 40, 1));
             Vector push =
                     horizontalPush(defender.getLocation(), attacker.getLocation(), 0.75, 0.28);
             attacker.setVelocity(push);
@@ -1227,7 +1275,7 @@ final class RoundsWeaponPack {
                         tntRefillAtMs,
                         nowMs,
                         TNT_REFILL_MS,
-                        2,
+                        3,
                         Material.TNT,
                         () -> buildSingleCardItem(player, RoundsCard.W_TNT_SATCHEL, state));
             }
@@ -1237,21 +1285,24 @@ final class RoundsWeaponPack {
                         pearlRefillAtMs,
                         nowMs,
                         PEARL_REFILL_MS,
-                        1,
+                        2,
                         Material.ENDER_PEARL,
                         () -> buildSingleCardItem(player, RoundsCard.W_VOID_PEARLS, state));
             }
 
             if (ctx.hasCard(id, RoundsCard.W_RAIL_CROSSBOW)
-                    || ctx.hasCard(id, RoundsCard.W_FLAME_BOW)) {
+                    || ctx.hasCard(id, RoundsCard.W_FLAME_BOW)
+                    || ctx.hasCard(id, RoundsCard.W_SHOTGUN_CROSSBOW)) {
                 replenishArrows(player);
             }
 
+            boolean hasAegis = ctx.hasCard(id, RoundsCard.W_AEGIS_SHIELD);
+            double maxStamina = hasAegis ? AEGIS_MAX_STAMINA : RoundsBalance.SHIELD_MAX_STAMINA;
+            double shieldRegen = hasAegis ? 2.5 : 2.0;
             if (!player.isBlocking()
                     && !state.isShieldBroken(nowMs)
                     && nowMs - state.shieldLastBlockMs >= 1_000L) {
-                state.shieldStamina =
-                        Math.min(RoundsBalance.SHIELD_MAX_STAMINA, state.shieldStamina + 2.0);
+                state.shieldStamina = Math.min(maxStamina, state.shieldStamina + shieldRegen);
             }
 
             if (state.enderShotInFlight) {
@@ -1320,7 +1371,7 @@ final class RoundsWeaponPack {
         consumeOne(player, hand, item);
         tntRefillAtMs.putIfAbsent(player.getUniqueId(), now + TNT_REFILL_MS);
         player.getWorld().playSound(spawnLoc, Sound.ENTITY_TNT_PRIMED, 0.9f, 1.1f);
-        completeActiveUse(player, state, RoundsCard.W_TNT_SATCHEL, 4_000L, now, Material.TNT);
+        completeActiveUse(player, state, RoundsCard.W_TNT_SATCHEL, 3_500L, now, Material.TNT);
         return true;
     }
 
@@ -1380,7 +1431,7 @@ final class RoundsWeaponPack {
                                         1.0f));
         ctx.trackEntity(ball);
         player.getWorld().playSound(player.getLocation(), Sound.ENTITY_SPIDER_AMBIENT, 0.9f, 1.3f);
-        completeActiveUse(player, state, RoundsCard.W_SPIDER_COCOON, 8_000L, now, Material.COBWEB);
+        completeActiveUse(player, state, RoundsCard.W_SPIDER_COCOON, 6_500L, now, Material.COBWEB);
         return true;
     }
 
@@ -1395,7 +1446,7 @@ final class RoundsWeaponPack {
         RayTraceResult hit =
                 player.getWorld()
                         .rayTraceBlocks(
-                                eye, eye.getDirection(), 16.0, FluidCollisionMode.NEVER, true);
+                                eye, eye.getDirection(), 18.0, FluidCollisionMode.NEVER, true);
         if (hit == null || hit.getHitBlock() == null || !hit.getHitBlock().isSolid()) {
             ctx.sendActionBar(
                     player, I18n.tr("rounds.proc.no_target").color(NamedTextColor.YELLOW));
@@ -1427,7 +1478,7 @@ final class RoundsWeaponPack {
                                     }
                                     elapsed[0] += 4;
                                     double ringRadius =
-                                            5.5 * Math.max(0.2, 1.0 - elapsed[0] / 62.5);
+                                            5.5 * Math.max(0.2, 1.0 - elapsed[0] / 50.0);
                                     for (int i = 0; i < 16; i++) {
                                         double angle = i * Math.PI / 8.0 + elapsed[0] * 0.2;
                                         center.getWorld()
@@ -1444,7 +1495,7 @@ final class RoundsWeaponPack {
                                                         0,
                                                         0);
                                     }
-                                    if (elapsed[0] < 50) {
+                                    if (elapsed[0] < 40) {
                                         for (Player enemy : ctx.aliveFighters()) {
                                             if (enemy.equals(player)
                                                     || !enemy.getWorld().equals(center.getWorld())
@@ -1485,12 +1536,16 @@ final class RoundsWeaponPack {
                                                 || !exposed(center, enemy)) {
                                             continue;
                                         }
-                                        ctx.dealAbilityDamage(player, enemy, 3.5, "gravity", true);
+                                        ctx.dealAbilityDamage(player, enemy, 5.5, "gravity", true);
                                         if (ctx.isFighting(enemy)) {
                                             Vector v = enemy.getVelocity();
                                             enemy.setVelocity(
                                                     new Vector(
-                                                            v.getX() * 0.4, 0.38, v.getZ() * 0.4));
+                                                            v.getX() * 0.4, 0.65, v.getZ() * 0.4));
+                                            ctx.tagKnockback(
+                                                    enemy,
+                                                    player,
+                                                    Math.hypot(v.getX() * 0.4, v.getZ() * 0.4));
                                         }
                                     }
                                 },
@@ -1498,7 +1553,122 @@ final class RoundsWeaponPack {
                                 4L);
         ctx.trackTask(holder[0]);
         completeActiveUse(
-                player, state, RoundsCard.W_GRAVITY_STAFF, 11_000L, now, Material.ENDER_EYE);
+                player, state, RoundsCard.W_GRAVITY_STAFF, 7_500L, now, Material.ENDER_EYE);
+        return true;
+    }
+
+    private boolean activateChargeSpear(
+            Player player, RoundsFighterState state, long now, PlayerInteractEvent event) {
+        event.setCancelled(true);
+        if (ctx.hasCard(player.getUniqueId(), RoundsCard.PHY_HEAVY_CURSE)) {
+            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
+            return true;
+        }
+        if (!state.isReady(RoundsCard.W_CHARGE_SPEAR, now)) {
+            sendCooldown(player, state.remainingMs(RoundsCard.W_CHARGE_SPEAR, now));
+            return true;
+        }
+        Vector dash = player.getEyeLocation().getDirection().normalize().multiply(1.15);
+        dash.setY(Math.clamp(dash.getY(), 0.22, 0.45));
+        player.setVelocity(dash);
+        state.dashBuffUntilMs = now + 1_500L;
+        player.getWorld()
+                .playSound(player.getLocation(), Sound.ITEM_TRIDENT_RIPTIDE_2, 1.0f, 1.15f);
+        player.getWorld()
+                .spawnParticle(
+                        Particle.CLOUD,
+                        player.getLocation().add(0, 0.8, 0),
+                        10,
+                        0.25,
+                        0.25,
+                        0.25,
+                        0.06);
+        ctx.onMobilityTrigger(player);
+        completeActiveUse(
+                player, state, RoundsCard.W_CHARGE_SPEAR, 4_500L, now, Material.GOLDEN_SWORD);
+        return true;
+    }
+
+    private boolean activateFangStaff(
+            Player player, RoundsFighterState state, long now, PlayerInteractEvent event) {
+        event.setCancelled(true);
+        if (!state.isReady(RoundsCard.W_FANG_STAFF, now)) {
+            sendCooldown(player, state.remainingMs(RoundsCard.W_FANG_STAFF, now));
+            return true;
+        }
+        Location origin = player.getLocation().clone();
+        Vector dir = origin.getDirection().setY(0.0);
+        if (dir.lengthSquared() < 1.0e-6) {
+            dir = new Vector(0, 0, 1);
+        } else {
+            dir.normalize();
+        }
+        int baseY = origin.getBlockY();
+        int epoch = this.roundEpoch;
+        Set<UUID> hitTargets = new HashSet<>();
+
+        origin.getWorld().playSound(origin, Sound.ENTITY_EVOKER_PREPARE_ATTACK, 1.0f, 1.0f);
+        completeActiveUse(player, state, RoundsCard.W_FANG_STAFF, 5_000L, now, Material.BLAZE_ROD);
+
+        for (int step = 0; step < 6; step++) {
+            double dist = (step + 1) * 2.0;
+            long delay = step * 2L;
+            Vector stepDir = dir.clone();
+            BukkitTask task =
+                    Bukkit.getScheduler()
+                            .runTaskLater(
+                                    ctx.plugin(),
+                                    () -> {
+                                        if (epoch != this.roundEpoch
+                                                || !ctx.isFighting(player)
+                                                || !player.getWorld().equals(origin.getWorld())) {
+                                            return;
+                                        }
+                                        Location probe = origin.clone().add(stepDir.multiply(dist));
+                                        Location fangLoc = findFangGround(probe, baseY);
+                                        if (fangLoc == null) return;
+
+                                        EvokerFangs fangs =
+                                                fangLoc.getWorld()
+                                                        .spawn(
+                                                                fangLoc,
+                                                                EvokerFangs.class,
+                                                                f -> f.setOwner(player));
+                                        if (fangs.isValid()) {
+                                            ctx.trackEntity(fangs);
+                                        }
+                                        fangLoc.getWorld()
+                                                .playSound(
+                                                        fangLoc,
+                                                        Sound.ENTITY_EVOKER_FANGS_ATTACK,
+                                                        0.9f,
+                                                        1.0f);
+
+                                        for (Player enemy : ctx.aliveFighters()) {
+                                            if (enemy.equals(player)
+                                                    || !enemy.getWorld().equals(fangLoc.getWorld())
+                                                    || hitTargets.contains(enemy.getUniqueId())
+                                                    || enemy.getLocation().distanceSquared(fangLoc)
+                                                            > 1.6 * 1.6) {
+                                                continue;
+                                            }
+                                            hitTargets.add(enemy.getUniqueId());
+                                            ctx.dealAbilityDamage(
+                                                    player, enemy, 5.5, "magic", false);
+                                            if (ctx.isFighting(enemy)) {
+                                                Vector v = enemy.getVelocity();
+                                                enemy.setVelocity(
+                                                        new Vector(v.getX(), 0.50, v.getZ()));
+                                                ctx.tagKnockback(
+                                                        enemy,
+                                                        player,
+                                                        Math.hypot(v.getX(), v.getZ()));
+                                            }
+                                        }
+                                    },
+                                    delay);
+            ctx.trackTask(task);
+        }
         return true;
     }
 
@@ -1547,14 +1717,13 @@ final class RoundsWeaponPack {
         int roll = Math.floorMod(state.nextChaosRoll, 5);
         switch (roll) {
             case 0 -> {
-                player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 70, 1));
-                player.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, 70, 1));
+                player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 60, 2));
                 player.getWorld()
                         .playSound(
                                 player.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.9f, 1.4f);
             }
             case 1 -> {
-                ctx.grantAbsorption(player, 3.5, 120);
+                ctx.grantAbsorption(player, 6.0, 120);
                 player.getWorld()
                         .playSound(
                                 player.getLocation(),
@@ -1577,13 +1746,13 @@ final class RoundsWeaponPack {
                 for (Player enemy : ctx.aliveFighters()) {
                     if (enemy.equals(player)
                             || !enemy.getWorld().equals(origin.getWorld())
-                            || enemy.getLocation().distanceSquared(origin) > 5.0 * 5.0
+                            || enemy.getLocation().distanceSquared(origin) > 5.5 * 5.5
                             || !exposed(origin.clone().add(0, 0.8, 0), enemy)) {
                         continue;
                     }
-                    ctx.dealAbilityDamage(player, enemy, 3.0, "chaos", false);
+                    ctx.dealAbilityDamage(player, enemy, 5.0, "chaos", false);
                     if (ctx.isFighting(enemy)) {
-                        Vector push = horizontalPush(origin, enemy.getLocation(), 0.85, 0.35);
+                        Vector push = horizontalPush(origin, enemy.getLocation(), 1.15, 0.45);
                         enemy.setVelocity(push);
                         ctx.tagKnockback(enemy, player, Math.hypot(push.getX(), push.getZ()));
                     }
@@ -1593,18 +1762,14 @@ final class RoundsWeaponPack {
                 fireHomingSparks(player);
             }
             default -> {
-                Location blinkDest = forwardBlinkTarget(player, 5.0);
-                player.getWorld()
+                Location from = player.getLocation().clone();
+                Location blinkDest = forwardBlinkTarget(player, 9.0);
+                from.getWorld()
                         .spawnParticle(
-                                Particle.PORTAL,
-                                player.getLocation().add(0, 1, 0),
-                                16,
-                                0.3,
-                                0.5,
-                                0.3,
-                                0.1);
+                                Particle.PORTAL, from.clone().add(0, 1, 0), 16, 0.3, 0.5, 0.3, 0.1);
                 ctx.safeTeleport(player, blinkDest);
-                ctx.onMobilityTrigger(player);
+                ctx.maskEquipment(player, 40);
+                ctx.onMobilityTrigger(player, from, player.getLocation());
                 player.getWorld()
                         .playSound(
                                 player.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.9f, 1.3f);
@@ -1631,7 +1796,7 @@ final class RoundsWeaponPack {
         }
 
         completeActiveUse(
-                player, state, RoundsCard.W_CHAOS_DIE, 7_500L, now, Material.AMETHYST_SHARD);
+                player, state, RoundsCard.W_CHAOS_DIE, 5_500L, now, Material.AMETHYST_SHARD);
         ctx.sendProcToast(
                 player,
                 I18n.tr("rounds.proc.chaos", I18n.tr("rounds.chaos.roll." + roll))
@@ -1650,7 +1815,7 @@ final class RoundsWeaponPack {
         RayTraceResult hit =
                 player.getWorld()
                         .rayTraceBlocks(
-                                eye, eye.getDirection(), 20.0, FluidCollisionMode.NEVER, true);
+                                eye, eye.getDirection(), 22.0, FluidCollisionMode.NEVER, true);
         if (hit == null || hit.getHitBlock() == null) {
             ctx.sendActionBar(
                     player, I18n.tr("rounds.proc.no_target").color(NamedTextColor.YELLOW));
@@ -1677,7 +1842,7 @@ final class RoundsWeaponPack {
                                         if (holder[0] != null) holder[0].cancel();
                                         return;
                                     }
-                                    if (ticks[0] < 17) {
+                                    if (ticks[0] < 10) {
                                         for (int i = 0; i < 18; i++) {
                                             double angle = i * Math.PI / 9.0;
                                             strike.getWorld()
@@ -1693,7 +1858,7 @@ final class RoundsWeaponPack {
                                                             0,
                                                             gold);
                                         }
-                                        ticks[0] += 3;
+                                        ticks[0] += 2;
                                         return;
                                     }
                                     if (holder[0] != null) holder[0].cancel();
@@ -1707,19 +1872,30 @@ final class RoundsWeaponPack {
                                             continue;
                                         }
                                         ctx.dealAbilityDamage(
-                                                player, enemy, 4.5, "lightning", false);
+                                                player, enemy, 6.5, "lightning", false);
                                         if (ctx.isFighting(enemy)) {
                                             enemy.addPotionEffect(
                                                     new PotionEffect(
                                                             PotionEffectType.GLOWING, 80, 0));
+                                            Vector push =
+                                                    horizontalPush(
+                                                            strike,
+                                                            enemy.getLocation(),
+                                                            0.70,
+                                                            0.35);
+                                            enemy.setVelocity(push);
+                                            ctx.tagKnockback(
+                                                    enemy,
+                                                    player,
+                                                    Math.hypot(push.getX(), push.getZ()));
                                         }
                                     }
                                 },
                                 0L,
-                                3L);
+                                2L);
         ctx.trackTask(holder[0]);
         completeActiveUse(
-                player, state, RoundsCard.W_LIGHTNING_ROD, 9_000L, now, Material.LIGHTNING_ROD);
+                player, state, RoundsCard.W_LIGHTNING_ROD, 6_500L, now, Material.LIGHTNING_ROD);
         return true;
     }
 
@@ -1759,7 +1935,7 @@ final class RoundsWeaponPack {
                 player,
                 state,
                 RoundsCard.W_BLINK_DAGGER,
-                6_500L,
+                5_500L,
                 now,
                 RoundsCard.W_BLINK_DAGGER.icon);
         ctx.sendProcToast(
@@ -1776,7 +1952,7 @@ final class RoundsWeaponPack {
             sendCooldown(player, state.remainingMs(RoundsCard.PHY_QUANTUM_SWAP, now));
             return true;
         }
-        Player target = selectAimedTarget(player, 18.0);
+        Player target = selectAimedTarget(player, 22.0);
         if (target == null) {
             ctx.sendActionBar(
                     player, I18n.tr("rounds.proc.no_target").color(NamedTextColor.YELLOW));
@@ -1894,10 +2070,10 @@ final class RoundsWeaponPack {
         state.setCooldown(
                 RoundsCard.PHY_QUANTUM_SWAP,
                 now,
-                11_000L,
+                8_000L,
                 ctx.playerCdr(player.getUniqueId()),
                 true);
-        ctx.onActiveGadgetUsed(player, RoundsCard.PHY_QUANTUM_SWAP, 11_000L);
+        ctx.onActiveGadgetUsed(player, RoundsCard.PHY_QUANTUM_SWAP, 8_000L);
         long rem = state.remainingMs(RoundsCard.PHY_QUANTUM_SWAP, now);
         if (rem > 0L) {
             player.setCooldown(Material.CHORUS_FRUIT, (int) Math.ceil(rem / 50.0));
@@ -1922,7 +2098,7 @@ final class RoundsWeaponPack {
             return true;
         }
 
-        double lost = Math.min(3.5, state.healthLostInLast(now, 3_500L, player.getHealth()));
+        double lost = Math.min(7.0, state.healthLostInLast(now, 3_500L, player.getHealth()));
         Location from = player.getLocation().clone();
         from.getWorld()
                 .spawnParticle(
@@ -1948,10 +2124,10 @@ final class RoundsWeaponPack {
         state.setCooldown(
                 RoundsCard.META_TIME_ANCHOR,
                 now,
-                18_000L,
+                13_000L,
                 ctx.playerCdr(player.getUniqueId()),
                 true);
-        ctx.onActiveGadgetUsed(player, RoundsCard.META_TIME_ANCHOR, 18_000L);
+        ctx.onActiveGadgetUsed(player, RoundsCard.META_TIME_ANCHOR, 13_000L);
         long rem = state.remainingMs(RoundsCard.META_TIME_ANCHOR, now);
         if (rem > 0L) {
             player.setCooldown(Material.RECOVERY_COMPASS, (int) Math.ceil(rem / 50.0));
@@ -1973,18 +2149,19 @@ final class RoundsWeaponPack {
         }
 
         Vector vel = player.getVelocity();
-        player.setVelocity(new Vector(vel.getX(), 0.85, vel.getZ()));
+        player.setVelocity(new Vector(vel.getX(), 1.05, vel.getZ()));
         Block beneath = player.getLocation().subtract(0, 0.2, 0).getBlock();
         if (beneath.getType() != Material.BARRIER && ctx.arena().contains(beneath.getLocation())) {
             ctx.arena()
                     .addTempBlock(
-                            player.getUniqueId(), beneath, Material.SLIME_BLOCK, now + 4_000L, 2);
+                            player.getUniqueId(), beneath, Material.SLIME_BLOCK, now + 5_000L, 2);
         }
+        ctx.grantAbsorption(player, 2.5, 80);
         player.getWorld()
                 .playSound(player.getLocation(), Sound.BLOCK_SLIME_BLOCK_PLACE, 1.0f, 1.2f);
         ctx.onMobilityTrigger(player);
         completeActiveUse(
-                player, state, RoundsCard.PHY_BOUNCE_PAD, 6_000L, now, Material.HONEY_BLOCK);
+                player, state, RoundsCard.PHY_BOUNCE_PAD, 4_000L, now, Material.HONEY_BLOCK);
         return true;
     }
 
@@ -1995,34 +2172,51 @@ final class RoundsWeaponPack {
             sendCooldown(player, state.remainingMs(RoundsCard.PERK_BLOOD_OFFERING, now));
             return true;
         }
-        if (player.getHealth() <= 3.0) {
+        if (player.getHealth() <= 2.5) {
             ctx.sendActionBar(player, I18n.tr("rounds.proc.low_hp").color(NamedTextColor.RED));
             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
             return true;
         }
-        RoundsCard reduced = state.reduceLongestAccelerableCooldown(now, 4_000L);
-        if (reduced == null) {
+        Map<RoundsCard, Long> before = new HashMap<>();
+        for (var entry : state.perkIcdUntil.entrySet()) {
+            if (entry.getValue() > now) {
+                before.put(entry.getKey(), entry.getValue());
+            }
+        }
+        state.reduceNonProtectedCooldowns(6_000L);
+        List<RoundsCard> reducedCards = new ArrayList<>();
+        for (var entry : before.entrySet()) {
+            RoundsCard card = entry.getKey();
+            long after = state.perkIcdUntil.getOrDefault(card, 0L);
+            if (after < entry.getValue()) {
+                reducedCards.add(card);
+            }
+        }
+        if (reducedCards.isEmpty()) {
             ctx.sendActionBar(
                     player, I18n.tr("rounds.proc.no_cd_to_cut").color(NamedTextColor.YELLOW));
             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 0.8f, 1.0f);
             return true;
         }
 
-        player.setHealth(Math.max(1.0, player.getHealth() - 3.0));
-        Material reducedMat = cooldownMaterialOf(reduced);
-        if (reducedMat != null) {
-            long remReduced = state.remainingMs(reduced, now);
-            player.setCooldown(
-                    reducedMat, remReduced > 0L ? (int) Math.ceil(remReduced / 50.0) : 0);
+        player.setHealth(Math.max(1.0, player.getHealth() - 2.5));
+        player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 60, 1));
+        for (RoundsCard reduced : reducedCards) {
+            Material reducedMat = cooldownMaterialOf(reduced);
+            if (reducedMat != null) {
+                long remReduced = state.remainingMs(reduced, now);
+                player.setCooldown(
+                        reducedMat, remReduced > 0L ? (int) Math.ceil(remReduced / 50.0) : 0);
+            }
         }
 
         state.setCooldown(
                 RoundsCard.PERK_BLOOD_OFFERING,
                 now,
-                10_000L,
+                8_000L,
                 ctx.playerCdr(player.getUniqueId()),
                 true);
-        ctx.onActiveGadgetUsed(player, RoundsCard.PERK_BLOOD_OFFERING, 10_000L);
+        ctx.onActiveGadgetUsed(player, RoundsCard.PERK_BLOOD_OFFERING, 8_000L);
         long rem = state.remainingMs(RoundsCard.PERK_BLOOD_OFFERING, now);
         if (rem > 0L) {
             player.setCooldown(Material.CRIMSON_FUNGUS, (int) Math.ceil(rem / 50.0));
@@ -2084,7 +2278,7 @@ final class RoundsWeaponPack {
             proj.getPersistentDataContainer()
                     .set(PROJ_ENDER_KEY, PersistentDataType.BYTE, (byte) 1);
             activeEnderProjByPlayer.put(id, proj.getUniqueId());
-            state.setCooldown(RoundsCard.PERK_ENDER_SHOT, now, 9_000L, ctx.playerCdr(id), false);
+            state.setCooldown(RoundsCard.PERK_ENDER_SHOT, now, 6_000L, ctx.playerCdr(id), false);
             player.getWorld()
                     .playSound(player.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.5f, 1.6f);
         }
@@ -2156,6 +2350,10 @@ final class RoundsWeaponPack {
                                                     0.3,
                                                     0.1);
                                     ctx.safeTeleport(shooter, safeSpot);
+                                    RoundsFighterState st = ctx.state(shooterId);
+                                    if (st != null) {
+                                        st.enderTeleBuffUntilMs = ctx.nowMs() + 3_000L;
+                                    }
                                     ctx.onMobilityTrigger(shooter);
                                     ctx.onConditionalProc(shooter, RoundsCard.PERK_ENDER_SHOT);
                                     safeSpot.getWorld()
@@ -2188,9 +2386,9 @@ final class RoundsWeaponPack {
         }
         Location woolLoc = state.lastPlacedWool;
         if (woolLoc == null
-                || now - state.lastPlacedWoolAtMs > 5_000L
+                || now - state.lastPlacedWoolAtMs > 8_000L
                 || !player.getWorld().equals(woolLoc.getWorld())
-                || player.getLocation().distanceSquared(woolLoc) > 10.0 * 10.0) {
+                || player.getLocation().distanceSquared(woolLoc) > 16.0 * 16.0) {
             ctx.sendActionBar(
                     player, I18n.tr("rounds.proc.no_escape_wool").color(NamedTextColor.YELLOW));
             return true;
@@ -2230,10 +2428,10 @@ final class RoundsWeaponPack {
                         0.25,
                         0.04);
         ctx.safeTeleport(player, dest);
+        ctx.grantAbsorption(player, 3.0, 80);
         ctx.onMobilityTrigger(player);
         ctx.onConditionalProc(player, RoundsCard.PERK_WOOL_RETURN);
-        completeActiveUse(
-                player, state, RoundsCard.PERK_WOOL_RETURN, 10_000L, now, Material.SHEARS);
+        completeActiveUse(player, state, RoundsCard.PERK_WOOL_RETURN, 6_500L, now, Material.SHEARS);
         player.getWorld().playSound(dest, Sound.ENTITY_ENDERMAN_TELEPORT, 0.9f, 1.35f);
         ctx.sendProcToast(player, I18n.tr("rounds.proc.wool_return").color(NamedTextColor.AQUA));
         return true;
@@ -2261,7 +2459,7 @@ final class RoundsWeaponPack {
                 && !victim.equals(shooter)
                 && ctx.isFighting(victim)) {
             boolean primary = isPrimaryProjectile(proj);
-            double damage = primary ? 3.75 : 3.75 * 0.45;
+            double damage = primary ? 4.0 : 4.0 * 0.65;
             if (primary) {
                 UUID shooterId = shooter.getUniqueId();
                 RoundsFighterState shooterState = ctx.state(shooterId);
@@ -2332,10 +2530,27 @@ final class RoundsWeaponPack {
                                         .add(0.5, 0.0, 0.5)
                                 : proj.getLocation());
 
-        long expiresAt = ctx.nowMs() + 2_000L;
+        long expiresAt = ctx.nowMs() + 2_500L;
         Block center = impact.getBlock();
+        int websPlaced = 0;
         if (ctx.arena().canPlace(center) && center.getType().isAir()) {
             ctx.arena().addTempBlock(shooter.getUniqueId(), center, Material.COBWEB, expiresAt, 6);
+            websPlaced++;
+        }
+        if (websPlaced < 2) {
+            BlockFace[] neighbors = {
+                BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST, BlockFace.UP
+            };
+            for (BlockFace face : neighbors) {
+                Block neighbor = center.getRelative(face);
+                if (ctx.arena().canPlace(neighbor) && neighbor.getType().isAir()) {
+                    ctx.arena()
+                            .addTempBlock(
+                                    shooter.getUniqueId(), neighbor, Material.COBWEB, expiresAt, 6);
+                    websPlaced++;
+                    if (websPlaced >= 2) break;
+                }
+            }
         }
         impact.getWorld().spawnParticle(Particle.CLOUD, impact, 14, 0.7, 0.3, 0.7, 0.02);
         impact.getWorld().playSound(impact, Sound.BLOCK_COBWEB_PLACE, 1.0f, 0.9f);
@@ -2359,7 +2574,7 @@ final class RoundsWeaponPack {
             }
         }
         if (target != null) {
-            ctx.dealAbilityDamage(shooter, target, 2.0, "poison", true);
+            ctx.dealAbilityDamage(shooter, target, 3.0, "magic", true);
         }
     }
 
@@ -2370,10 +2585,11 @@ final class RoundsWeaponPack {
         dest.setYaw(shooter.getLocation().getYaw());
         dest.setPitch(shooter.getLocation().getPitch());
         ctx.safeTeleport(shooter, dest);
-        if (shooter.getHealth() > 1.0) {
-            shooter.setHealth(Math.max(1.0, shooter.getHealth() - 2.0));
+        shooter.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 60, 1));
+        RoundsFighterState state = ctx.state(shooter.getUniqueId());
+        if (state != null) {
+            state.voidPearlBuffUntilMs = ctx.nowMs() + 3_000L;
         }
-        shooter.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 30, 0));
         ctx.onMobilityTrigger(shooter);
         dest.getWorld().playSound(dest, Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.1f);
         dest.getWorld()
@@ -2381,9 +2597,73 @@ final class RoundsWeaponPack {
                         Particle.PORTAL, dest.clone().add(0, 1, 0), 20, 0.35, 0.5, 0.35, 0.1);
     }
 
+    private void handleShotgunPelletHit(Player shooter, Projectile proj, ProjectileHitEvent event) {
+        if (event.getHitEntity() instanceof Player victim) {
+            event.setCancelled(true);
+            proj.remove();
+            if (!victim.equals(shooter) && ctx.isFighting(victim)) {
+                ctx.dealAbilityDamage(shooter, victim, 3.5, "projectile", false);
+            }
+        } else if (event.getHitEntity() != null) {
+            event.setCancelled(true);
+            proj.remove();
+        }
+    }
+
+    private void launchShotgunFan(
+            Player player, RoundsFighterState state, Projectile primary, float force, long now) {
+        Vector baseDir =
+                primary.getVelocity().lengthSquared() > 1.0e-6
+                        ? primary.getVelocity().clone().normalize()
+                        : player.getEyeLocation().getDirection().normalize();
+        primary.setVelocity(baseDir.clone().multiply(2.2));
+        if (primary instanceof AbstractArrow primaryArrow) {
+            primaryArrow.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
+            primaryArrow.setCritical(false);
+        }
+        Location origin = player.getLocation();
+        stampProjectileMetadata(
+                primary, "shotgun_arrow", RoundsCard.W_SHOTGUN_CROSSBOW, origin, force);
+        if (isPrimaryProjectile(primary)) {
+            tryArmEnderShotOnLaunch(player, state, primary, RoundsCard.W_SHOTGUN_CROSSBOW, now);
+        }
+
+        double[] yawOffsets = {-11.0, -5.0, 5.0, 11.0};
+        for (double yawDeg : yawOffsets) {
+            double pitchDeg = ctx.random().nextDouble() * 4.0 - 2.0;
+            Vector pelletVel = spreadVelocity(baseDir, yawDeg, pitchDeg, 2.2);
+            Arrow pellet =
+                    player.getWorld()
+                            .spawn(
+                                    primary.getLocation(),
+                                    Arrow.class,
+                                    arrow -> {
+                                        arrow.setShooter(player);
+                                        arrow.setVelocity(pelletVel);
+                                        arrow.setPickupStatus(
+                                                AbstractArrow.PickupStatus.DISALLOWED);
+                                        arrow.setCritical(false);
+                                        arrow.getPersistentDataContainer()
+                                                .set(
+                                                        RoundsAirbornePhysics.KEY_DERIVED_PROJ,
+                                                        PersistentDataType.BYTE,
+                                                        (byte) 1);
+                                        stampProjectileMetadata(
+                                                arrow,
+                                                "shotgun_pellet",
+                                                RoundsCard.W_SHOTGUN_CROSSBOW,
+                                                origin,
+                                                force);
+                                    });
+            if (pellet.isValid()) {
+                ctx.trackEntity(pellet);
+            }
+        }
+    }
+
     private void fireHomingSparks(Player caster) {
-        for (int i = 0; i < 2; i++) {
-            long delay = i * 5L;
+        for (int i = 0; i < 3; i++) {
+            long delay = i * 4L;
             BukkitTask task =
                     Bukkit.getScheduler()
                             .runTaskLater(
@@ -2493,7 +2773,8 @@ final class RoundsWeaponPack {
         int defaultAmount =
                 switch (card) {
                     case W_FROST_ORBS -> 4;
-                    case W_TNT_SATCHEL -> 2;
+                    case W_TNT_SATCHEL -> 3;
+                    case W_VOID_PEARLS -> 2;
                     default -> 1;
                 };
         int amount = amountOverride > 0 ? amountOverride : defaultAmount;
@@ -2524,13 +2805,13 @@ final class RoundsWeaponPack {
             case W_RAIL_CROSSBOW -> item.editMeta(m -> m.addEnchant(Enchantment.PIERCING, 2, true));
             case W_HARPOON -> {
                 item.editMeta(m -> m.addEnchant(Enchantment.LOYALTY, 3, true));
-                applyWeaponAttributes(item, HARPOON_DMG_KEY, 4.75, HARPOON_SPD_KEY, -2.6);
+                applyWeaponAttributes(item, HARPOON_DMG_KEY, 5.5, HARPOON_SPD_KEY, -2.5);
             }
             case W_KATANA ->
                     applyWeaponAttributes(item, KATANA_DMG_KEY, 4.75, KATANA_SPD_KEY, -2.35);
             case W_MACE_WIND -> applyWeaponAttributes(item, MACE_DMG_KEY, 5.0, MACE_SPD_KEY, -2.75);
             case W_BLINK_DAGGER ->
-                    applyWeaponAttributes(item, DAGGER_DMG_KEY, 4.75, DAGGER_SPD_KEY, -2.3);
+                    applyWeaponAttributes(item, DAGGER_DMG_KEY, 5.0, DAGGER_SPD_KEY, -2.3);
             case W_SOUL_SCYTHE ->
                     applyWeaponAttributes(item, SCYTHE_DMG_KEY, 5.0, SCYTHE_SPD_KEY, -2.5);
             case W_BLOOD_AXE ->
@@ -2541,14 +2822,14 @@ final class RoundsWeaponPack {
                         Attribute.ATTACK_DAMAGE,
                         new AttributeModifier(
                                 SPEAR_DMG_KEY,
-                                4.5,
+                                5.0,
                                 AttributeModifier.Operation.ADD_NUMBER,
                                 EquipmentSlotGroup.MAINHAND));
                 modifiers.addModifier(
                         Attribute.ENTITY_INTERACTION_RANGE,
                         new AttributeModifier(
                                 SPEAR_REACH_KEY,
-                                0.25,
+                                0.60,
                                 AttributeModifier.Operation.ADD_NUMBER,
                                 EquipmentSlotGroup.MAINHAND));
                 item.setData(DataComponentTypes.ATTRIBUTE_MODIFIERS, modifiers.build());
@@ -2600,12 +2881,14 @@ final class RoundsWeaponPack {
             case W_TNT_SATCHEL -> Material.TNT;
             case W_SPIDER_COCOON -> Material.COBWEB;
             case W_GRAVITY_STAFF -> Material.ENDER_EYE;
+            case W_CHARGE_SPEAR -> Material.GOLDEN_SWORD;
             case W_BLOOD_AXE -> Material.IRON_AXE;
             case W_CHAOS_DIE -> Material.AMETHYST_SHARD;
             case W_LIGHTNING_ROD -> Material.LIGHTNING_ROD;
             case W_BLINK_DAGGER -> Material.STONE_SWORD;
             case W_HARPOON -> Material.TRIDENT;
             case W_FROST_ORBS -> Material.SNOWBALL;
+            case W_FANG_STAFF -> Material.BLAZE_ROD;
             case PHY_BOUNCE_PAD -> Material.HONEY_BLOCK;
             case PERK_WOOL_RETURN -> Material.SHEARS;
             case PERK_BLOOD_OFFERING -> Material.CRIMSON_FUNGUS;
@@ -2854,7 +3137,7 @@ final class RoundsWeaponPack {
                         }));
         int broken = 0;
         for (RoundsArena.PlacedWool wool : candidates) {
-            if (broken >= 3) break;
+            if (broken >= 4) break;
             RoundsArena.BlockPos pos = wool.pos();
             Block block = center.getWorld().getBlockAt(pos.x(), pos.y(), pos.z());
             if (!block.getType().name().endsWith("_WOOL")) continue;
@@ -2917,9 +3200,9 @@ final class RoundsWeaponPack {
         }
 
         Vector delta = rawLanding.toVector().subtract(shooterLoc.toVector());
-        if (delta.lengthSquared() > 14.0 * 14.0) {
+        if (delta.lengthSquared() > 20.0 * 20.0) {
             rawLanding =
-                    shooterLoc.toVector().add(delta.normalize().multiply(14.0)).toLocation(world);
+                    shooterLoc.toVector().add(delta.normalize().multiply(20.0)).toLocation(world);
         }
 
         int bx = Location.locToBlock(rawLanding.getX());
@@ -2951,7 +3234,7 @@ final class RoundsWeaponPack {
 
     private boolean isSafeEnderSpot(
             Location shooterLoc, Location rawLanding, Location cand, boolean checkWallSide) {
-        if (cand.distanceSquared(shooterLoc) > 14.25 * 14.25) return false;
+        if (cand.distanceSquared(shooterLoc) > 20.25 * 20.25) return false;
         if (!ctx.arena().contains(cand) || !cand.getWorld().getWorldBorder().isInside(cand)) {
             return false;
         }
@@ -3069,6 +3352,58 @@ final class RoundsWeaponPack {
         Vector away = to.toVector().subtract(from.toVector()).setY(0);
         if (away.lengthSquared() < 1.0e-6) away = new Vector(0, 0, 1);
         return away.normalize().multiply(horizSpeed).setY(yVel);
+    }
+
+    private Location findFangGround(Location probe, int baseY) {
+        if (probe == null || probe.getWorld() == null) return null;
+        var world = probe.getWorld();
+        int bx = probe.getBlockX();
+        int bz = probe.getBlockZ();
+        int[] dyOrder = {0, 1, -1, 2, -2};
+        for (int pass = 0; pass < 2; pass++) {
+            boolean allowWoolGround = pass == 1;
+            for (int dy : dyOrder) {
+                int y = baseY + dy;
+                if (y < RoundsArena.FLOOR - 2
+                        || y > RoundsArena.FLOOR + RoundsArena.WALL_HEIGHT - 2) {
+                    continue;
+                }
+                Block floor = world.getBlockAt(bx, y - 1, bz);
+                if (!floor.isSolid() || floor.getType() == Material.BARRIER || floor.isLiquid()) {
+                    continue;
+                }
+                boolean floorIsWool = ctx.arena().placedWool(floor) != null;
+                if (!allowWoolGround && floorIsWool) {
+                    continue;
+                }
+                Block feet = world.getBlockAt(bx, y, bz);
+                boolean feetClear =
+                        (feet.isPassable() && !feet.isLiquid())
+                                || ctx.arena().placedWool(feet) != null;
+                if (!feetClear) {
+                    continue;
+                }
+                Location cand = new Location(world, probe.getX(), y, probe.getZ());
+                if (ctx.arena().contains(cand) && world.getWorldBorder().isInside(cand)) {
+                    return cand;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Vector spreadVelocity(
+            Vector baseDir, double yawDeg, double pitchDeg, double speed) {
+        Vector dir = baseDir.clone().normalize();
+        Vector right = new Vector(-dir.getZ(), 0.0, dir.getX());
+        if (right.lengthSquared() < 1.0e-6) {
+            right = new Vector(1.0, 0.0, 0.0);
+        } else {
+            right.normalize();
+        }
+        dir.rotateAroundAxis(right, Math.toRadians(pitchDeg));
+        dir.rotateAroundY(Math.toRadians(yawDeg));
+        return dir.normalize().multiply(speed);
     }
 
     private static void spawnBeam(Location from, Location to, Particle particle) {

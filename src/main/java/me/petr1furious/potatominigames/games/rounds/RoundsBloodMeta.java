@@ -61,10 +61,13 @@ final class RoundsBloodMeta {
 
     private record PendingRevenge(UUID victimId, long atMs) {}
 
+    private record PendingMelee(UUID victimId, long atMs, boolean melee) {}
+
     private final Set<UUID> plagiarismFallback = new HashSet<>();
     private final Set<UUID> pacifistTriggered = new HashSet<>();
     private final List<BukkitTask> martyrTasks = new ArrayList<>();
     private final Map<UUID, PendingRevenge> pendingRevenge = new HashMap<>();
+    private final Map<UUID, PendingMelee> pendingMelee = new HashMap<>();
     private long nextMirrorAtMs = MIRROR_INTERVAL_MS;
     private long nextRouletteAtMs = ROULETTE_INTERVAL_MS;
 
@@ -97,6 +100,7 @@ final class RoundsBloodMeta {
         plagiarismFallback.clear();
         pacifistTriggered.clear();
         pendingRevenge.clear();
+        pendingMelee.clear();
         for (BukkitTask task : martyrTasks) {
             if (task != null) task.cancel();
         }
@@ -174,6 +178,17 @@ final class RoundsBloodMeta {
             }
         }
 
+        for (Player p : fighters) {
+            UUID id = p.getUniqueId();
+            if (ctx.hasCard(id, RoundsCard.BLD_ADRENALINE)) {
+                double maxHp = maxHealth(p);
+                if (maxHp > 0.0 && p.getHealth() <= maxHp * 0.50) {
+                    p.addPotionEffect(
+                            new PotionEffect(PotionEffectType.SPEED, 35, 1, true, false, true));
+                }
+            }
+        }
+
         showExecutionerCues(fighters, nowMs);
     }
 
@@ -186,31 +201,37 @@ final class RoundsBloodMeta {
         RoundsDraftEngine.PlayerDeck deck = ctx.deck(attackerId);
         long nowMs = ctx.nowMs();
         long roundElapsedMs = ctx.roundElapsedMs();
+        pendingMelee.put(attackerId, new PendingMelee(victimId, nowMs, hit.melee));
 
         if (ctx.hasCard(attackerId, RoundsCard.BLD_REVENGE)
                 && !ctx.inProcDamage()
                 && victimId.equals(state.lastAttacker)
-                && nowMs - state.lastDamagedMs <= 2_500L
+                && nowMs - state.lastDamagedMs <= 3_000L
                 && state.lastDamageTaken > 0.0
                 && state.isReady(RoundsCard.BLD_REVENGE, nowMs)) {
-            hit.flatBonus += Math.min(2.5, state.lastDamageTaken * 0.35);
+            hit.flatBonus += Math.min(6.0, state.lastDamageTaken * 0.65);
             pendingRevenge.put(attackerId, new PendingRevenge(victimId, nowMs));
         } else {
             pendingRevenge.remove(attackerId);
         }
 
-        if (ctx.hasCard(attackerId, RoundsCard.BLD_VAMP_FEAST)
-                && hit.melee
-                && state.vampFeastStacks > 0) {
-            hit.flatBonus += state.vampFeastStacks * 1.5;
+        if (ctx.hasCard(attackerId, RoundsCard.BLD_VAMP_FEAST) && state.vampFeastStacks > 0) {
+            hit.flatBonus += state.vampFeastStacks * 2.0;
         }
 
         if (ctx.hasCard(attackerId, RoundsCard.BLD_BLOOD_PACT)) {
-            hit.multiplier += 0.15;
+            hit.multiplier += 0.35;
         }
 
         if (ctx.hasCard(attackerId, RoundsCard.BLD_GLASS_CANNON)) {
-            hit.multiplier += 0.30;
+            hit.multiplier += 0.60;
+        }
+
+        double attackerMaxHp = maxHealth(hit.attacker);
+        if (ctx.hasCard(attackerId, RoundsCard.BLD_ADRENALINE)
+                && attackerMaxHp > 0.0
+                && hit.attacker.getHealth() <= attackerMaxHp * 0.50) {
+            hit.multiplier += 0.35;
         }
 
         double victimMaxHp = maxHealth(hit.victim);
@@ -222,7 +243,7 @@ final class RoundsBloodMeta {
         }
 
         if (ctx.hasCard(attackerId, RoundsCard.META_RESONANCE) && state.resonanceStacks > 0) {
-            hit.multiplier += Math.min(6, state.resonanceStacks) * 0.07;
+            hit.multiplier += Math.min(5, state.resonanceStacks) * 0.12;
         }
 
         if (ctx.hasCard(attackerId, RoundsCard.META_CURSE_COLLECTOR) && deck != null) {
@@ -231,7 +252,6 @@ final class RoundsBloodMeta {
 
         int giantStacks = ctx.effectiveStacks(attackerId, RoundsCard.META_GIANT_SLAYER);
         if (giantStacks > 0) {
-            double attackerMaxHp = maxHealth(hit.attacker);
             double attackerHpPct =
                     attackerMaxHp > 0.0 ? hit.attacker.getHealth() / attackerMaxHp : 1.0;
             double victimHpPct = victimMaxHp > 0.0 ? hit.victim.getHealth() / victimMaxHp : 1.0;
@@ -279,6 +299,9 @@ final class RoundsBloodMeta {
     double incomingDamageMultiplier(Player victim, String damageType) {
         if (victim == null) return 1.0;
         UUID victimId = victim.getUniqueId();
+        if (ctx.hasCard(victimId, RoundsCard.EL_PYRO_SKIN) && "fire".equals(damageType)) {
+            return 0.0;
+        }
         RoundsFighterState victimState = ctx.state(victimId);
         long nowMs = ctx.nowMs();
 
@@ -294,7 +317,7 @@ final class RoundsBloodMeta {
                 && damageType != null
                 && damageType.equals(victimState.adaptiveType)
                 && nowMs <= victimState.adaptiveUntilMs) {
-            passiveDr += 0.30;
+            passiveDr += 0.45;
         }
 
         if (ctx.hasCard(victimId, RoundsCard.POS_CRAB_STANCE)
@@ -329,9 +352,9 @@ final class RoundsBloodMeta {
                 && ctx.isFighting(attacker)
                 && victimState.isReady(RoundsCard.BLD_THORNS_RAGE, nowMs)) {
             if (isMelee) {
-                double recoil = thornsStacks == 1 ? 2.0 : 3.0;
+                double recoil = thornsStacks == 1 ? 4.0 : 5.5;
                 victimState.setCooldown(
-                        RoundsCard.BLD_THORNS_RAGE, nowMs, 2_500L, ctx.playerCdr(victimId), false);
+                        RoundsCard.BLD_THORNS_RAGE, nowMs, 1_500L, ctx.playerCdr(victimId), false);
                 ctx.dealAbilityDamage(victim, attacker, recoil, "thorns", false);
                 if (ctx.isFighting(attacker)) {
                     Vector push =
@@ -340,8 +363,9 @@ final class RoundsBloodMeta {
                                     .subtract(victim.getLocation().toVector())
                                     .setY(0.0);
                     if (push.lengthSquared() > 1e-6) {
-                        push.normalize().multiply(0.35).setY(0.18);
+                        push.normalize().multiply(0.75).setY(0.28);
                         attacker.setVelocity(attacker.getVelocity().add(push));
+                        ctx.tagKnockback(attacker, victim, 0.75);
                     }
                 }
                 ctx.sendProcToast(
@@ -350,10 +374,11 @@ final class RoundsBloodMeta {
                                 .color(NamedTextColor.RED));
                 ctx.onConditionalProc(victim, RoundsCard.BLD_THORNS_RAGE);
             } else if (attacker.getWorld().equals(victim.getWorld())
-                    && attacker.getLocation().distanceSquared(victim.getLocation()) <= 64.0) {
+                    && attacker.getLocation().distanceSquared(victim.getLocation())
+                            <= 14.0 * 14.0) {
                 victimState.setCooldown(
-                        RoundsCard.BLD_THORNS_RAGE, nowMs, 2_500L, ctx.playerCdr(victimId), false);
-                ctx.dealAbilityDamage(victim, attacker, 1.5, "thorns_spark", false);
+                        RoundsCard.BLD_THORNS_RAGE, nowMs, 1_500L, ctx.playerCdr(victimId), false);
+                ctx.dealAbilityDamage(victim, attacker, 3.0, "lightning", false);
                 if (ctx.isFighting(attacker)) {
                     spawnCounterSparkParticles(victim.getEyeLocation(), attacker.getEyeLocation());
                 }
@@ -380,26 +405,30 @@ final class RoundsBloodMeta {
 
         if (attacker != null
                 && !attacker.equals(victim)
-                && finalDamage >= 3.0
+                && finalDamage >= 2.0
                 && ctx.hasCard(victimId, RoundsCard.BLD_BERSERK_TEMPO)
                 && victimState.isReady(RoundsCard.BLD_BERSERK_TEMPO, nowMs)) {
-            victimState.reduceLongestAccelerableCooldown(nowMs, 1_500L);
+            victimState.reduceLongestAccelerableCooldown(nowMs, 2_500L);
             victimState.setCooldown(
-                    RoundsCard.BLD_BERSERK_TEMPO, nowMs, 4_000L, ctx.playerCdr(victimId), false);
+                    RoundsCard.BLD_BERSERK_TEMPO, nowMs, 2_500L, ctx.playerCdr(victimId), false);
             ctx.onConditionalProc(victim, RoundsCard.BLD_BERSERK_TEMPO);
         }
 
         if (attacker != null
                 && !attacker.equals(victim)
                 && ctx.hasCard(victimId, RoundsCard.BLD_ADRENALINE)
-                && !victimState.secondWindUsed
                 && !victim.isDead()
                 && victim.getHealth() > 0.0) {
             double maxHp = maxHealth(victim);
-            if (maxHp > 0.0 && victim.getHealth() <= maxHp * 0.40) {
+            if (maxHp > 0.0 && victim.getHealth() <= maxHp * 0.50) {
+                victim.addPotionEffect(
+                        new PotionEffect(PotionEffectType.SPEED, 40, 1, true, false, true));
+            }
+            if (!victimState.secondWindUsed && maxHp > 0.0 && victim.getHealth() <= maxHp * 0.45) {
                 victimState.secondWindUsed = true;
-                victimState.secondWindJumpUntilMs = nowMs + 3_000L;
+                victimState.secondWindJumpUntilMs = nowMs + 4_000L;
                 victim.removePotionEffect(PotionEffectType.SLOWNESS);
+                ctx.grantAbsorption(victim, 4.0, 100);
                 spawnSecondWindRing(victim.getLocation());
                 victim.getWorld()
                         .playSound(
@@ -429,9 +458,9 @@ final class RoundsBloodMeta {
         if (!victimState.isReady(RoundsCard.META_ADAPTIVE_ARMOR, nowMs)) return;
 
         victimState.setCooldown(
-                RoundsCard.META_ADAPTIVE_ARMOR, nowMs, 5_000L, ctx.playerCdr(victimId), false);
+                RoundsCard.META_ADAPTIVE_ARMOR, nowMs, 4_000L, ctx.playerCdr(victimId), false);
         victimState.adaptiveType = damageType;
-        victimState.adaptiveUntilMs = nowMs + 4_000L;
+        victimState.adaptiveUntilMs = nowMs + 5_000L;
         ctx.onConditionalProc(victim, RoundsCard.META_ADAPTIVE_ARMOR);
     }
 
@@ -457,14 +486,32 @@ final class RoundsBloodMeta {
                 && ctx.hasCard(attackerId, RoundsCard.BLD_REVENGE)
                 && attackerState.isReady(RoundsCard.BLD_REVENGE, nowMs)) {
             attackerState.lastDamageTaken = 0.0;
-            attackerState.setCooldown(RoundsCard.BLD_REVENGE, nowMs, 4_000L, cdr, false);
+            attackerState.setCooldown(RoundsCard.BLD_REVENGE, nowMs, 2_500L, cdr, false);
+            ctx.grantHeal(attacker, 3.0);
             ctx.sendProcToast(attacker, I18n.tr("rounds.proc.revenge").color(NamedTextColor.RED));
             ctx.onConditionalProc(attacker, RoundsCard.BLD_REVENGE);
+        }
+
+        PendingMelee meleeHit = pendingMelee.remove(attackerId);
+        boolean isMeleeHit =
+                meleeHit != null
+                        && victimId.equals(meleeHit.victimId())
+                        && nowMs - meleeHit.atMs() <= 250L
+                        && meleeHit.melee();
+        if (isMeleeHit
+                && ctx.hasCard(attackerId, RoundsCard.BLD_VAMP_FEAST)
+                && attackerState.isReady(RoundsCard.BLD_VAMP_FEAST, nowMs)) {
+            attackerState.setCooldown(RoundsCard.BLD_VAMP_FEAST, nowMs, 1_200L, cdr, false);
+            ctx.grantHeal(attacker, 1.5);
+            ctx.onConditionalProc(attacker, RoundsCard.BLD_VAMP_FEAST);
         }
 
         if (ctx.hasCard(attackerId, RoundsCard.META_DISPELLER)
                 && attackerState.isReady(RoundsCard.META_DISPELLER, nowMs)) {
             if (trySpellsteal(attacker, victim, attackerState, victimState, nowMs, cdr)) {
+                ctx.dealAbilityDamage(attacker, victim, 3.5, "magic", false);
+                attacker.addPotionEffect(
+                        new PotionEffect(PotionEffectType.SPEED, 40, 1, true, false, true));
                 ctx.sendProcToast(
                         attacker, I18n.tr("rounds.proc.spellsteal").color(NamedTextColor.AQUA));
                 ctx.onConditionalProc(attacker, RoundsCard.META_DISPELLER);
@@ -473,8 +520,52 @@ final class RoundsBloodMeta {
 
         if (ctx.hasCard(attackerId, RoundsCard.BLD_SANGUINE_SHIELD)
                 && attackerState.isReady(RoundsCard.BLD_SANGUINE_SHIELD, nowMs)) {
-            attackerState.setCooldown(RoundsCard.BLD_SANGUINE_SHIELD, nowMs, 2_500L, cdr, false);
-            ctx.grantAbsorption(attacker, 1.0, 80);
+            attackerState.setCooldown(RoundsCard.BLD_SANGUINE_SHIELD, nowMs, 2_000L, cdr, false);
+            grantCappedAbsorption(attacker, attackerState, nowMs, 2.5, 8.0, 100);
+            ctx.onConditionalProc(attacker, RoundsCard.BLD_SANGUINE_SHIELD);
+        }
+    }
+
+    private void grantCappedAbsorption(
+            Player player,
+            RoundsFighterState state,
+            long nowMs,
+            double amount,
+            double maxCap,
+            int durationTicks) {
+        double before = player.getAbsorptionAmount();
+        double granted = ctx.grantAbsorption(player, amount, durationTicks);
+        double remaining = amount - granted;
+        if (remaining <= 0.0) return;
+
+        double current = player.getAbsorptionAmount();
+        double room = Math.max(0.0, maxCap - current);
+        double budget = RoundsBalance.remainingSustainBudget(state.sustainLog, nowMs);
+        double extra = Math.min(Math.min(remaining, room), budget);
+        if (extra <= 0.0) return;
+
+        extra = state.applySustainCap(nowMs, extra);
+        if (extra > 0.0) {
+            player.setAbsorptionAmount(
+                    Math.min(maxCap, Math.max(before + granted, current) + extra));
+            if (durationTicks > 0 && ctx.plugin() != null) {
+                final double decayAmt = extra;
+                BukkitTask task =
+                        Bukkit.getScheduler()
+                                .runTaskLater(
+                                        ctx.plugin(),
+                                        () -> {
+                                            if (ctx.isFighting(player)) {
+                                                player.setAbsorptionAmount(
+                                                        Math.max(
+                                                                0.0,
+                                                                player.getAbsorptionAmount()
+                                                                        - decayAmt));
+                                            }
+                                        },
+                                        durationTicks);
+                ctx.trackTask(task);
+            }
         }
     }
 
@@ -494,7 +585,7 @@ final class RoundsBloodMeta {
         for (PotionEffectType type : buffTypes) {
             PotionEffect effect = victim.getPotionEffect(type);
             if (effect == null) continue;
-            int stolenTicks = Math.max(1, Math.min(40, effect.getDuration()));
+            int stolenTicks = Math.max(1, Math.min(60, effect.getDuration()));
             victim.removePotionEffect(type);
             if (type == PotionEffectType.INVISIBILITY) {
                 victimState.invisibleUntilMs = 0L;
@@ -505,26 +596,26 @@ final class RoundsBloodMeta {
                         new PotionEffect(
                                 type, stolenTicks, effect.getAmplifier(), true, false, true));
             }
-            attackerState.setCooldown(RoundsCard.META_DISPELLER, nowMs, 6_000L, cdr, false);
+            attackerState.setCooldown(RoundsCard.META_DISPELLER, nowMs, 4_000L, cdr, false);
             return true;
         }
 
         if (victimState.invisibleUntilMs > nowMs) {
             int stolenTicks =
-                    (int) Math.clamp((victimState.invisibleUntilMs - nowMs) / 50L, 1L, 40L);
+                    (int) Math.clamp((victimState.invisibleUntilMs - nowMs) / 50L, 1L, 60L);
             victimState.invisibleUntilMs = 0L;
             ctx.unmaskEquipment(victim);
             ctx.maskEquipment(attacker, stolenTicks);
-            attackerState.setCooldown(RoundsCard.META_DISPELLER, nowMs, 6_000L, cdr, false);
+            attackerState.setCooldown(RoundsCard.META_DISPELLER, nowMs, 4_000L, cdr, false);
             return true;
         }
 
         double curAbs = victim.getAbsorptionAmount();
         if (curAbs > 0.0) {
-            double stolen = Math.min(2.0, curAbs);
+            double stolen = Math.min(3.0, curAbs);
             victim.setAbsorptionAmount(Math.max(0.0, curAbs - stolen));
             ctx.grantAbsorption(attacker, stolen, 80);
-            attackerState.setCooldown(RoundsCard.META_DISPELLER, nowMs, 6_000L, cdr, false);
+            attackerState.setCooldown(RoundsCard.META_DISPELLER, nowMs, 4_000L, cdr, false);
             return true;
         }
         return false;
@@ -563,10 +654,12 @@ final class RoundsBloodMeta {
 
             Location dest = ctx.arena().safeLocationInBorder(rawTarget);
             victimState.cheatDeathUsed = true;
-            victim.setHealth(Math.max(0.5, Math.min(3.0, maxHp)));
+            victim.setHealth(Math.max(0.5, Math.min(8.0, maxHp)));
             victim.setFireTicks(0);
             ctx.safeTeleport(victim, dest);
-            victimState.invulnNoAttackUntilMs = nowMs + 800L;
+            victimState.invulnNoAttackUntilMs = nowMs + 1_200L;
+            victim.addPotionEffect(
+                    new PotionEffect(PotionEffectType.SPEED, 60, 1, true, false, true));
 
             World world = dest.getWorld();
             if (world != null) {
@@ -598,8 +691,8 @@ final class RoundsBloodMeta {
 
             victimState.cheatDeathUsed = true;
             victimState.setCooldown(
-                    RoundsCard.META_TIME_ANCHOR, nowMs, 18_000L, ctx.playerCdr(victimId), true);
-            victim.setHealth(Math.max(0.5, Math.min(3.5, maxHp)));
+                    RoundsCard.META_TIME_ANCHOR, nowMs, 13_000L, ctx.playerCdr(victimId), true);
+            victim.setHealth(Math.max(0.5, Math.min(7.0, maxHp)));
             victim.setFireTicks(0);
             ctx.safeTeleport(victim, dest);
             RoundsElementalStance.detachStickyBombToLocation(ctx, victim, oldSpot);
@@ -636,9 +729,10 @@ final class RoundsBloodMeta {
         if (killer != null && !killer.equals(victim) && ctx.isFighting(killer)) {
             RoundsFighterState killerState = ctx.state(killerId);
             if (killerState != null && ctx.hasCard(killerId, RoundsCard.BLD_VAMP_FEAST)) {
-                ctx.grantHeal(killer, 5.0);
+                ctx.grantKillHeal(killer, 6.0);
                 killerState.vampFeastStacks = Math.min(3, killerState.vampFeastStacks + 1);
                 ctx.refreshAttributes(killer);
+                ctx.onConditionalProc(killer, RoundsCard.BLD_VAMP_FEAST);
             }
         }
 
@@ -688,7 +782,7 @@ final class RoundsBloodMeta {
                 && ctx.hasCard(id, RoundsCard.META_RESONANCE)
                 && state.isReady(RoundsCard.META_RESONANCE, nowMs)) {
             state.setCooldown(RoundsCard.META_RESONANCE, nowMs, 1_500L, ctx.playerCdr(id), false);
-            state.resonanceStacks = Math.min(6, state.resonanceStacks + 1);
+            state.resonanceStacks = Math.min(5, state.resonanceStacks + 1);
         }
     }
 
@@ -703,7 +797,7 @@ final class RoundsBloodMeta {
             state.sparkArmed = true;
             state.sparkUntilMs = nowMs + 2_500L;
         }
-        state.dashBuffUntilMs = nowMs + 1_500L;
+        state.dashBuffUntilMs = nowMs + 2_500L;
     }
 
     void onActiveGadgetUsed(Player p, RoundsCard card, long baseCooldownMs) {
@@ -714,14 +808,14 @@ final class RoundsBloodMeta {
         if (state == null) return;
 
         state.echoUseCounter++;
-        if (state.echoUseCounter % 3 != 0) return;
+        if (state.echoUseCounter % 2 != 0) return;
 
         long nowMs = ctx.nowMs();
         if (!state.isReady(RoundsCard.META_ECHO, nowMs)) return;
 
         long currentUntil = state.perkIcdUntil.getOrDefault(card, 0L);
         if (currentUntil > nowMs && isNonProtectedCooldown(state, card)) {
-            long refundMs = baseCooldownMs / 2L;
+            long refundMs = Math.round(baseCooldownMs * 0.60);
             state.perkIcdUntil.put(card, Math.max(nowMs, currentUntil - refundMs));
             state.setCooldown(RoundsCard.META_ECHO, nowMs, 3_000L, ctx.playerCdr(id), false);
             p.playSound(
@@ -756,10 +850,13 @@ final class RoundsBloodMeta {
         if (id == null) return 0.0;
         double cdr = 0.0;
         if (ctx.hasCard(id, RoundsCard.META_OVERCLOCK)) {
-            cdr += 0.15;
+            cdr += 0.30;
         }
         if (ctx.hasCard(id, RoundsCard.BLD_GLASS_CANNON)) {
-            cdr += 0.15;
+            cdr += 0.30;
+        }
+        if (ctx.hasCard(id, RoundsCard.BLD_BERSERK_TEMPO)) {
+            cdr += 0.25;
         }
         if (ctx.activeMutator() == RoundsMutator.OVERCLOCKED_ARENA) {
             cdr += 0.20;
