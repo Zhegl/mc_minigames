@@ -19,7 +19,7 @@ public final class BridgesCheck {
                 Layout next = layout.afterGoal(random, false);
                 if (layout == Layout.STRAIGHT)
                     require(next == layout, "Classic preserves builds and gaps after a goal");
-                else require(next != layout && next != Layout.STRAIGHT, "Standard rotates maps");
+                else require(next != layout && next != Layout.STRAIGHT, "Casual rotates maps");
             }
             require(maps.add(checkRoute(layout)), layout + " duplicates another map");
         }

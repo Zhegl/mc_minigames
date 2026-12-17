@@ -11,7 +11,7 @@ A Paper plugin for running several minigames side by side. Players queue from a 
 | [Warfare](src/main/java/me/petr1furious/potatominigames/games/warfare/README.md) | `/play war` | Hunt invisible opponents or attack and defend team beacons. |
 | [Chase](src/main/java/me/petr1furious/potatominigames/games/chase/README.md) | `/play chase` | Take turns hunting and evading opponents on fresh terrain. |
 | [Arcade, PvP and Magic Battle](src/main/java/me/petr1furious/potatominigames/games/party/README.md) | `/play party` | Play quick games on their own or combine them into a tournament. |
-| [Arcade team games](src/main/java/me/petr1furious/potatominigames/games/duo/README.md) | `/play duo` | Three competitive games and two co-op games with team selection. |
+| [Bridges and Arcade team games](src/main/java/me/petr1furious/potatominigames/games/duo/README.md) | `/play duo` | Open Bridges from the main menu or find two competitive and two co-op games in Arcade. |
 | [Ranked Duels](src/main/java/me/petr1furious/potatominigames/games/duels/README.md) | `/duels` | Play 1v1 with separate Elo ratings in Pillars Chaos, Sumo, PvP, Bridges and Rounds. |
 | [Rounds](src/main/java/me/petr1furious/potatominigames/games/rounds/README.md) | `/play rounds` | Fast roguelike Group PvP with 96 stackable weapon and synergy cards. |
 | [The Finals](src/main/java/me/petr1furious/potatominigames/games/finals/README.md) | `/play finals` | Open vaults and fight over cashouts in destructible arenas. |

@@ -24,6 +24,10 @@ public final class DuoCheck {
         for (String mode : game.modes()) {
             boolean coop = List.of("kitchen", "mechanic").contains(mode);
             boolean bridges = mode.equals("bridges");
+            require(game.standaloneMode(mode) == bridges, "Only Bridges is in the main menu");
+            require(
+                    game.sessionKey(mode).equals(game.sessionKey("cut")) != bridges,
+                    "Separate Bridges match");
             var teams = game.newLineup(mode);
             require(
                     game.canonicalMode(mode + "_4").equals(mode) && game.maxPlayers(mode) == 0,

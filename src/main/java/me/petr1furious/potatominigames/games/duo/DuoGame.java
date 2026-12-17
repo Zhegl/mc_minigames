@@ -81,6 +81,16 @@ public final class DuoGame implements Minigame {
     }
 
     @Override
+    public boolean standaloneMode(String mode) {
+        return "bridges".equals(mode);
+    }
+
+    @Override
+    public String sessionKey(String mode) {
+        return standaloneMode(mode) ? id() + ":" + mode : id();
+    }
+
+    @Override
     public List<Ballot> ballots(String mode) {
         return mode.equals("bridges") ? BRIDGE_BALLOTS : List.of();
     }

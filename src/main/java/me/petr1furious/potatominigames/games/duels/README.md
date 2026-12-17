@@ -7,7 +7,7 @@ Open **Duels** in the main menu, use `/duels` or `/play duels`, or queue directl
 | `pillars` | [Pillars Chaos](../pillars/README.md) with random pillar positions and fast item drops. Requires an imported Pillars arena. |
 | `sumo` | [Sumo](../party/README.md) until one player wins two rounds. |
 | `pvp` | [PvP](../party/README.md) until one player wins two rounds, swapping kits after the first round. |
-| `bridges` | [Bridges](../duo/README.md) in Standard with one player automatically assigned to each side. Each goal clears the builds and changes maps. Classic and Persistent are available only in Arcade. |
+| `bridges` | [Bridges](../duo/README.md) in Classic on a straight, destructible 1×10 wool bridge. One player is assigned to each side. Platforms, builds and gaps persist between rounds. For variant voting and team selection, open **Bridges** directly in the main menu. |
 | `rounds` | [Rounds](../rounds/README.md) in Duel mode. First to three points wins. A round win earns one point and a draw earns none. Players draft between rounds. |
 
 Once two players are waiting, matchmaking takes up to three seconds. The longest-waiting player faces the closest available rating in this mode. Ties use arrival order. Other pairs can play concurrently. Each match uses the corresponding game's rules and settings.

@@ -63,6 +63,7 @@ public final class PartyMenuMockCheck {
                     main.contains(Material.JUKEBOX)
                             && main.contains(Material.BLAZE_ROD)
                             && main.contains(Material.IRON_SWORD)
+                            && main.contains(duo.icon("bridges"))
                             && !main.contains(Material.CHERRY_BOAT),
                     "Main navigation");
             checkBadge(main.getItem(main.first(Material.BLAZE_ROD)), player, true);
@@ -83,6 +84,14 @@ public final class PartyMenuMockCheck {
                                                 I18n.tr("core.duels.rating", 1200),
                                                 player.locale())),
                         "Personal rating " + mode);
+                if (mode.equals("bridges"))
+                    check(
+                            lore(duels.getItem(slot), player)
+                                    .contains(
+                                            I18n.plain(
+                                                    I18n.tr("core.duels.rules.bridges"),
+                                                    player.locale())),
+                            "Ranked Classic description");
                 click(menu, player, slot);
                 var queue = queues.queueOf(player).orElseThrow();
                 check(
@@ -93,7 +102,7 @@ public final class PartyMenuMockCheck {
                                 && queue.teamColors().isEmpty(),
                         "Fixed ranked roster " + mode);
                 if (mode.equals("bridges"))
-                    check(queue.ballots().isEmpty(), "Ranked Bridges always uses Standard");
+                    check(queue.ballots().isEmpty(), "Ranked Bridges skips variant voting");
                 queues.leave(player);
             }
             menu.open(player);
@@ -131,6 +140,7 @@ public final class PartyMenuMockCheck {
             check(
                     arcade.contains(Material.STICK)
                             && arcade.contains(Material.BRUSH)
+                            && !arcade.contains(duo.icon("bridges"))
                             && !arcade.contains(Material.BLAZE_ROD),
                     "Arcade exclusives");
             click(menu, player, 44);
@@ -141,10 +151,12 @@ public final class PartyMenuMockCheck {
             var third = server.addPlayer("Third");
             check(queues.queuesOf(duo).size() == 5, "One queue per game");
             for (var mode : duo.modes()) {
-                menu.open(player, duo);
+                if (mode.equals("bridges")) menu.open(player);
+                else menu.open(player, duo);
+                var origin = player.getOpenInventory().getTopInventory();
                 boolean experimental = List.of("hotline", "kitchen", "mechanic").contains(mode);
-                checkBadge(arcade.getItem(arcade.first(duo.icon(mode))), player, experimental);
-                click(menu, player, arcade.first(duo.icon(mode)));
+                checkBadge(origin.getItem(origin.first(duo.icon(mode))), player, experimental);
+                click(menu, player, origin.first(duo.icon(mode)));
                 var picker = player.getOpenInventory().getTopInventory();
                 var queue = queues.queueOf(player).orElseThrow();
                 if (mode.equals("bridges")) {
@@ -155,7 +167,19 @@ public final class PartyMenuMockCheck {
                             "Bridges variant vote");
                     check(
                             queue.decide(queue.ballot("variant")).equals("classic"),
-                            "Standard without votes");
+                            "Casual without votes");
+                    click(menu, player, picker.getSize() - 6);
+                    var root = player.getOpenInventory().getTopInventory();
+                    check(
+                            root.contains(Material.JUKEBOX) && root.contains(duo.icon(mode)),
+                            "Back from Bridges returns to main menu");
+                    check(
+                            !root.getItem(root.first(Material.JUKEBOX))
+                                    .getItemMeta()
+                                    .getEnchantmentGlintOverride(),
+                            "Bridges does not highlight Arcade");
+                    click(menu, player, root.first(duo.icon(mode)));
+                    picker = player.getOpenInventory().getTopInventory();
                     click(menu, player, picker.first(Material.RED_WOOL));
                     check(
                             queue.decide(queue.ballot("variant")).equals("straight"),
@@ -173,7 +197,7 @@ public final class PartyMenuMockCheck {
                     queues.pick(second, "variant", "classic");
                     check(
                             queue.decide(queue.ballot("variant")).equals("classic"),
-                            "Tie keeps Standard");
+                            "Tie keeps Casual");
                     queues.pick(third, "variant", "straight");
                     check(
                             queue.decide(queue.ballot("variant")).equals("straight"),
