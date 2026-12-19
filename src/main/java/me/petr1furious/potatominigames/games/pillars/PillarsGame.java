@@ -328,7 +328,7 @@ public final class PillarsGame implements PresetGame, Listener {
     public void onRespawn(PlayerRespawnEvent event) {
         for (var session : activeSessions) {
             if (!session.isParticipant(event.getPlayer())) continue;
-            event.setRespawnLocation(session.respawnPoint());
+            event.setRespawnLocation(session.respawnPoint(event.getPlayer()));
             session.onRespawn(event.getPlayer());
             return;
         }

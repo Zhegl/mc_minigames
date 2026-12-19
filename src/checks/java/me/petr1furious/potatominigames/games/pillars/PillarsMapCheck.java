@@ -22,6 +22,15 @@ public final class PillarsMapCheck {
         check(
                 PillarsMap.parse(PillarsMap.PILLAR_ONLY).stream().allMatch(PillarsMap::hasPillar),
                 "The lucky-block default only keeps maps with a pillar column");
+        check(
+                !PillarsMap.BEDWARS.hasPillar() && PillarsMap.IDS.contains("bedwars"),
+                "BedWars is a non-pillar island map included in the map pool");
+        check(
+                PillarsMap.ISLANDS.spacing == 3.0
+                        && PillarsMap.FOREST.spacing == 2.5
+                        && PillarsMap.CENTER.spacing == 3.0
+                        && PillarsMap.BEDWARS.spacing == 4.5,
+                "Map spacings reflect the doubled islands/forest/center and 3x bedwars distances");
 
         Map<PerkTerrain.Pos, Material> ring = PillarsMap.portalRing();
         check(ring.size() == 24, "The portal ring fills a 5×5 square around the pillar");
@@ -80,7 +89,30 @@ public final class PillarsMapCheck {
                 }
                 double gap =
                         8.0 * PillarsMap.ISLANDS.spacing - 2 * (PillarsMap.ISLAND_RADIUS + 0.45);
-                check(gap >= 4, "Neighbouring islands keep a gap to bridge");
+                check(gap >= 16, "Neighbouring islands keep a wide gap to bridge");
+
+                Map<PerkTerrain.Pos, Material> bedIsland =
+                        PillarsMap.bedIsland(theme, new Random(seed));
+                check(
+                        !bedIsland.containsKey(PillarsMap.BED_FOOT)
+                                && !bedIsland.containsKey(PillarsMap.BED_HEAD),
+                        "Bed cells on a BedWars island are kept clear of plants");
+                check(
+                        bedIsland.containsKey(
+                                        new PerkTerrain.Pos(
+                                                PillarsMap.BED_FOOT.x(),
+                                                0,
+                                                PillarsMap.BED_FOOT.z()))
+                                && bedIsland.containsKey(
+                                        new PerkTerrain.Pos(
+                                                PillarsMap.BED_HEAD.x(),
+                                                0,
+                                                PillarsMap.BED_HEAD.z())),
+                        "Both halves of the bed rest on solid island top blocks");
+                check(
+                        !(PillarsMap.BED_FOOT.x() == 0 && PillarsMap.BED_FOOT.z() == 0)
+                                && !(PillarsMap.BED_HEAD.x() == 0 && PillarsMap.BED_HEAD.z() == 0),
+                        "The bed does not occupy the player's spawn block");
             }
             for (PillarsMap.TreeTheme theme : PillarsMap.TREE_THEMES) {
                 Map<PerkTerrain.Pos, Material> crown = PillarsMap.crown(theme, new Random(seed));
@@ -114,8 +146,12 @@ public final class PillarsMapCheck {
         }
         double twoPlayerRadius = 8.0 * PillarsMap.CENTER.spacing / 2.0;
         check(
-                twoPlayerRadius - PillarsMap.CENTER_RADIUS >= 2.0,
-                "Even with two players, pillars keep a gap to the central platform");
+                twoPlayerRadius - PillarsMap.CENTER_RADIUS >= 8.0,
+                "Even with two players, pillars keep a wide gap to the central platform");
+        check(
+                PillarsMap.BED_COLORS.size() >= 16
+                        && PillarsMap.bedMaterial(0) == PillarsMap.bedMaterial(16),
+                "Bed colors cycle cleanly across up to 16 players");
         System.out.println("PillarsMapCheck: OK");
     }
 

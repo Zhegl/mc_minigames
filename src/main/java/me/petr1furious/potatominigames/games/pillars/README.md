@@ -186,9 +186,10 @@ Players can vote on the map in the queue (or let it pick randomly among the mode
 | --- | --- |
 | `classic` | Standard pillars (bedrock, or the mode's `pillarMaterial`). |
 | `portals` | Standard pillars with a 5×5 End portal ring around each pillar just above the kill zone (`deathHeight + 1`). Falling through an open ring teleports you back on top of that pillar and clears fall velocity. Each ring works once by default (`portalUses`, `0` for unlimited). |
-| `islands` | Small themed floating islands (meadow, mesa, snow/ice, crimson nether, lush moss or end) instead of pillars, spaced 1.5× farther apart; every block can be dug and broken. |
-| `forest` | Giant trees (8 wood types) with breakable log trunks and walkable persistent leaf crowns, spaced 1.25× farther apart. |
-| `center` | Standard pillars spaced 1.5× farther apart around a shared floating stone-brick battle platform at the arena center. |
+| `islands` | Small themed floating islands (meadow, mesa, snow/ice, crimson nether, lush moss or end) instead of pillars, spaced 3× farther apart; every block can be dug and broken. |
+| `forest` | Giant trees (8 wood types) with breakable log trunks and walkable persistent leaf crowns, spaced 2.5× farther apart. |
+| `center` | Standard pillars spaced 3× farther apart around a shared floating stone-brick battle platform at the arena center. |
+| `bedwars` | Themed floating islands spaced 4.5× farther apart, each with a colored bed; players respawn on their island as long as their bed is intact and cannot break their own bed. |
 
 Configure allowed maps per mode via `modes.<mode>.maps` (comma-separated IDs; `lucky` defaults to pillar-based maps `classic,portals,center`). Force a map on start with `/pillars start [mode] [players] <map>` or `/pillars test [mode] <map>`.
 
