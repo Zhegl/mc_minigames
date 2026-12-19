@@ -1,6 +1,7 @@
 package me.petr1furious.potatominigames.games.pillars;
 
 import org.bukkit.Material;
+import org.bukkit.block.BlockFace;
 
 import java.util.List;
 import java.util.Map;
@@ -31,7 +32,7 @@ public final class PillarsMapCheck {
                         && PillarsMap.CENTER.spacing == 2.0
                         && PillarsMap.BEDWARS.spacing == 2.75,
                 "Map spacings double edge-to-edge gaps for islands/forest/center and triple for"
-                    + " bedwars");
+                        + " bedwars");
 
         Map<PerkTerrain.Pos, Material> ring = PillarsMap.portalRing();
         check(ring.size() == 24, "The portal ring fills a 5×5 square around the pillar");
@@ -151,11 +152,26 @@ public final class PillarsMapCheck {
         check(
                 twoPlayerRadius - PillarsMap.CENTER_RADIUS - 1.0 == 4.0,
                 "Even with two players, pillars keep a 4-block edge-to-edge gap to the central"
-                    + " platform (2x)");
+                        + " platform (2x)");
         check(
                 PillarsMap.BED_COLORS.size() >= 16
                         && PillarsMap.bedMaterial(0) == PillarsMap.bedMaterial(16),
                 "Bed colors cycle cleanly across up to 16 players");
+        check(
+                PerkProtractor.transpose(BlockFace.SOUTH) == BlockFace.EAST
+                        && PerkProtractor.transpose(BlockFace.EAST) == BlockFace.SOUTH
+                        && PerkProtractor.transpose(BlockFace.NORTH) == BlockFace.WEST
+                        && PerkProtractor.transpose(BlockFace.WEST) == BlockFace.NORTH,
+                "Protractor reflects horizontal bed facings across X=Z");
+        PerkTerrain.Pos origin = new PerkTerrain.Pos(0, 200, 0);
+        PerkTerrain.Pos footT = PerkProtractor.transpose(PillarsMap.BED_FOOT, origin);
+        PerkTerrain.Pos headT = PerkProtractor.transpose(PillarsMap.BED_HEAD, origin);
+        BlockFace facingT = PerkProtractor.transpose(PillarsMap.BED_FACING);
+        check(
+                headT.x() - footT.x() == facingT.getModX()
+                        && headT.y() == footT.y()
+                        && headT.z() - footT.z() == facingT.getModZ(),
+                "Transposed BedWars bed halves stay adjacent in the reflected facing direction");
         System.out.println("PillarsMapCheck: OK");
     }
 

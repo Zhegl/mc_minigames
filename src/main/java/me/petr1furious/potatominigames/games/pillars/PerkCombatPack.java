@@ -256,7 +256,7 @@ final class PerkCombatPack implements Listener, AutoCloseable {
             }
             Block b = point.getBlock();
             if (isFragile(b.getType())) {
-                if (!terrain.locked(b, tick)) {
+                if (!terrain.protectedBlock(b, tick)) {
                     b.setType(Material.AIR, false);
                     terrain.changed(b);
                 }

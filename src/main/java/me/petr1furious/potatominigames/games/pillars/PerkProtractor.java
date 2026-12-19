@@ -6,8 +6,10 @@ import org.bukkit.ChunkSnapshot;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.TileState;
+import org.bukkit.block.data.type.Bed;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Hanging;
 import org.bukkit.entity.Player;
@@ -46,6 +48,19 @@ final class PerkProtractor {
     static Pos transpose(Pos cell, Pos center) {
         return new Pos(
                 center.x() + cell.z() - center.z(), cell.y(), center.z() + cell.x() - center.x());
+    }
+
+    /**
+     * Reflects horizontal cardinal directions across the X=Z plane (EAST<->SOUTH, WEST<->NORTH).
+     */
+    static BlockFace transpose(BlockFace face) {
+        return switch (face) {
+            case EAST -> BlockFace.SOUTH;
+            case SOUTH -> BlockFace.EAST;
+            case WEST -> BlockFace.NORTH;
+            case NORTH -> BlockFace.WEST;
+            default -> face;
+        };
     }
 
     static Location transpose(Location at, Pos center) {
@@ -99,11 +114,32 @@ final class PerkProtractor {
                             && !(b instanceof TileState)
                             && a.getBlockData().equals(b.getBlockData())) continue;
                     if (terrain.leased(first) || terrain.leased(second)) return null;
-                    plan.put(new Pos(x, y, z), b.copy(first.getLocation()));
-                    plan.put(new Pos(otherX, y, otherZ), a.copy(second.getLocation()));
+                    if (!canMoveWholeBed(world, first, center, terrain)
+                            || !canMoveWholeBed(world, second, center, terrain)) continue;
+                    plan.put(new Pos(x, y, z), transposedCopy(b, first.getLocation()));
+                    plan.put(new Pos(otherX, y, otherZ), transposedCopy(a, second.getLocation()));
+                    addDiagonalBedPartner(world, first, center, plan);
+                    addDiagonalBedPartner(world, second, center, plan);
                 }
             }
         }
+        // Guarantee no bed is ever split in half if its partner's mirror pair was skipped.
+        boolean pruned;
+        do {
+            pruned = false;
+            for (Pos pos : new ArrayList<>(plan.keySet())) {
+                if (!plan.containsKey(pos)) continue;
+                Block source = block(world, pos);
+                if (source.getBlockData() instanceof Bed bed) {
+                    Pos partner = bedPartner(pos, bed);
+                    if (!plan.containsKey(partner)) {
+                        plan.remove(pos);
+                        plan.remove(transpose(pos, center));
+                        pruned = true;
+                    }
+                }
+            }
+        } while (pruned);
 
         BoundingBox area =
                 new BoundingBox(
@@ -161,6 +197,59 @@ final class PerkProtractor {
 
     private static Block block(World world, Pos pos) {
         return world.getBlockAt(pos.x(), pos.y(), pos.z());
+    }
+
+    private static Pos bedPartner(Pos pos, Bed bed) {
+        BlockFace offset =
+                bed.getPart() == Bed.Part.FOOT
+                        ? bed.getFacing()
+                        : bed.getFacing().getOppositeFace();
+        return new Pos(
+                pos.x() + offset.getModX(), pos.y() + offset.getModY(), pos.z() + offset.getModZ());
+    }
+
+    private static boolean inSphere(Pos pos, Pos center) {
+        int dx = pos.x() - center.x();
+        int dy = pos.y() - center.y();
+        int dz = pos.z() - center.z();
+        return dx * dx + dy * dy + dz * dz <= RADIUS * RADIUS;
+    }
+
+    private static boolean canMoveWholeBed(
+            World world, Block block, Pos center, PerkTerrain terrain) {
+        if (!(block.getBlockData() instanceof Bed bed)) return true;
+        Pos partner = bedPartner(Pos.of(block), bed);
+        if (!inSphere(partner, center)) return false;
+        Pos partnerDest = transpose(partner, center);
+        var border = world.getWorldBorder();
+        if (!border.isInside(new Location(world, partner.x() + .5, partner.y(), partner.z() + .5))
+                || !border.isInside(
+                        new Location(
+                                world,
+                                partnerDest.x() + .5,
+                                partnerDest.y(),
+                                partnerDest.z() + .5))) {
+            return false;
+        }
+        return !terrain.leased(block(world, partner)) && !terrain.leased(block(world, partnerDest));
+    }
+
+    private static void addDiagonalBedPartner(
+            World world, Block block, Pos center, Map<Pos, BlockState> plan) {
+        if (!(block.getBlockData() instanceof Bed bed)) return;
+        Pos partner = bedPartner(Pos.of(block), bed);
+        if (partner.x() - center.x() != partner.z() - center.z()) return;
+        Block partnerBlock = block(world, partner);
+        plan.put(partner, transposedCopy(partnerBlock.getState(), partnerBlock.getLocation()));
+    }
+
+    private static BlockState transposedCopy(BlockState state, Location destination) {
+        BlockState copy = state.copy(destination);
+        if (copy.getBlockData() instanceof Bed bed) {
+            bed.setFacing(transpose(bed.getFacing()));
+            copy.setBlockData(bed);
+        }
+        return copy;
     }
 
     private static boolean fits(World world, Map<Pos, BlockState> plan, BoundingBox bounds) {

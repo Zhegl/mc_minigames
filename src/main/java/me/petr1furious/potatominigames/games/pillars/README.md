@@ -189,7 +189,7 @@ Players can vote on the map in the queue (or let it pick randomly among the mode
 | `islands` | Small themed floating islands (meadow, mesa, snow/ice, crimson nether, lush moss or end) instead of pillars, spaced 2.125× apart (10-block edge-to-edge gap); every block can be dug and broken. |
 | `forest` | Giant trees (8 wood types) with breakable log trunks and walkable persistent leaf crowns, spaced 1.875× apart (10-block edge-to-edge gap). |
 | `center` | Standard pillars spaced 2× apart around a shared floating stone-brick battle platform at the arena center (4-block edge-to-edge gap to mid even with two players). |
-| `bedwars` | Themed floating islands spaced 2.75× apart (15-block edge-to-edge gap), each with a colored bed; players respawn on their island as long as their bed is intact and cannot break their own bed. |
+| `bedwars` | Themed floating islands spaced 2.75× apart (15-block edge-to-edge gap), each with a colored bed; players respawn on their island as long as their bed is intact. Beds can only be broken directly by enemies (by hand, with Long Arm, or with Disintegrator) and are protected from explosions, fire, pistons, and other terrain perks (Protractor moves the whole bed intact). |
 
 Configure allowed maps per mode via `modes.<mode>.maps` (comma-separated IDs; `lucky` defaults to pillar-based maps `classic,portals,center`). Force a map on start with `/pillars start [mode] [players] <map>` or `/pillars test [mode] <map>`.
 

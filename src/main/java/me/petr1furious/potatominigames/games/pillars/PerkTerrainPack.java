@@ -370,7 +370,7 @@ final class PerkTerrainPack implements Listener, AutoCloseable {
                             || !b.getType().isSolid()
                             || b.getType() == Material.BEDROCK
                             || b.isLiquid()
-                            || terrain.locked(b, tick)
+                            || terrain.protectedBlock(b, tick)
                             || !PerkTerrain.air(b.getRelative(BlockFace.UP))) {
                         continue;
                     }
@@ -422,7 +422,7 @@ final class PerkTerrainPack implements Listener, AutoCloseable {
                     || !b.getType().isSolid()
                     || b.isLiquid()
                     || b.getType() == Material.BEDROCK
-                    || terrain.locked(b, tick)) {
+                    || terrain.protectedBlock(b, tick)) {
                 continue;
             }
             blocks.add(b);

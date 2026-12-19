@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.random.RandomGenerator;
 
 /**
@@ -37,15 +38,25 @@ final class PerkTerrain {
             Block block, BlockData original, BlockData placed, long until, boolean locked) {}
 
     private final World world;
+    private final Predicate<Block> protectedBlocks;
     private final Map<Pos, Lease> leases = new HashMap<>();
 
     PerkTerrain(World world) {
+        this(world, block -> false);
+    }
+
+    PerkTerrain(World world, Predicate<Block> protectedBlocks) {
         this.world = world;
+        this.protectedBlocks = protectedBlocks;
     }
 
     boolean locked(Block b, long tick) {
         Lease l = leases.get(Pos.of(b));
         return l != null && l.locked() && tick < l.until();
+    }
+
+    boolean protectedBlock(Block b, long tick) {
+        return locked(b, tick) || protectedBlocks.test(b);
     }
 
     boolean leased(Block block) {
@@ -308,7 +319,7 @@ final class PerkTerrain {
                             Block b = world.getBlockAt(c.x(), c.y(), c.z());
                             return !air(b)
                                     && !b.isLiquid()
-                                    && !locked(b, tick)
+                                    && !protectedBlock(b, tick)
                                     && world.getWorldBorder().isInside(b.getLocation());
                         },
                         PerkRules.CONNECTED_LIMIT);

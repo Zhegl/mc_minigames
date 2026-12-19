@@ -177,7 +177,7 @@ final class PillarsPerks implements Listener, AutoCloseable {
         this.world = world;
         dropChance = chance;
         ordinaryDraw = draw;
-        terrain = new PerkTerrain(world);
+        terrain = new PerkTerrain(world, session::isBedBlock);
         pause = new PerkPause(world);
         danceFloor = new PerkDanceFloor(terrain);
         bots = new PillarsBots(this, session, services.plugin(), world, terrain);
@@ -831,13 +831,15 @@ final class PillarsPerks implements Listener, AutoCloseable {
         RayTraceResult ray = held ? p.rayTraceBlocks(12, FluidCollisionMode.NEVER) : null;
         Block target = ray == null ? null : ray.getHitBlock();
         BlockTarget position =
-                target == null || terrain.locked(target, tick)
+                target == null || terrain.locked(target, tick) || session.isOwnBedBlock(p, target)
                         ? null
                         : new BlockTarget(
                                 PerkTerrain.Pos.of(target), target.getBlockData().getAsString());
         if (c.timer().tick(position, tick, held)) {
             // Break only a block in this match's world, with no inventory/tile drops.
-            target.setType(Material.AIR, false);
+            if (!session.breakBedByPlayer(p, target)) {
+                target.setType(Material.AIR, false);
+            }
             terrain.changed(target);
             channels.remove(p.getUniqueId());
             p.clearActiveItem();
@@ -2070,33 +2072,33 @@ final class PillarsPerks implements Listener, AutoCloseable {
             e.setCancelled(true);
             return;
         }
-        e.blockList().removeIf(b -> terrain.locked(b, tick));
+        e.blockList().removeIf(b -> terrain.protectedBlock(b, tick));
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void blockExplosion(org.bukkit.event.block.BlockExplodeEvent e) {
         if (!e.getBlock().getWorld().equals(world)) return;
         if (paused()) e.setCancelled(true);
-        else e.blockList().removeIf(b -> terrain.locked(b, tick));
+        else e.blockList().removeIf(b -> terrain.protectedBlock(b, tick));
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void fallingBlock(org.bukkit.event.entity.EntityChangeBlockEvent e) {
         if (e.getBlock().getWorld().equals(world)
-                && (paused() || terrain.locked(e.getBlock(), tick))) e.setCancelled(true);
+                && (paused() || terrain.protectedBlock(e.getBlock(), tick))) e.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void piston(org.bukkit.event.block.BlockPistonExtendEvent e) {
         if (e.getBlock().getWorld().equals(world)
-                && e.getBlocks().stream().anyMatch(b -> terrain.locked(b, tick)))
+                && e.getBlocks().stream().anyMatch(b -> terrain.protectedBlock(b, tick)))
             e.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void stickyPiston(org.bukkit.event.block.BlockPistonRetractEvent e) {
         if (e.getBlock().getWorld().equals(world)
-                && e.getBlocks().stream().anyMatch(b -> terrain.locked(b, tick)))
+                && e.getBlocks().stream().anyMatch(b -> terrain.protectedBlock(b, tick)))
             e.setCancelled(true);
     }
 

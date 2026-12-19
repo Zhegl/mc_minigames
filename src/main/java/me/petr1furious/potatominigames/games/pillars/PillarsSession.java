@@ -679,11 +679,11 @@ final class PillarsSession implements GameSession {
     /** One player's bed on the BedWars map; while intact they respawn instead of losing. */
     private static final class BedSpot {
         final PillarPlayer owner;
-        final int footX;
-        final int headX;
-        final int y;
-        final int footZ;
-        final int headZ;
+        int footX;
+        int headX;
+        int y;
+        int footZ;
+        int headZ;
         boolean broken;
 
         BedSpot(PillarPlayer owner, int x, int y, int z) {
@@ -693,6 +693,14 @@ final class PillarsSession implements GameSession {
             this.y = y + PillarsMap.BED_FOOT.y();
             this.footZ = z + PillarsMap.BED_FOOT.z();
             this.headZ = z + PillarsMap.BED_HEAD.z();
+        }
+
+        void moveTo(PerkTerrain.Pos foot, PerkTerrain.Pos head) {
+            this.footX = foot.x();
+            this.footZ = foot.z();
+            this.headX = head.x();
+            this.headZ = head.z();
+            this.y = foot.y();
         }
 
         boolean contains(Block block) {
@@ -713,6 +721,35 @@ final class PillarsSession implements GameSession {
             Block head = world.getBlockAt(headX, y, headZ);
             if (Tag.BEDS.isTagged(head.getType())) head.setType(Material.AIR, false);
         }
+    }
+
+    boolean isBedBlock(Block block) {
+        if (beds.isEmpty() || world == null || !world.equals(block.getWorld())) return false;
+        for (BedSpot spot : beds.values()) {
+            if (!spot.broken && spot.contains(block)) return true;
+        }
+        return false;
+    }
+
+    boolean isOwnBedBlock(Player player, Block block) {
+        if (beds.isEmpty() || world == null || !world.equals(block.getWorld())) return false;
+        BedSpot spot = beds.get(player.getUniqueId());
+        return spot != null && !spot.broken && spot.contains(block);
+    }
+
+    /**
+     * Breaks an enemy's BedWars bed when destroyed directly by a player (hand break or
+     * disintegrator). Returns true if the block was an intact enemy bed.
+     */
+    boolean breakBedByPlayer(Player breaker, Block block) {
+        if (beds.isEmpty() || ending || !started || !world.equals(block.getWorld())) return false;
+        for (BedSpot spot : beds.values()) {
+            if (spot.broken || !spot.contains(block)) continue;
+            if (breaker.getUniqueId().equals(spot.owner.id)) return false;
+            breakBed(spot, breaker);
+            return true;
+        }
+        return false;
     }
 
     private boolean hasIntactBed(PillarPlayer player) {
@@ -1309,6 +1346,16 @@ final class PillarsSession implements GameSession {
             if (changed.contains(top))
                 player.pillar = PerkProtractor.transpose(player.pillar, center);
         }
+        for (BedSpot spot : beds.values()) {
+            if (spot.broken) continue;
+            var foot = new PerkTerrain.Pos(spot.footX, spot.y, spot.footZ);
+            var head = new PerkTerrain.Pos(spot.headX, spot.y, spot.headZ);
+            if (changed.contains(foot) || changed.contains(head)) {
+                spot.moveTo(
+                        PerkProtractor.transpose(foot, center),
+                        PerkProtractor.transpose(head, center));
+            }
+        }
         if (events != null) events.onTranspose(center, changed);
     }
 
@@ -1425,18 +1472,15 @@ final class PillarsSession implements GameSession {
         if (beds.isEmpty() || ending || !started || event.getBlock().getWorld() != world) {
             return;
         }
-        for (BedSpot spot : beds.values()) {
-            if (spot.broken || !spot.contains(event.getBlock())) continue;
-            Player breaker = event.getPlayer();
-            if (breaker.getUniqueId().equals(spot.owner.id)) {
-                event.setCancelled(true);
-                breaker.sendMessage(
-                        I18n.tr("pillars.play.map.bedwars.own_bed").color(NamedTextColor.RED));
-                return;
-            }
-            event.setDropItems(false);
-            breakBed(spot, breaker);
+        Player breaker = event.getPlayer();
+        if (isOwnBedBlock(breaker, event.getBlock())) {
+            event.setCancelled(true);
+            breaker.sendMessage(
+                    I18n.tr("pillars.play.map.bedwars.own_bed").color(NamedTextColor.RED));
             return;
+        }
+        if (breakBedByPlayer(breaker, event.getBlock())) {
+            event.setDropItems(false);
         }
     }
 
@@ -1451,18 +1495,8 @@ final class PillarsSession implements GameSession {
     }
 
     private void handleBedExplosion(List<Block> blocks) {
-        if (beds.isEmpty() || ending || !started) return;
-        List<BedSpot> hit = new ArrayList<>();
-        for (BedSpot spot : beds.values()) {
-            if (spot.broken) continue;
-            if (blocks.stream().anyMatch(spot::contains)) {
-                hit.add(spot);
-            }
-        }
-        for (BedSpot spot : hit) {
-            blocks.removeIf(spot::contains);
-            breakBed(spot, null);
-        }
+        if (beds.isEmpty()) return;
+        blocks.removeIf(this::isBedBlock);
     }
 
     @Override

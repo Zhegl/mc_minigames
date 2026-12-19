@@ -336,9 +336,35 @@ public final class PillarsGame implements PresetGame, Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onEndPortalFrame(EntityChangeBlockEvent event) {
-        if (event.getBlock().getType() == Material.END_PORTAL_FRAME
-                && activeSessions.stream()
-                        .anyMatch(session -> session.playsIn(event.getBlock().getWorld()))) {
+        if (activeSessions.stream()
+                .anyMatch(
+                        session ->
+                                (event.getBlock().getType() == Material.END_PORTAL_FRAME
+                                                && session.playsIn(event.getBlock().getWorld()))
+                                        || session.isBedBlock(event.getBlock()))) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onBedBurn(org.bukkit.event.block.BlockBurnEvent event) {
+        if (activeSessions.stream().anyMatch(session -> session.isBedBlock(event.getBlock()))) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onBedPistonExtend(org.bukkit.event.block.BlockPistonExtendEvent event) {
+        if (activeSessions.stream()
+                .anyMatch(session -> event.getBlocks().stream().anyMatch(session::isBedBlock))) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onBedPistonRetract(org.bukkit.event.block.BlockPistonRetractEvent event) {
+        if (activeSessions.stream()
+                .anyMatch(session -> event.getBlocks().stream().anyMatch(session::isBedBlock))) {
             event.setCancelled(true);
         }
     }

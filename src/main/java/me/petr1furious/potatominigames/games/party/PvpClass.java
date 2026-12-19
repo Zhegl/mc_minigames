@@ -483,6 +483,7 @@ enum PvpClass {
         if (this == GRAVITON) enchant(weapon, Enchantment.KNOCKBACK, 1);
         if (this == AERONAUT) {
             enchant(weapon, Enchantment.DENSITY, 1);
+            enchant(weapon, Enchantment.WIND_BURST, 1);
             ItemStack boots = inv.getBoots();
             enchant(boots, Enchantment.FEATHER_FALLING, 3);
             inv.setBoots(boots);

@@ -82,7 +82,7 @@ All classes have 20 HP, unbreakable gear, 32 wool (Engineer 64), shears and 16 s
 | Duelist | Sharpness I iron sword and two pearls; backstabs add 2 damage every 5 s at most. Lunge: forward dash + Speed I for 3 s, 14 s cooldown. |
 | Mage | Knockback I ritual blade and 14 splash potions. Magic Stock: restores one each harming, poison, slowness and nausea (cap two each), not healing; 24 s cooldown. |
 | Engineer | Quick Charge III/Piercing I crossbow, stone sword, 64 wool. Fortify: four absorption hearts for 6 s and up to 16 more wool (cap 64), 24 s cooldown. |
-| Aerial Knight | Density I mace, backup sword, eight wind charges and Feather Falling III boots. Wind Leap: jump upward and refill up to four charges (cap eight); no Slow Falling to interfere with mace attacks. 20 s cooldown. |
+| Aerial Knight | Density I & Wind Burst I mace, backup sword, eight wind charges and Feather Falling III boots. Wind Leap: jump upward and refill up to four charges (cap eight); no Slow Falling to interfere with mace attacks. 20 s cooldown. |
 | Paladin | Iron sword and shield. Purify: heal 1.5 hearts, clear debuffs/fire and add 2 s of Resistance I, 24 s cooldown. |
 | Cryomancer | Sharpness I stone sword and 16 snowballs. Snowballs deal no health damage but inflict Slowness IV for 4 s and Weakness I for 3 s on players/mounts, at most once per half second. Frost: refill up to eight snowballs (cap 16), gain Speed I and slow a visible nearby opponent, 20 s cooldown. |
 | Pyromancer | Fire Aspect I sword, Flame I bow and permanent Fire Resistance. Flare ignites a visible opponent within eight blocks for 5 s; 20 s cooldown, no target costs nothing. |
