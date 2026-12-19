@@ -22,13 +22,13 @@ enum PillarsMap {
     /** Classic pillars with a portal ring just above the kill zone that sends you back up. */
     PORTALS("portals", 1.0, Material.ENDER_PEARL),
     /** Small floating islands of breakable blocks instead of pillars. */
-    ISLANDS("islands", 3.0, Material.GRASS_BLOCK),
+    ISLANDS("islands", 2.125, Material.GRASS_BLOCK),
     /** Giant trees: a log trunk under a walkable crown of leaves. */
-    FOREST("forest", 2.5, Material.OAK_SAPLING),
+    FOREST("forest", 1.875, Material.OAK_SAPLING),
     /** Classic pillars around a shared floating platform in the middle. */
-    CENTER("center", 3.0, Material.CHISELED_STONE_BRICKS),
+    CENTER("center", 2.0, Material.CHISELED_STONE_BRICKS),
     /** Far-apart floating islands with a personal bed that lets you respawn while intact. */
-    BEDWARS("bedwars", 4.5, Material.RED_BED);
+    BEDWARS("bedwars", 2.75, Material.RED_BED);
 
     static final List<String> IDS = Arrays.stream(values()).map(map -> map.id).toList();
 

@@ -26,11 +26,12 @@ public final class PillarsMapCheck {
                 !PillarsMap.BEDWARS.hasPillar() && PillarsMap.IDS.contains("bedwars"),
                 "BedWars is a non-pillar island map included in the map pool");
         check(
-                PillarsMap.ISLANDS.spacing == 3.0
-                        && PillarsMap.FOREST.spacing == 2.5
-                        && PillarsMap.CENTER.spacing == 3.0
-                        && PillarsMap.BEDWARS.spacing == 4.5,
-                "Map spacings reflect the doubled islands/forest/center and 3x bedwars distances");
+                PillarsMap.ISLANDS.spacing == 2.125
+                        && PillarsMap.FOREST.spacing == 1.875
+                        && PillarsMap.CENTER.spacing == 2.0
+                        && PillarsMap.BEDWARS.spacing == 2.75,
+                "Map spacings double edge-to-edge gaps for islands/forest/center and triple for"
+                    + " bedwars");
 
         Map<PerkTerrain.Pos, Material> ring = PillarsMap.portalRing();
         check(ring.size() == 24, "The portal ring fills a 5×5 square around the pillar");
@@ -87,9 +88,11 @@ public final class PillarsMapCheck {
                                 "Every island layer is covered by the one above");
                     }
                 }
-                double gap =
-                        8.0 * PillarsMap.ISLANDS.spacing - 2 * (PillarsMap.ISLAND_RADIUS + 0.45);
-                check(gap >= 16, "Neighbouring islands keep a wide gap to bridge");
+                double gap = 8.0 * PillarsMap.ISLANDS.spacing - (2 * PillarsMap.ISLAND_RADIUS + 1);
+                check(gap == 10.0, "Neighbouring islands keep a 10-block edge-to-edge gap (2x)");
+                double bedwarsGap =
+                        8.0 * PillarsMap.BEDWARS.spacing - (2 * PillarsMap.ISLAND_RADIUS + 1);
+                check(bedwarsGap == 15.0, "BedWars islands keep a 15-block edge-to-edge gap (3x)");
 
                 Map<PerkTerrain.Pos, Material> bedIsland =
                         PillarsMap.bedIsland(theme, new Random(seed));
@@ -146,8 +149,9 @@ public final class PillarsMapCheck {
         }
         double twoPlayerRadius = 8.0 * PillarsMap.CENTER.spacing / 2.0;
         check(
-                twoPlayerRadius - PillarsMap.CENTER_RADIUS >= 8.0,
-                "Even with two players, pillars keep a wide gap to the central platform");
+                twoPlayerRadius - PillarsMap.CENTER_RADIUS - 1.0 == 4.0,
+                "Even with two players, pillars keep a 4-block edge-to-edge gap to the central"
+                    + " platform (2x)");
         check(
                 PillarsMap.BED_COLORS.size() >= 16
                         && PillarsMap.bedMaterial(0) == PillarsMap.bedMaterial(16),
