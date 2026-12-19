@@ -1,6 +1,7 @@
 package me.petr1furious.potatominigames.games.pillars;
 
 import org.bukkit.Material;
+import org.bukkit.block.BlockFace;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -21,11 +22,13 @@ enum PillarsMap {
     /** Classic pillars with a portal ring just above the kill zone that sends you back up. */
     PORTALS("portals", 1.0, Material.ENDER_PEARL),
     /** Small floating islands of breakable blocks instead of pillars. */
-    ISLANDS("islands", 1.5, Material.GRASS_BLOCK),
+    ISLANDS("islands", 3.0, Material.GRASS_BLOCK),
     /** Giant trees: a log trunk under a walkable crown of leaves. */
-    FOREST("forest", 1.25, Material.OAK_SAPLING),
+    FOREST("forest", 2.5, Material.OAK_SAPLING),
     /** Classic pillars around a shared floating platform in the middle. */
-    CENTER("center", 1.5, Material.CHISELED_STONE_BRICKS);
+    CENTER("center", 3.0, Material.CHISELED_STONE_BRICKS),
+    /** Far-apart floating islands with a personal bed that lets you respawn while intact. */
+    BEDWARS("bedwars", 4.5, Material.RED_BED);
 
     static final List<String> IDS = Arrays.stream(values()).map(map -> map.id).toList();
 
@@ -157,6 +160,43 @@ enum PillarsMap {
 
     static final int ISLAND_RADIUS = 3;
     static final int ISLAND_DEPTH = 6;
+
+    /** Bed placement on a BedWars island, relative to the spawn's top block. */
+    static final PerkTerrain.Pos BED_FOOT = new PerkTerrain.Pos(2, 1, 0);
+
+    static final PerkTerrain.Pos BED_HEAD = new PerkTerrain.Pos(2, 1, 1);
+    static final BlockFace BED_FACING = BlockFace.SOUTH;
+
+    static final List<Material> BED_COLORS =
+            List.of(
+                    Material.RED_BED,
+                    Material.BLUE_BED,
+                    Material.LIME_BED,
+                    Material.YELLOW_BED,
+                    Material.LIGHT_BLUE_BED,
+                    Material.MAGENTA_BED,
+                    Material.ORANGE_BED,
+                    Material.WHITE_BED,
+                    Material.PINK_BED,
+                    Material.CYAN_BED,
+                    Material.PURPLE_BED,
+                    Material.GREEN_BED,
+                    Material.LIGHT_GRAY_BED,
+                    Material.GRAY_BED,
+                    Material.BROWN_BED,
+                    Material.BLACK_BED);
+
+    static Material bedMaterial(int index) {
+        return BED_COLORS.get(Math.floorMod(index, BED_COLORS.size()));
+    }
+
+    /** Floating island with the two bed cells kept clear of plants. */
+    static Map<PerkTerrain.Pos, Material> bedIsland(IslandTheme theme, RandomGenerator random) {
+        Map<PerkTerrain.Pos, Material> plan = island(theme, random);
+        plan.remove(BED_FOOT);
+        plan.remove(BED_HEAD);
+        return plan;
+    }
 
     /**
      * A rounded top of {@link #ISLAND_RADIUS} tapering to a point {@link #ISLAND_DEPTH} below, with

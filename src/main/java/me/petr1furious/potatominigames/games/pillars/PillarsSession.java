@@ -39,9 +39,11 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Registry;
 import org.bukkit.Sound;
+import org.bukkit.Tag;
 import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.type.Bed;
 import org.bukkit.entity.Player;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
@@ -188,6 +190,7 @@ final class PillarsSession implements GameSession {
 
     private PillarsMap map = PillarsMap.CLASSIC;
     private final List<PortalRing> portals = new ArrayList<>();
+    private final Map<UUID, BedSpot> beds = new LinkedHashMap<>();
 
     static final String LUCKY_PLUGIN = "NewAmazingLuckyBlocks";
     private boolean luckyWorldAdded;
@@ -355,7 +358,8 @@ final class PillarsSession implements GameSession {
         MapTerrain terrain = new MapTerrain(ThreadLocalRandom.current());
         for (int i = 0; i < alive.size(); i++) {
             Location spot = spots.get(i);
-            terrain.build(spot.getBlockX(), spot.getBlockZ());
+            PillarPlayer pillarPlayer = alive.get(i);
+            terrain.build(spot.getBlockX(), spot.getBlockZ(), pillarPlayer, i);
             // Center X/Z only, so players stand on the pillar rather than drop onto it.
             Location location = spot.toCenterLocation();
             location.setY(spot.getY() + 1.0);
@@ -365,7 +369,6 @@ final class PillarsSession implements GameSession {
                                     Math.atan2(
                                             -(centered.getX() - location.getX()),
                                             centered.getZ() - location.getZ())));
-            PillarPlayer pillarPlayer = alive.get(i);
             pillarPlayer.pillar = location;
             Player player = pillarPlayer.player();
             player.teleport(location);
@@ -607,7 +610,7 @@ final class PillarsSession implements GameSession {
             this.tree = PillarsMap.TREE_THEMES.get(random.nextInt(PillarsMap.TREE_THEMES.size()));
         }
 
-        void build(int x, int z) {
+        void build(int x, int z, PillarPlayer owner, int index) {
             switch (map) {
                 case CLASSIC, CENTER -> placePillar(x, z);
                 case PORTALS -> {
@@ -625,7 +628,31 @@ final class PillarsSession implements GameSession {
                     }
                     lay(x, top, z, PillarsMap.crown(tree, random));
                 }
+                case BEDWARS -> {
+                    lay(x, top, z, PillarsMap.bedIsland(island, random));
+                    placeBed(x, top, z, PillarsMap.bedMaterial(index));
+                    beds.put(owner.id, new BedSpot(owner, x, top, z));
+                }
             }
+        }
+
+        private void placeBed(int x, int top, int z, Material material) {
+            Bed footData = (Bed) material.createBlockData();
+            footData.setPart(Bed.Part.FOOT);
+            footData.setFacing(PillarsMap.BED_FACING);
+            Bed headData = (Bed) material.createBlockData();
+            headData.setPart(Bed.Part.HEAD);
+            headData.setFacing(PillarsMap.BED_FACING);
+            world.getBlockAt(
+                            x + PillarsMap.BED_FOOT.x(),
+                            top + PillarsMap.BED_FOOT.y(),
+                            z + PillarsMap.BED_FOOT.z())
+                    .setBlockData(footData, false);
+            world.getBlockAt(
+                            x + PillarsMap.BED_HEAD.x(),
+                            top + PillarsMap.BED_HEAD.y(),
+                            z + PillarsMap.BED_HEAD.z())
+                    .setBlockData(headData, false);
         }
 
         void finish() {
@@ -647,6 +674,114 @@ final class PillarsSession implements GameSession {
                 block.setBlockData(data, false);
             }
         }
+    }
+
+    /** One player's bed on the BedWars map; while intact they respawn instead of losing. */
+    private static final class BedSpot {
+        final PillarPlayer owner;
+        final int footX;
+        final int headX;
+        final int y;
+        final int footZ;
+        final int headZ;
+        boolean broken;
+
+        BedSpot(PillarPlayer owner, int x, int y, int z) {
+            this.owner = owner;
+            this.footX = x + PillarsMap.BED_FOOT.x();
+            this.headX = x + PillarsMap.BED_HEAD.x();
+            this.y = y + PillarsMap.BED_FOOT.y();
+            this.footZ = z + PillarsMap.BED_FOOT.z();
+            this.headZ = z + PillarsMap.BED_HEAD.z();
+        }
+
+        boolean contains(Block block) {
+            int bx = block.getX();
+            int by = block.getY();
+            int bz = block.getZ();
+            return by == y && ((bx == footX && bz == footZ) || (bx == headX && bz == headZ));
+        }
+
+        boolean present(World world) {
+            return Tag.BEDS.isTagged(world.getBlockAt(footX, y, footZ).getType())
+                    && Tag.BEDS.isTagged(world.getBlockAt(headX, y, headZ).getType());
+        }
+
+        void clear(World world) {
+            Block foot = world.getBlockAt(footX, y, footZ);
+            if (Tag.BEDS.isTagged(foot.getType())) foot.setType(Material.AIR, false);
+            Block head = world.getBlockAt(headX, y, headZ);
+            if (Tag.BEDS.isTagged(head.getType())) head.setType(Material.AIR, false);
+        }
+    }
+
+    private boolean hasIntactBed(PillarPlayer player) {
+        BedSpot spot = beds.get(player.id);
+        if (spot == null || spot.broken) return false;
+        if (!spot.present(world)
+                || (flood != null && FloodModifier.touches(spot.y, flood.surfaceY()))) {
+            breakBed(spot, null);
+            return false;
+        }
+        return true;
+    }
+
+    private void checkBeds() {
+        if (beds.isEmpty() || !started) return;
+        for (BedSpot spot : beds.values()) {
+            if (spot.broken || !alive.contains(spot.owner)) continue;
+            if (!spot.present(world)
+                    || (flood != null && FloodModifier.touches(spot.y, flood.surfaceY()))) {
+                breakBed(spot, null);
+            }
+        }
+    }
+
+    private void breakBed(BedSpot spot, Player breaker) {
+        if (spot.broken) return;
+        spot.broken = true;
+        spot.clear(world);
+        if (!alive.contains(spot.owner) || ending) return;
+        Location at = new Location(world, spot.footX + 0.5, spot.y + 0.5, spot.footZ + 0.5);
+        world.playSound(at, Sound.ENTITY_ENDER_DRAGON_GROWL, 1.5f, 1.0f);
+        announce(
+                (breaker != null
+                                ? I18n.tr(
+                                        "pillars.play.map.bedwars.bed_broken_by",
+                                        spot.owner.name,
+                                        breaker.getName())
+                                : I18n.tr("pillars.play.map.bedwars.bed_broken", spot.owner.name))
+                        .color(NamedTextColor.RED)
+                        .decorate(TextDecoration.BOLD));
+        Player owner = spot.owner.player();
+        if (owner != null) {
+            owner.playSound(owner.getLocation(), Sound.ENTITY_WITHER_DEATH, 0.7f, 1.2f);
+            owner.showTitle(
+                    Title.title(
+                            I18n.tr("pillars.play.map.bedwars.bed_lost_title")
+                                    .color(NamedTextColor.RED)
+                                    .decorate(TextDecoration.BOLD),
+                            I18n.tr("pillars.play.map.bedwars.bed_lost_subtitle")
+                                    .color(NamedTextColor.YELLOW)));
+        }
+    }
+
+    /** Safe standable spot on the player's BedWars island, falling back to the bed itself. */
+    private Location bedRespawnLocation(PillarPlayer pillarPlayer) {
+        if (pillarPlayer.pillar != null && canStandAt(pillarPlayer.pillar)) {
+            return pillarPlayer.pillar;
+        }
+        BedSpot spot = beds.get(pillarPlayer.id);
+        if (spot != null) {
+            float yaw = pillarPlayer.pillar != null ? pillarPlayer.pillar.getYaw() : 0f;
+            if (world.getBlockAt(spot.footX, spot.y + 1, spot.footZ).isPassable()) {
+                return new Location(
+                        world, spot.footX + 0.5, spot.y + 0.6, spot.footZ + 0.5, yaw, 0f);
+            }
+            int highest = Math.max(world.getHighestBlockYAt(spot.footX, spot.footZ), spot.y);
+            return new Location(world, spot.footX + 0.5, highest + 1.0, spot.footZ + 0.5, yaw, 0f);
+        }
+        return pillarPlayer.pillar != null ? pillarPlayer.pillar : center;
     }
 
     /** A portal map ring around one pillar, and the rescues it has left (negative: endless). */
@@ -813,6 +948,7 @@ final class PillarsSession implements GameSession {
             updateHud();
             return;
         }
+        checkBeds();
         if (!adhdActive() && itemCountdown <= 0) {
             cycleItems();
         } else if (!adhdActive()
@@ -1285,6 +1421,51 @@ final class PillarsSession implements GameSession {
     }
 
     @Override
+    public void onBlockBreak(org.bukkit.event.block.BlockBreakEvent event) {
+        if (beds.isEmpty() || ending || !started || event.getBlock().getWorld() != world) {
+            return;
+        }
+        for (BedSpot spot : beds.values()) {
+            if (spot.broken || !spot.contains(event.getBlock())) continue;
+            Player breaker = event.getPlayer();
+            if (breaker.getUniqueId().equals(spot.owner.id)) {
+                event.setCancelled(true);
+                breaker.sendMessage(
+                        I18n.tr("pillars.play.map.bedwars.own_bed").color(NamedTextColor.RED));
+                return;
+            }
+            event.setDropItems(false);
+            breakBed(spot, breaker);
+            return;
+        }
+    }
+
+    @Override
+    public void onEntityExplode(org.bukkit.event.entity.EntityExplodeEvent event) {
+        handleBedExplosion(event.blockList());
+    }
+
+    @Override
+    public void onBlockExplode(org.bukkit.event.block.BlockExplodeEvent event) {
+        handleBedExplosion(event.blockList());
+    }
+
+    private void handleBedExplosion(List<Block> blocks) {
+        if (beds.isEmpty() || ending || !started) return;
+        List<BedSpot> hit = new ArrayList<>();
+        for (BedSpot spot : beds.values()) {
+            if (spot.broken) continue;
+            if (blocks.stream().anyMatch(spot::contains)) {
+                hit.add(spot);
+            }
+        }
+        for (BedSpot spot : hit) {
+            blocks.removeIf(spot::contains);
+            breakBed(spot, null);
+        }
+    }
+
+    @Override
     public void onBlockPlace(org.bukkit.event.block.BlockPlaceEvent event) {
         if (events != null && started && !ending && !paused()) {
             events.onBlockPlace(event);
@@ -1515,11 +1696,15 @@ final class PillarsSession implements GameSession {
             return;
         }
         Player killer = event.getPlayer().getKiller();
-        if (killer != null) {
+        if (killer != null && !killer.getUniqueId().equals(victim.id)) {
             PillarPlayer credited = players.get(killer.getUniqueId());
             if (credited != null) {
                 credited.kills++;
             }
+        }
+        if (hasIntactBed(victim)) {
+            updateHud();
+            return;
         }
         eliminate(victim);
     }
@@ -1561,6 +1746,11 @@ final class PillarsSession implements GameSession {
     private void eliminate(PillarPlayer pillarPlayer) {
         if (ending || !alive.remove(pillarPlayer)) {
             return;
+        }
+        BedSpot spot = beds.get(pillarPlayer.id);
+        if (spot != null && !spot.broken) {
+            spot.broken = true;
+            spot.clear(world);
         }
         Player player = pillarPlayer.player();
         if (perks != null && player != null) perks.playerGone(player);
@@ -1641,16 +1831,46 @@ final class PillarsSession implements GameSession {
                                                                 NamedTextColor.GRAY)))));
     }
 
-    /** Never the template's spawn. */
-    Location respawnPoint() {
+    /** Never the template's spawn; bed-protected players return to their island. */
+    Location respawnPoint(Player player) {
+        PillarPlayer pillarPlayer = players.get(player.getUniqueId());
+        if (pillarPlayer != null
+                && !ending
+                && alive.contains(pillarPlayer)
+                && hasIntactBed(pillarPlayer)) {
+            return bedRespawnLocation(pillarPlayer);
+        }
         return center;
     }
 
     /** In the respawn event, so the out never appear at the centre in survival. */
     void onRespawn(Player player) {
         PillarPlayer pillarPlayer = players.get(player.getUniqueId());
-        if (pillarPlayer != null && !ending && !alive.contains(pillarPlayer)) {
+        if (pillarPlayer == null || ending) {
+            return;
+        }
+        if (!alive.contains(pillarPlayer)) {
             player.setGameMode(GameMode.SPECTATOR);
+            return;
+        }
+        if (map == PillarsMap.BEDWARS) {
+            Bukkit.getScheduler()
+                    .runTask(
+                            services.plugin(),
+                            () -> {
+                                if (!player.isOnline() || ending || !alive.contains(pillarPlayer)) {
+                                    return;
+                                }
+                                player.setGameMode(GameMode.SURVIVAL);
+                                player.setVelocity(new Vector());
+                                player.setFallDistance(0);
+                                player.setFoodLevel(20);
+                                player.setSaturation(20.0f);
+                                healFully(player);
+                            });
+            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 1.0f, 1.2f);
+            player.sendMessage(
+                    I18n.tr("pillars.play.map.bedwars.respawned").color(NamedTextColor.GREEN));
         }
     }
 
